@@ -1308,13 +1308,24 @@
     }
   }
 
-  // The Host view: the plugin packages (main.js packages:list). Install and remove are kept at once and act at the next start.
+  // The Host view: the plugin packages on this PC (main.js packages:list), and under them the hosts of the repository of hosts on
+  // GitHub (packages:remote: its catalog.json) that are not here yet or are newer, each downloaded and installed with one button
+  // (packages:download: main.js asks the user first). Install and remove are kept at once and act at the next start.
   const HOST_BADGES = {
     builtin: ['이 IDE에 포함', ''], installed: ['설치됨', 'ok'], adding: ['다시 시작하면 설치', 'warn'],
     removing: ['다시 시작하면 제거', 'warn'], error: ['불러오지 못함', 'err'], available: ['', ''],
   };
+  // local: the last packages:list; remote: the last packages:remote (null while it is read); busy: the id being downloaded;
+  // failed: { id, text } of the last download that failed
+  const hosts = { local: null, remote: null, loading: false, busy: null, failed: null };
 
   function renderHostsView(view) {
+    hosts.local = view;
+    drawHostsView();
+  }
+
+  function drawHostsView() {
+    const view = hosts.local;
     const body = $('hosts-body');
     body.textContent = '';
     $('activitybar').querySelector('[data-view="hosts"]').classList.toggle('attn', !!view.restartNeeded);
@@ -1325,8 +1336,8 @@
       banner.appendChild(sideButton('지금 다시 시작', restartIde, { primary: true }));
       body.appendChild(banner);
     }
-    if (view.entries.length === 0) {
-      body.appendChild(node('div', 'side-note', '설치할 수 있는 플러그인이 없습니다. sofia-plugin.json이 있는 플러그인 폴더를 Sofia 폴더 안(sofia-ide 옆)에 두면 여기에 나타납니다.'));
+    if (view.entries.length) {
+      body.appendChild(node('div', 'side-group', '이 PC의 호스트'));
     }
     for (const p of view.entries) {
       const card = node('div', 'card');
@@ -1337,7 +1348,7 @@
       if (p.version) {
         head.appendChild(node('span', 'card-ver', `v${p.version}`));
       }
-      const [badgeText, badgeKind] = HOST_BADGES[p.state] || ['', ''];
+      const [badgeText, badgeKind] = p.updated ? ['다시 시작하면 새 버전', 'warn'] : HOST_BADGES[p.state] || ['', ''];
       if (badgeText) {
         head.appendChild(node('span', `badge${badgeKind ? ` ${badgeKind}` : ''}`, badgeText));
       }
@@ -1368,6 +1379,7 @@
       }
       body.appendChild(card);
     }
+    drawRemoteHosts(body);
     if (view.problems && view.problems.length) {
       body.appendChild(node('div', 'side-group', '읽지 못한 플러그인 폴더'));
       for (const pr of view.problems) {
@@ -1379,7 +1391,72 @@
     }
   }
 
-  async function refreshHostsView() {
+  // the hosts of the catalog: those not here (내려받아 설치) and those newer than the downloaded ones (업데이트)
+  function drawRemoteHosts(body) {
+    const r = hosts.remote;
+    if (r && r.off) {
+      return;                                // (a run of the checks with no catalog of its own)
+    }
+    const group = node('div', 'side-group', 'GitHub에서 받을 수 있는 호스트');
+    group.id = 'hosts-remote';
+    if (r && r.source) {
+      group.title = r.source;
+    }
+    body.appendChild(group);
+    if (!r || hosts.loading) {
+      body.appendChild(node('div', 'side-note', '호스트 목록을 읽는 중…'));
+      return;
+    }
+    if (r.error) {
+      const card = node('div', 'card');
+      card.id = 'hosts-remote-error';
+      card.appendChild(node('div', 'card-err', r.error));
+      card.appendChild(node('div', 'card-meta', '인터넷 연결을 확인하고 위의 ⟳를 누르면 다시 읽습니다.'));
+      body.appendChild(card);
+      return;
+    }
+    const offered = r.entries.filter((e) => e.action !== 'none');
+    if (offered.length === 0) {
+      body.appendChild(node('div', 'side-note', r.entries.length ? 'GitHub의 호스트가 모두 이 PC에 있습니다.' : '목록에 이 PC에서 쓸 수 있는 호스트가 없습니다.'));
+    }
+    for (const e of offered) {
+      const card = node('div', 'card');
+      card.dataset.remote = e.id;
+      card.dataset.action = e.action;
+      const head = node('div', 'card-head');
+      head.appendChild(node('span', 'card-name', e.name));
+      head.appendChild(node('span', 'card-ver', `v${e.version}`));
+      head.appendChild(node('span', `badge${e.action === 'update' ? ' warn' : ''}`, e.action === 'update' ? `업데이트 (지금 v${e.haveVersion})` : 'GitHub'));
+      card.appendChild(head);
+      if (e.description) {
+        card.appendChild(node('div', 'card-desc', e.description));
+      }
+      const meta = [`${(e.size / 1e6).toFixed(1)} MB`, e.requires ? `sofia-script ${e.requires} 이상` : ''].filter(Boolean).join(' · ');
+      card.appendChild(node('div', 'card-meta', meta));
+      if (e.blocked) {
+        card.appendChild(node('div', 'card-err', e.blocked));
+      }
+      if (hosts.failed && hosts.failed.id === e.id) {
+        card.appendChild(node('div', 'card-err', hosts.failed.text));
+      }
+      const actions = node('div', 'card-actions');
+      const label = hosts.busy === e.id ? '설치하는 중…' : e.action === 'update' ? '업데이트' : '내려받아 설치';
+      actions.appendChild(sideButton(label, () => downloadHost(e.id), {
+        primary: true, disabled: !!e.blocked || !!hosts.busy,
+        title: `${e.url}에서 내려받아 SHA-256을 맞춰 본 뒤 설치합니다`,
+      }));
+      card.appendChild(actions);
+      body.appendChild(card);
+    }
+    if (r.problems && r.problems.length) {
+      const note = node('div', 'side-note', `목록에서 뺀 항목: ${r.problems.join(' / ')}`);
+      body.appendChild(note);
+    }
+  }
+
+  // reads the packages of this PC, then the catalog (refresh: read it again from GitHub, not the copy main.js keeps)
+  async function refreshHostsView(opts) {
+    const refresh = !!(opts && opts.refresh === true);
     let view = null;
     try {
       view = await S.packages.list();
@@ -1391,7 +1468,49 @@
       $('hosts-body').appendChild(node('div', 'side-note', '플러그인 목록을 읽지 못했습니다.'));
       return;
     }
-    renderHostsView(view);
+    hosts.local = view;
+    hosts.loading = true;
+    drawHostsView();
+    try {
+      hosts.remote = await S.packages.remote({ refresh });
+    } catch (e) {
+      hosts.remote = { entries: [], problems: [], error: `호스트 목록을 읽지 못했습니다: ${e && e.message ? e.message : e}` };
+    }
+    hosts.loading = false;
+    drawHostsView();
+  }
+
+  // downloads and installs a host of the catalog (main.js asks the user first, and checks the file); it is taken at the next start
+  async function downloadHost(id) {
+    if (hosts.busy) {
+      return null;
+    }
+    hosts.busy = id;
+    hosts.failed = null;
+    drawHostsView();
+    let r;
+    try {
+      r = await S.packages.download(id);
+    } catch (e) {
+      r = { error: String(e && e.message ? e.message : e) };
+    }
+    hosts.busy = null;
+    if (r && r.error) {
+      hosts.failed = { id, text: r.error };
+      appendOutput(`${r.error}\n`, 'stderr');
+    } else if (r && Array.isArray(r.entries)) {
+      hosts.local = r;
+      if (r.note) {
+        appendOutput(`${r.note}\n`, 'stderr');
+      }
+    }
+    try {
+      hosts.remote = await S.packages.remote({});
+    } catch (e) {
+      // (the list stays as it was)
+    }
+    drawHostsView();
+    return r;
   }
 
   async function changePackage(id, on) {
@@ -2952,7 +3071,7 @@
       b.addEventListener('click', () => chooseSideView(b.dataset.view));
     }
     $('btn-refresh-libs').addEventListener('click', refreshLibsView);
-    $('btn-refresh-hosts').addEventListener('click', refreshHostsView);
+    $('btn-refresh-hosts').addEventListener('click', () => refreshHostsView({ refresh: true }));
     updateActivityBar();
     $('btn-toggle-panel').addEventListener('click', togglePanel);
     $('btn-clear-output').addEventListener('click', clearOutput);
@@ -3111,7 +3230,7 @@
     state, openFolder, openFile, run, stop, save, saveAll, closeTab, closeAllTabs, goToProblem, compareTokens, showPanel, classes,
     openMenu, closeMenu, toggleSidebar, togglePanel, toggleToolbar, createNewFile, createNewProject, openNewFileModal, openNewProjectModal, closeModal,
     moveInTree,
-    showSideView, chooseSideView, refreshLibsView, refreshHostsView, changePackage, restartIde,
+    showSideView, chooseSideView, refreshLibsView, refreshHostsView, changePackage, downloadHost, restartIde,
     sideView: () => ({ view: state.sideView, shown: state.showSidebar }),
     ...testHooks,                       // what the plugins add (pixel: the picture, sound, Shape, dot and ani views)
     menuState: () => ({ openMenuId, dropdownHidden: $('menu-dropdown').hidden }),

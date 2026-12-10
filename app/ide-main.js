@@ -19,6 +19,7 @@ const core = require('../core/runcore.js');
 const { getProfile } = require('./start.js');
 const { webOf, pageHtml, pluginFile, insideRoot } = require('./plugin-web.js');
 const catalog = require('./plugin-catalog.js');
+const remote = require('./plugin-remote.js');
 const {
   AiRunner, findClaude, findGemini, findCodex, listAllModels,
   DEFAULT_CLAUDE_MODELS, DEFAULT_GEMINI_MODELS, DEFAULT_AGY_MODELS, DEFAULT_CODEX_MODELS,
@@ -83,14 +84,18 @@ const BUILTIN = new Set(PLUGINS.map((p) => p.id));
 // the plugin packages the user can install, and the ones installed (settings.json: installedPlugins; --plugins=a,b for one run);
 // an installed plugin that fails to load is noted, not fatal: the IDE starts without it and the Host view says why
 const CLI = catalog.optionsOf(argv);
-const FOUND = catalog.discover(catalog.pluginRoots({
+// where the Host view puts the packages it downloads (plugin-remote.js): the user's plugin folder; a run of the checks gets an
+// empty one of its own, looked in as well, so that what it downloads is found and nothing of this PC is touched
+const INSTALL_DIR = SELFTEST ? fs.mkdtempSync(path.join(os.tmpdir(), 'sofia-ide-plugins-')) : path.join(app.getPath('userData'), 'plugins');
+const ROOTS = catalog.pluginRoots({
   testing: SELFTEST,
   sofiaRoot: SOFIA_ROOT,
   userData: app.getPath('userData'),
   // the core's own checks come with test packages (a working one, a broken one, one that is only listed)
   own: SELFTEST && !PROFILE.selftest ? [path.join(IDE_ROOT, 'core', 'test', 'fixtures', 'plugins')] : [],
-  extra: CLI.dirs,
-}));
+  extra: SELFTEST ? [...CLI.dirs, INSTALL_DIR] : CLI.dirs,
+});
+let FOUND = catalog.discover(ROOTS);           // (found again after a download)
 let wanted = CLI.plugins !== null ? CLI.plugins
   : SELFTEST ? (PROFILE.selftest ? [] : ['demo', 'broken'])
     : catalog.idsOf(loadSettings().installedPlugins);
@@ -473,11 +478,114 @@ function copyLib(projectDir, name, overwrite) {
 // ---------------------------------------------------------------- the plugin packages (the Host view)
 
 // what the Host view shows (plugin-catalog.js describe)
+// installed packages a download replaced by a newer version: the new one is taken at the next start
+const UPDATED = new Set();
+
 function packagesView() {
-  return catalog.describe({
+  const view = catalog.describe({
     packages: FOUND.packages, problems: FOUND.problems, builtin: BUILTIN, loaded: LOADED.loaded, wanted,
     failed: LOADED.failed, plugins: PLUGINS,
   });
+  for (const e of view.entries) {
+    e.updated = UPDATED.has(e.id) && (e.state === 'installed' || e.state === 'error');
+  }
+  view.restartNeeded = view.restartNeeded || view.entries.some((e) => e.updated);
+  return view;
+}
+
+// ---------------------------------------------------------------- the hosts on GitHub (plugin-remote.js)
+
+// The catalog of the repository of hosts, read when the Host view asks (kept 10 minutes; ⟳ reads it again). A run of the checks
+// never goes to the internet: it reads only a catalog it serves itself (SOFIA_PLUGIN_CATALOG).
+let remoteCache = null;                  // { at, source, packages, problems }
+const netFetch = (url, opts) => net.fetch(url, opts);
+
+async function remoteView({ refresh = false } = {}) {
+  if ((SELFTEST || MEASURE) && !process.env.SOFIA_PLUGIN_CATALOG) {
+    return { off: true, source: '', entries: [], problems: [], error: '' };
+  }
+  let source = null;
+  try {
+    source = remote.catalogSource();
+    if (refresh || !remoteCache || remoteCache.source.url !== source.url || Date.now() - remoteCache.at > 10 * 60 * 1000) {
+      const text = await remote.fetchCatalog({ fetch: netFetch, url: source.url });
+      remoteCache = { at: Date.now(), source, ...remote.parseCatalog(text, { allow: source.allow, platform: remote.platformId() }) };
+    }
+  } catch (e) {
+    remoteCache = null;                  // (a failure is not kept: the next look tries again)
+    return { source: source ? source.url : '', entries: [], problems: [], error: e.message };
+  }
+  return {
+    source: remoteCache.source.url,
+    entries: remote.remoteEntries({
+      packages: remoteCache.packages, local: FOUND.packages, builtin: BUILTIN, installDir: INSTALL_DIR,
+      runtime: remote.runtimeVersion(core.resolveLayout(BUNDLED).coreRoot),
+    }),
+    problems: remoteCache.problems,
+    error: '',
+  };
+}
+
+// Downloads a host of the catalog into INSTALL_DIR (the user says yes first), and installs it: it is taken at the next start, as
+// one installed from the list. -> the Host view's list (packagesView), { cancelled: true, ... } or { error }
+let downloading = null;
+async function downloadPackage(id) {
+  if (downloading) {
+    return { error: `${downloading}을(를) 내려받는 중입니다` };
+  }
+  const view = await remoteView();
+  if (view.error || view.off) {
+    return { error: view.error || '호스트 목록을 읽지 않았습니다' };
+  }
+  const entry = view.entries.find((e) => e.id === id);
+  if (!entry) {
+    return { error: `목록에 없는 호스트입니다: ${id}` };
+  }
+  if (entry.blocked) {
+    return { error: `${entry.name}: ${entry.blocked}` };
+  }
+  if (entry.action === 'none') {
+    return { error: `${entry.name} ${entry.haveVersion}이(가) 이미 있습니다` };
+  }
+  if (!SELFTEST && !MEASURE) {
+    const u = new URL(entry.url);
+    const answer = await dialog.showMessageBox(win, {
+      type: 'question', buttons: [entry.action === 'update' ? '내려받아 업데이트' : '내려받아 설치', '취소'], defaultId: 0, cancelId: 1, noLink: true,
+      title: '호스트 설치',
+      message: entry.action === 'update'
+        ? `${entry.name}을(를) ${entry.haveVersion}에서 ${entry.version}(으)로 업데이트할까요?`
+        : `${entry.name} ${entry.version}을(를) 내려받아 설치할까요?`,
+      detail: [
+        `받는 곳: ${u.host}${u.pathname.split('/').slice(0, 3).join('/')}`,
+        `파일: ${decodeURIComponent(u.pathname.split('/').pop())} (${(entry.size / 1e6).toFixed(1)} MB)`,
+        '받은 파일은 목록의 SHA-256과 맞춰 본 뒤에 설치합니다.',
+        '호스트는 IDE와 같은 권한으로 실행되는 프로그램입니다.',
+      ].join('\n'),
+    });
+    if (answer.response !== 0) {
+      return Object.assign(packagesView(), { cancelled: true });
+    }
+  }
+  downloading = id;
+  try {
+    const buf = await remote.download(entry, { fetch: netFetch, allow: remoteCache.source.allow });
+    const done = remote.installZip(buf, id, INSTALL_DIR);
+    FOUND = catalog.discover(ROOTS);
+    const pkg = FOUND.packages.find((p) => p.id === id);
+    if (!pkg || path.resolve(pkg.dir) !== path.resolve(done.dir)) {
+      return { error: `${entry.name}을(를) 내려받았지만, 다른 곳에 있는 같은 id의 플러그인이 먼저 쓰입니다: ${pkg ? pkg.dir : '?'}` };
+    }
+    if (wanted.includes(id)) {
+      UPDATED.add(id);
+      return packagesView();
+    }
+    const r = changePackages(id, true);
+    return r.error ? Object.assign(packagesView(), { note: r.error }) : r;
+  } catch (e) {
+    return { error: `${entry.name}: ${e.message}` };
+  } finally {
+    downloading = null;
+  }
 }
 
 // Installs (on) or removes a package: the list of the installed is kept in settings.json, and the plugin itself comes or goes at
@@ -802,6 +910,8 @@ function registerIpc() {
   ipcMain.handle('packages:install', (e, id) => changePackages(id, true));
   ipcMain.handle('packages:uninstall', (e, id) => changePackages(id, false));
   ipcMain.handle('packages:restart', () => restartIde());
+  ipcMain.handle('packages:remote', (e, opts) => remoteView({ refresh: !!(opts && opts.refresh) }));
+  ipcMain.handle('packages:download', (e, id) => downloadPackage(id));
   ipcMain.handle('win:devtools', () => {
     if (win && !win.isDestroyed()) {
       win.webContents.toggleDevTools();
@@ -984,8 +1094,13 @@ app.whenReady().then(async () => {
     win.setIgnoreMouseEvents(true);
     win.setOpacity(0);
     win.showInactive();
-    const code = await require(PROFILE.selftest || path.join(__dirname, 'selftest-core.js')).run(win, { runner, IDE_ROOT, SOFIA_ROOT, BUNDLED, python: pythonCommand(), core });
+    const code = await require(PROFILE.selftest || path.join(__dirname, 'selftest-core.js')).run(win, { runner, IDE_ROOT, SOFIA_ROOT, BUNDLED, python: pythonCommand(), core, installDir: INSTALL_DIR });
     await Promise.all([runner.stop(), aiRunner.stop()]);
+    try {
+      fs.rmSync(INSTALL_DIR, { recursive: true, force: true });
+    } catch (e) {
+      // (the temporary folder stays)
+    }
     app.exit(code);
   }
 });

@@ -352,6 +352,13 @@ agy(gemini neon high, 읽기 전용)에게 계획을 검토받았다. 받아들�
 - AI 창의 읽기 권한이 `DOCS_ROOT` 하나다. 사용자 폴더(`%APPDATA%\…\plugins\pixel`)에 설치한 플러그인의 문서·예제를 AI가 읽으려면, 플러그인이 준 문서·예제 폴더만 더 허용해야 한다(플러그인 폴더 전체나 설정 폴더는 안 된다).
 - 패키지를 찾는 순서(`--plugin-dir` > 사용자 설치 > 개발 폴더로 바꾸기), 다른 자리의 같은 id는 우선인 것이 조용히 이기게 하기, 묶은 앱에서는 Sofia 폴더를 찾지 않기.
 - `insideRoot`에 `realpath` 검사(내려받은 패키지 안의 심볼릭 링크), 사용자 폴더에서는 폴더 이름 == `id`.
-- GitHub Releases에서 호스트별 zip과 `catalog.json`: 허용 목록, HTTPS, SHA-256, 설치 동의, Zip Slip 차단, 임시 폴더에 풀고 이름 바꾸기.
+- ~~GitHub Releases에서 호스트별 zip과 `catalog.json`: 허용 목록, HTTPS, SHA-256, 설치 동의, Zip Slip 차단, 임시 폴더에 풀고 이름 바꾸기.~~ **2026-12-11에 했다(`app/plugin-remote.js`).**
+  - 호스트 보기가 sofia-host의 `catalog.json`을 읽어 이 플랫폼의 호스트를 보인다(10분 기억, ⟳로 다시 읽기).
+  - 허용 목록은 목록 주소와 `…/sofia-host/releases/download/`다. 내려받은 파일의 크기와 SHA-256을 목록과 맞춰 본다.
+  - zip 리더를 직접 썼다(zlib). 저장·deflate만 읽고, 경로(`..`, 절대 경로, `\`, 드라이브)·링크·대소문자만 다른 같은 이름·CRC를 검사한다. zip 안에는 id 이름의 폴더 하나만 있어야 한다.
+  - `plugins/.download-<id>-*`에 풀고 매니페스트 id를 확인한 뒤 이름을 바꾼다. 실패하면 남기는 것이 없다. 업데이트는 전에 내려받은 것(`plugins/` 안)만 하고, 개발 폴더의 같은 id는 바꾸지 않는다.
+  - 설치 전에 Windows 대화 상자로 묻는다. `requires.sofia-script`는 최소 버전으로 보고, 런타임(`sofia.py`의 `VERSION`)이 그보다 낮으면 막는다.
+  - 시험에는 `SOFIA_PLUGIN_CATALOG`를 쓴다. 자동 시험은 127.0.0.1에 목록을 띄우고, 그 밖에는 인터넷에 나가지 않는다.
+  - 남은 것: 받는 동안의 진행률, 서명된 목록(지금은 GitHub HTTPS와 저장소를 믿는다).
 - ~~묶은 앱의 런타임은 asar 밖(`resources/runtime`)에 둬야 한다.~~ **2026-12-11, core 제품은 됐다:** `tools/make_release.py`가 sofia-script 릴리스(1.0.1부터 설명서 세 개와 `예제/폴더구조` 포함)를 `resources/runtime`에 넣는다. 묶은 앱에서 시스템 Python 없이 core 자동 시험 12개가 통과하고, `%APPDATA%`에 설치한 pixel 릴리스도 그 Python으로 `pixel.py`를 돌려 플러그인 폴더의 `pixel.exe`로 실행된다. ide-pixel의 `pack.js`는 아직 런타임을 넣지 않는다. 또 sofia-ide를 목록으로 고르지 않고 빼는 방식이라 sofia-ide의 `.git`까지 담을 수 있었다(같은 날 제외 목록에 `.git`, `dist`, `assets`를 더했다). 나중에 sofia-ide의 `pack.js`처럼 넣을 것을 목록으로 정하는 편이 낫다.
 - sofia-ide 저장소에 `sofia-script`를 서브모듈로 넣고 `SOFIA_ROOT`가 그것을 먼저 보게 하기.

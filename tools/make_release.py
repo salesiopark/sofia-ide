@@ -42,9 +42,9 @@ Python을 따로 설치하지 않아도 된다.
 
 AI 창은 이 PC에 설치하고 로그인한 Claude Code, Gemini CLI 또는 Codex CLI를 부른다. 이 프로그램들은 들어 있지 않다.
 
-호스트 (pixel 등): https://github.com/salesiopark/sofia-host/releases 에서 받은 zip을
-  %APPDATA%\\{product}\\plugins\\
-에 풀어 plugins\\pixel 처럼 되게 하고, IDE 왼쪽 활동 막대의 호스트 보기에서 설치한 다음 "지금 다시 시작"을 누른다.
+호스트 (pixel 등): IDE 왼쪽 활동 막대의 호스트 보기를 열면 GitHub의 sofia-host에서 받을 수 있는 호스트가 보인다.
+"내려받아 설치"를 누르고 "지금 다시 시작"을 누른다. (인터넷 없이: https://github.com/salesiopark/sofia-host/releases 의
+zip을 %APPDATA%\\{product}\\plugins\\ 에 풀어 plugins\\pixel 처럼 되게 하고 호스트 보기에서 설치한다.)
 
 설정과 최근 폴더는 %APPDATA%\\{product}\\ 에 저장된다. 지우려면 그 폴더와 압축을 푼 폴더를 지운다.
 

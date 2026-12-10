@@ -21,7 +21,7 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 - 서명하지 않은 프로그램이라 처음 실행할 때 Windows가 "PC 보호" 경고를 띄울 수 있다("추가 정보 → 실행").
 - 받은 파일은 같은 릴리스의 `SHA256SUMS.txt`로 확인할 수 있다: `certutil -hashfile sofia-ide-<버전>-win-x64.zip SHA256`.
 - AI 창은 이 PC에 설치하고 로그인한 Claude Code, Gemini CLI 또는 Codex CLI를 부른다. 이 프로그램들은 들어 있지 않다.
-- 호스트(pixel 등)는 [sofia-host 릴리스](https://github.com/salesiopark/sofia-host/releases)의 zip을 `%APPDATA%\Sofia Core IDE\plugins\`에 풀고 호스트 보기에서 설치한다.
+- 호스트(pixel 등)는 왼쪽 활동 막대의 호스트 보기에서 고른다. [sofia-host](https://github.com/salesiopark/sofia-host)에서 받을 수 있는 호스트가 보이고, **내려받아 설치**를 누른 뒤 다시 시작하면 된다. (손으로 하려면 [sofia-host 릴리스](https://github.com/salesiopark/sofia-host/releases)의 zip을 `%APPDATA%\Sofia Core IDE\plugins\`에 풀고 호스트 보기에서 설치한다.)
 
 ## 받아서 실행하기 (소스)
 
@@ -81,7 +81,17 @@ python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
 |---|---|---|
 | 파일 | 프로젝트 폴더의 트리 | 전과 같다 |
 | 라이브러리 | 플러그인이 주는 라이브러리 | **설치** 한 번으로 열린 프로젝트의 `lib/`에 복사한다(이미 있으면 덮어쓸지 먼저 묻는다). 설치하지 않은 플러그인의 라이브러리는 흐리게 "플러그인 필요"로 보인다 |
-| 호스트 | 플러그인 패키지 | **설치**·**제거**한다. 호스트와 라이브러리는 플러그인이 가져온다. 바꾼 것은 **IDE를 다시 시작해야** 적용된다(보기 위의 "지금 다시 시작", 저장 안 한 파일이 있으면 먼저 묻고, 취소하면 다시 시작도 취소된다) |
+| 호스트 | 플러그인 패키지 | 위에는 이 PC의 패키지, 아래에는 **GitHub의 [sofia-host](https://github.com/salesiopark/sofia-host)에서 받을 수 있는 호스트**가 보인다. **내려받아 설치**·**업데이트**·**설치**·**제거**한다. 호스트와 라이브러리는 플러그인이 가져온다. 바꾼 것은 **IDE를 다시 시작해야** 적용된다(보기 위의 "지금 다시 시작", 저장 안 한 파일이 있으면 먼저 묻고, 취소하면 다시 시작도 취소된다) |
+
+**GitHub에서 받기.** 호스트 보기를 열면 IDE가 sofia-host의 `catalog.json`(`https://raw.githubusercontent.com/salesiopark/sofia-host/main/catalog.json`, sofia-host의 `tools/make_release.py`가 만든다)을 읽어 이 PC의 플랫폼(`win-x64`)에 맞는 호스트를 보인다(`app/plugin-remote.js`).
+- **보이는 것:** 아직 없는 호스트는 **내려받아 설치**, 전에 내려받은 것보다 새 버전이면 **업데이트**로 보인다. 개발 폴더나 사용자가 직접 둔 같은 id의 패키지는 내려받은 것으로 바꾸지 않는다. 목록은 10분 동안 기억하고, 보기 위의 ⟳는 다시 읽는다.
+- **설치하기 전에 묻는다:** 받는 곳, 파일, 크기를 보이고, 호스트는 IDE와 같은 권한으로 도는 프로그램이라고 알린다.
+- **믿는 곳:** 목록의 주소와 `https://github.com/salesiopark/sofia-host/releases/download/` 아래의 파일만 받는다. 다른 곳을 가리키는 항목은 목록에서 뺀다.
+- **받은 파일의 검사:** 크기와 SHA-256이 목록과 같아야 한다. zip 안에는 id 이름의 폴더 하나만 있어야 한다(`..`, 절대 경로, 링크, 깨진 파일은 거절한다).
+- **설치:** `%APPDATA%\Sofia Core IDE\plugins\` 안의 숨긴 폴더에 먼저 풀고, 그 `sofia-plugin.json`의 id가 맞으면 `plugins\<id>`로 이름을 바꾼다. 실패하면 아무것도 남기지 않고, 이미 있던 버전도 건드리지 않는다. 내려받은 것은 바로 설치 목록에 들어가고 다시 시작하면 불러온다.
+- **sofia-script 버전:** 항목의 `requires.sofia-script`가 IDE가 쓰는 sofia-script보다 새것이면 설치할 수 없다고 보인다.
+- **시험이나 직접 만든 목록:** `SOFIA_PLUGIN_CATALOG=주소`로 다른 목록을 쓴다. 그 목록의 zip은 목록과 같은 폴더 아래에 있어야 하고, http는 이 PC(127.0.0.1)에서만 된다.
+- **자동 시험은 인터넷에 나가지 않는다:** 스스로 띄운 127.0.0.1의 목록만 읽는다.
 
 **플러그인 패키지**는 `sofia-plugin.json`이 있는 폴더다. core는 Sofia 폴더 안의 폴더(sofia-ide 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=폴더`에서 찾는다. 예: `sofia-host/hosts/pixel/sofia-plugin.json`.
 
@@ -119,6 +129,7 @@ python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
 | `app/ide-main.js` | 메인 프로세스: 창, 파일 읽기·쓰기, 실행, 프로젝트, AI. 페이지 파일은 `app://ide/…`로 내고, 플러그인의 페이지 파일은 `app://ide/plugin/<id>/<파일>`로 낸다. `require`만으로는 아무것도 시작하지 않는다 |
 | `app/plugin-web.js` | 플러그인의 페이지 파일(스크립트·스타일)의 이름 검사, `index.html`의 두 표시 채우기, 목록에 있는 파일만 내기 |
 | `app/plugin-catalog.js` | 플러그인 패키지(`sofia-plugin.json`): 찾기, 매니페스트 검사, 플러그인 검사(`checkPlugin`: 아무것도 바꾸지 않음)와 등록, 설치한 것 불러오기(고장 난 것은 건너뜀), 호스트·라이브러리 보기의 목록 |
+| `app/plugin-remote.js` | GitHub의 호스트: sofia-host의 `catalog.json` 읽기와 검사, 내려받기(크기·SHA-256), zip 읽기(경로·링크·CRC 검사), 플러그인 폴더에 풀어 넣기 |
 | `app/preload.js` | 페이지가 메인 프로세스에 부탁할 수 있는 것(파일, 실행, AI). 플러그인의 채널은 이름을 적지 않고 `sofia.plugin.invoke`로 부르며, 창이 열릴 때 메인이 준 목록(`--sofia-plugin-ipc`)에 있는 것만 지나간다 |
 | `app/index.html`, `style.css`, `renderer.js` | 화면: 트리, 탭, 편집기, 출력·문제 창, Markdown 보기, 키. 플러그인이 더하는 자리(`ide` 객체)를 둔다 |
 | `app/ide-api.js` | 화면 플러그인의 등록 자리(`SofiaIde.register`) |
@@ -198,8 +209,8 @@ require('<sofia-ide>/app/start.js').startIde({ id: 'pixel', plugins: [createPixe
 
 | 명령 | 시험 |
 |---|---|
-| `npm test`의 앞쪽, `node --test core/test` | 45개: 실행 코어 10개(규칙, AST·C 실제 실행, 호스트 없는 계획), 호스트 등록 5개(가짜 호스트 `board`·`rig`, `toolPaths`가 프로젝트 폴더보다 먼저인지, 호스트가 하나도 없는 프로세스), 자동완성 3개(`stdlib-api.json`이 최신인지, 표준 라이브러리의 완성·매개변수 안내), `joinApis` 3개, 플러그인 페이지 파일 5개(이름 검사, 표시 채우기, 낼 파일, 폴더 안쪽 검사), preload 1개(플러그인 채널의 허용 목록), `startIde` 프로필 2개, **의존 방향 5개**, **플러그인 패키지 11개**(매니페스트, 찾기, 컬렉션, 명령 줄, 검사가 아무것도 바꾸지 않는지, 불러오기, 고장 난 것 건너뛰기, 보기의 목록) |
-| `electron . --selftest` | core 자동 시험 12개, 보이지 않는 창에서: 플러그인이 없는 화면(메뉴 6개, pixel 부분·채널·예제 없음), 새 콘솔 프로젝트를 F5(AST)·Ctrl+F5(C)로 실행해 명령 줄과 같은지, `input()`과 입력 끝, 오류 줄로 가기, `import pixel`이 호스트 없이 AST로 도는지, Markdown의 그림과 편집기 되돌아옴·모두 닫기, PNG에 편집기가 없는지, **활동 막대(위치, 보기 바꾸기, 접기)**, **고장 난 플러그인이 있어도 시작하고 호스트 보기에 이유가 보이는지, 설치한 플러그인의 호스트로 프로그램이 가는지**, **설치·제거·취소와 다시 시작 안내**, **라이브러리 설치와 덮어쓰기 질문**, 페이지 콘솔 오류 없음 |
+| `npm test`의 앞쪽, `node --test core/test` | 52개: 실행 코어 10개(규칙, AST·C 실제 실행, 호스트 없는 계획), 호스트 등록 5개(가짜 호스트 `board`·`rig`, `toolPaths`가 프로젝트 폴더보다 먼저인지, 호스트가 하나도 없는 프로세스), 자동완성 3개(`stdlib-api.json`이 최신인지, 표준 라이브러리의 완성·매개변수 안내), `joinApis` 3개, 플러그인 페이지 파일 5개(이름 검사, 표시 채우기, 낼 파일, 폴더 안쪽 검사), preload 1개(플러그인 채널의 허용 목록), `startIde` 프로필 2개, **의존 방향 5개**, **플러그인 패키지 11개**(매니페스트, 찾기, 컬렉션, 명령 줄, 검사가 아무것도 바꾸지 않는지, 불러오기, 고장 난 것 건너뛰기, 보기의 목록), **GitHub의 호스트 7개**(목록의 주소, 목록 검사와 뺀 항목, 버전, 설치·업데이트·그대로 둘 것, zip 읽기와 거절, 내려받기의 크기·SHA-256·https, 숨긴 폴더를 거친 설치와 교체) |
+| `electron . --selftest` | core 자동 시험 13개, 보이지 않는 창에서: 플러그인이 없는 화면(메뉴 6개, pixel 부분·채널·예제 없음), 새 콘솔 프로젝트를 F5(AST)·Ctrl+F5(C)로 실행해 명령 줄과 같은지, `input()`과 입력 끝, 오류 줄로 가기, `import pixel`이 호스트 없이 AST로 도는지, Markdown의 그림과 편집기 되돌아옴·모두 닫기, PNG에 편집기가 없는지, **활동 막대(위치, 보기 바꾸기, 접기)**, **고장 난 플러그인이 있어도 시작하고 호스트 보기에 이유가 보이는지, 설치한 플러그인의 호스트로 프로그램이 가는지**, **설치·제거·취소와 다시 시작 안내**, **GitHub 목록에서 내려받아 설치**(127.0.0.1에 띄운 목록: 보이는 항목, SHA-256이 다른 파일 거절, 새 sofia-script가 필요한 것은 막힘, 플러그인 폴더에 설치), **라이브러리 설치와 덮어쓰기 질문**, 페이지 콘솔 오류 없음 |
 
 시험이 쓰는 외부 값: `SOFIA_PYTHON`(Python), `SOFIA_REQUIRE_TOOLS=1`(C 실행기가 없으면 건너뛰지 않고 실패).
 

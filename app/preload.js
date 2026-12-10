@@ -44,6 +44,9 @@ contextBridge.exposeInMainWorld('sofia', {
     install: (id) => ipcRenderer.invoke('packages:install', id),
     uninstall: (id) => ipcRenderer.invoke('packages:uninstall', id),
     restart: () => ipcRenderer.invoke('packages:restart'),
+    // the hosts of the repository of hosts (its catalog.json on GitHub), and downloading one of them (the IDE asks first)
+    remote: (opts) => ipcRenderer.invoke('packages:remote', opts),
+    download: (id) => ipcRenderer.invoke('packages:download', id),
   },
   toggleDevTools: () => ipcRenderer.invoke('win:devtools'),
   closeWindow: () => ipcRenderer.invoke('win:close'),

@@ -13,7 +13,8 @@
 // ({ "dir": "hosts" }) whose folder `dir` holds a package in each of its folders (the repository sofia-host/ keeps the hosts so).
 // Which packages are installed is the user's choice (settings.json: installedPlugins; --plugins=a,b says it for one run). The
 // plugins of the installed packages are loaded when the IDE starts: installing or removing one takes effect at the next start.
-// A plugin is the program's own code, run with the same rights as the IDE: only packages the user put in those folders are loaded.
+// A plugin is the program's own code, run with the same rights as the IDE: only packages the user put in those folders are loaded
+// (or downloaded into <userData>/plugins from the Host view, after the user said yes: plugin-remote.js).
 //
 // A plugin that cannot be taken (a fault in its manifest, its code, its hosts or its channels) is that plugin's fault alone: it is
 // noted for the page and the IDE starts without it, so it can still be removed. The product's own plugins (startIde) are not
@@ -379,5 +380,5 @@ function libsListing({ plugins, packages, loaded, projectDir }) {
 }
 
 module.exports = {
-  MANIFEST, readManifest, discover, optionsOf, idsOf, pluginRoots, checkPlugin, takePlugin, createPlugin, loadInstalled, describe, libsListing,
+  MANIFEST, ID_RE, readManifest, discover, optionsOf, idsOf, pluginRoots, checkPlugin, takePlugin, createPlugin, loadInstalled, describe, libsListing,
 };

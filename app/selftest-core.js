@@ -22,7 +22,7 @@ const PNG_1X1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
 // ctx: BUNDLED is the runtime the IDE runs on (the Sofia folder of a developer's copy, resources/runtime of the packed program),
 // python the Python the IDE runs it with: the command line the output is compared with uses the same two
-async function run(win, { SOFIA_ROOT, BUNDLED, python: idePython, core }) {
+async function run(win, { SOFIA_ROOT, BUNDLED, python: idePython, core, installDir }) {
   const LAY = core.resolveLayout(BUNDLED || SOFIA_ROOT);
   const wc = win.webContents;
   const pageErrors = [];
@@ -296,6 +296,67 @@ async function run(win, { SOFIA_ROOT, BUNDLED, python: idePython, core }) {
       expect(refused && /설치할 수 있는 플러그인이 아닙니다/.test(refused.error), `an unknown package was taken: ${JSON.stringify(refused)}`);
       await press('broken', '설치');                                // (back as it was, for what follows)
       await waitState('broken', 'error');
+    });
+
+    await check('core: the Host view lists the hosts of the catalog (here one served on this PC), downloads one, checks it and installs it; a file that does not match is refused, one that needs a newer sofia-script cannot be installed', async () => {
+      const http = require('http');
+      const crypto = require('crypto');
+      const R = require('./plugin-remote.js');
+      const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+      const zipOf = (id, version) => R.makeZip([
+        { name: `${id}/` },
+        { name: `${id}/sofia-plugin.json`, data: JSON.stringify({ id, name: `${id} 호스트`, version, description: '내려받은 시험용 플러그인', main: 'main.js' }) },
+        { name: `${id}/main.js`, data: `exports.createPlugin = () => ({ id: '${id}' });\n` },
+      ]);
+      const good = zipOf('fetched', '1.0.0');
+      const bad = Buffer.from(good);
+      bad[bad.length - 40] ^= 0xff;                               // (same size, another SHA-256)
+      const served = { '/fetched-1.0.0.zip': good, '/tampered-1.0.0.zip': bad, '/later-1.0.0.zip': good, '/demo-9.0.0.zip': good };
+      let catalogText = '';
+      const server = http.createServer((req, res) => {
+        const body = req.url === '/catalog.json' ? Buffer.from(catalogText) : served[req.url];
+        res.writeHead(body ? 200 : 404, body ? { 'content-length': body.length } : {});
+        res.end(body || '');
+      });
+      await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+      const base = `http://127.0.0.1:${server.address().port}/`;
+      const entry = (id, version, requires = '1.0.0') => ({
+        id, name: `${id} 호스트`, version, description: '시험용', platform: R.platformId(), requires: { 'sofia-script': requires },
+        url: `${base}${id}-${version}.zip`, sha256: sha(good), size: good.length,
+      });
+      catalogText = JSON.stringify({ format: 1, packages: [entry('fetched', '1.0.0'), entry('tampered', '1.0.0'), entry('later', '1.0.0', '99.0.0'), entry('demo', '9.0.0')] });
+      const remoteCards = () => js("[...document.querySelectorAll('#hosts-body .card[data-remote]')].map((c) => ({ id: c.dataset.remote, action: c.dataset.action, text: c.textContent, disabled: c.querySelector('button').disabled }))");
+      const leftovers = () => (fs.existsSync(installDir) ? fs.readdirSync(installDir) : []);
+      process.env.SOFIA_PLUGIN_CATALOG = `${base}catalog.json`;
+      try {
+        await bar('hosts');
+        await js('ideTest.refreshHostsView({ refresh: true })');
+        await until("document.querySelectorAll('#hosts-body .card[data-remote]').length === 3", 8000);
+        let cards = await remoteCards();
+        const by = (id) => cards.find((c) => c.id === id);
+        expect(by('fetched') && by('fetched').action === 'install' && /내려받아 설치/.test(by('fetched').text) && !by('fetched').disabled, `fetched: ${JSON.stringify(by('fetched'))}`);
+        expect(by('later') && by('later').disabled && /99\.0\.0 이상이 필요/.test(by('later').text), `later: ${JSON.stringify(by('later'))}`);
+        expect(!by('demo'), 'a package of this PC (a developer\'s folder) is offered for download');
+        // a file that is not the catalog's: refused, nothing written
+        await js("ideTest.downloadHost('tampered')");
+        await until("/SHA-256/.test((document.querySelector('#hosts-body .card[data-remote=\"tampered\"] .card-err') || {}).textContent || '')", 8000);
+        expect(leftovers().length === 0, `a refused download left ${leftovers()}`);
+        // the right one: unpacked into the plugin folder, installed, taken at the next start
+        await js("ideTest.downloadHost('fetched')");
+        await until("(() => { const c = document.querySelector('#hosts-body .card[data-plugin=\"fetched\"]'); return !!c && c.dataset.state === 'adding'; })()", 8000);
+        expect(fs.existsSync(path.join(installDir, 'fetched', 'sofia-plugin.json')), 'the package is not in the plugin folder');
+        expect(JSON.stringify(leftovers()) === '["fetched"]', `the plugin folder holds ${leftovers()}`);
+        cards = await remoteCards();
+        expect(!by('fetched') && by('tampered'), `after the download the catalog offers ${cards.map((c) => c.id)}`);
+        expect(await js("!!document.getElementById('hosts-restart')"), 'no restart is asked for');
+        // (back as it was: not installed, the folder stays)
+        await js("[...document.querySelectorAll('#hosts-body .card[data-plugin=\"fetched\"] button')].find((b) => b.textContent === '설치 취소').click()");
+        await until("(() => { const c = document.querySelector('#hosts-body .card[data-plugin=\"fetched\"]'); return !!c && c.dataset.state === 'available'; })()", 5000);
+        return `offered ${cards.length + 1}, fetched installed, tampered refused`;
+      } finally {
+        delete process.env.SOFIA_PLUGIN_CATALOG;
+        await new Promise((ok) => server.close(ok));
+      }
     });
 
     await check('core: the Lib view lists the libraries of the plugins loaded, installs one into the open project, and keeps those of an uninstalled plugin waiting', async () => {
