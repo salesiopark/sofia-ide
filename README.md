@@ -16,7 +16,7 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 
 ## Windows 프로그램으로 받기
 
-[Releases](https://github.com/salesiopark/sofia-ide/releases/latest)에서 `sofia-ide-<버전>-win-x64.zip`을 받아 압축을 풀고 `Sofia Core IDE.exe`를 실행한다. 설치할 것이 없다. SofiaScript 실행 도구가 `resources\runtime`에 들어 있다(sofia-script 릴리스: Python, 실행기 세 개, `sofia.exe`, 예제, 설명서).
+[Releases](https://github.com/salesiopark/sofia-ide/releases/latest)에서 `sofia-ide-<버전>-win-x64.zip`(또는 더 작은 `.7z`: Windows 11 23H2 이상의 탐색기, 7-Zip, NanaZip으로 푼다)을 받아 압축을 풀고 `Sofia Core IDE.exe`를 실행한다. 설치할 것이 없다. SofiaScript 실행 도구가 `resources\runtime`에 들어 있다(sofia-script 릴리스: Python, 실행기 세 개, `sofia.exe`, 예제, 설명서).
 
 - 서명하지 않은 프로그램이라 처음 실행할 때 Windows가 "PC 보호" 경고를 띄울 수 있다("추가 정보 → 실행").
 - 받은 파일은 같은 릴리스의 `SHA256SUMS.txt`로 확인할 수 있다: `certutil -hashfile sofia-ide-<버전>-win-x64.zip SHA256`.
@@ -66,10 +66,10 @@ npm run pack                      # Windows 프로그램 폴더 out/Sofia Core I
 python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
 ```
 
-1. `node tools/pack.js`로 프로그램 폴더를 만든다(`out/Sofia Core IDE-win32-x64`). asar에는 `app/`, `core/runcore.js`·`stdapi.js`, `grammar/`, `LICENSE`, 화면이 싣는 패키지 파일만 넣는다. exe의 아이콘은 `assets/icon.ico`다(`python tools/make_icon.py`로 다시 그린다).
-2. sofia-script 릴리스 zip을 최상위 폴더 없이 `resources/runtime`에 푼다. zip 옆에 `SHA256SUMS.txt`가 있으면 먼저 맞춰 본다. IDE는 Sofia 폴더 안에 있지 않으면 여기서 Python, 실행기, 예제, 설명서를 찾는다.
+1. `node tools/pack.js`로 프로그램 폴더를 만든다(`out/Sofia Core IDE-win32-x64`). asar에는 `app/`, `core/runcore.js`·`stdapi.js`, `grammar/`, `LICENSE`, 화면이 싣는 패키지 파일만 넣는다. Monaco의 언어 워커(ts·css·html·json: 모든 언어에 editor 워커를 쓴다)와 한국어 밖의 메시지 파일은 뺀다. Chromium의 `locales/`는 `en-US.pak`, `ko.pak`만 남긴다. exe의 아이콘은 `assets/icon.ico`다(`python tools/make_icon.py`로 다시 그린다).
+2. sofia-script 릴리스 zip을 최상위 폴더 없이 `resources/runtime`에 푼다. zip 옆에 `SHA256SUMS.txt`가 있으면 먼저 맞춰 본다. Python에서 여기서 돌리는 코드가 쓰지 않는 ssl(OpenSSL)과 sqlite3은 뺀다(`RUNTIME_LEAVE_OUT`). IDE는 Sofia 폴더 안에 있지 않으면 여기서 Python, 실행기, 예제, 설명서를 찾는다.
 3. 맨 위에 `README.txt`, `LICENSE-sofia-ide.txt`, `licenses/`(asar에 든 라이브러리의 라이선스)를 둔다.
-4. `dist/sofia-ide-<버전>-win-x64.zip`과 `dist/SHA256SUMS.txt`를 만든다.
+4. `dist/sofia-ide-<버전>-win-x64.zip`, 같은 내용의 `.7z`(LZMA2, PATH의 7-Zip 또는 NanaZip `7z`; `--no-7z`로 뺀다), `dist/SHA256SUMS.txt`를 만든다.
 
 묶은 프로그램도 자동 시험을 돌릴 수 있다: `"Sofia Core IDE.exe" --selftest --plugin-dir=<core/test/fixtures/plugins의 복사본>`. 시험용 플러그인은 asar에 넣지 않으므로 이렇게 건넨다.
 

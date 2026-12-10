@@ -7,6 +7,9 @@
 // resources/app.asar and the Sofia folder is resources/. What goes in is listed (IN), not what stays out:
 //   app/, core/runcore.js + stdapi.js, grammar/, LICENSE, package.json (main: app/core-main.js), and of the packages only what the
 //   page loads (Monaco's min build, the TextMate release files, marked, DOMPurify)
+// Of Monaco's min build the language workers (ts, css, html, json: renderer.js gives every label the editor worker) and the
+// messages of other languages than Korean (the IDE sets no Monaco language: English) stay out. Of Chromium's locales/ only
+// those of KEEP_LOCALES are kept (Chromium falls back to en-US): the zip is that much smaller.
 // The Sofia runtime is not in it: tools/make_release.py puts the sofia-script release beside the asar (resources/runtime: Python
 // and sofia.exe could not read it inside app.asar), where the IDE looks when it is not in a Sofia folder, and makes the zip.
 'use strict';
@@ -26,9 +29,13 @@ const IN = ['app', 'core/runcore.js', 'core/stdapi.js', 'grammar', 'LICENSE'];
 const LEAVE_OUT_PACKAGES = [
   /^\/monaco-editor\/(esm|dev)(\/|$)/,
   /^\/monaco-editor\/(monaco\.d\.ts|CHANGELOG\.md|README\.md)$/,
+  /^\/monaco-editor\/min\/vs\/assets\/(ts|css|html|json)\.worker-[\w-]+\.js$/,
+  /^\/monaco-editor\/min\/vs\/nls\/lang\/(?!ko\.)/,
   /^\/vscode-textmate\/(types|CHANGELOG\.md|README\.md)(\/|$)/,
   /^\/vscode-oniguruma\/(main\.d\.ts|README\.md|SECURITY\.md)$/,
 ];
+// what of Chromium's locales/ is kept
+const KEEP_LOCALES = ['en-US.pak', 'ko.pak'];
 
 // copies `from` to `to`; `skip(pathInside)` tells what is left out (a path starting with /)
 function copy(from, to, skip = () => false, inside = '') {
@@ -90,6 +97,18 @@ async function main() {
       asar: true,
       prune: false,                       // (the staging folder holds only what goes in)
     });
+    for (const out of dirs) {
+      const locales = path.join(out, 'locales');
+      const kept = fs.readdirSync(locales).filter((n) => KEEP_LOCALES.includes(n));
+      if (kept.length !== KEEP_LOCALES.length) {
+        throw new Error(`${locales} lacks ${KEEP_LOCALES.filter((n) => !kept.includes(n)).join(', ')}`);
+      }
+      for (const n of fs.readdirSync(locales)) {
+        if (!KEEP_LOCALES.includes(n)) {
+          fs.rmSync(path.join(locales, n));
+        }
+      }
+    }
     console.log(dirs.join('\n'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
