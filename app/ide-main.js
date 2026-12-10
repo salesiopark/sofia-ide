@@ -44,6 +44,7 @@ const PROFILE = getProfile();
 const PLUGIN_CTX = {
   app,
   dialog,
+  core,                      // the run core this IDE runs on: the one module (a plugin must not require() its own copy: the hosts are registered in this one)
   sofiaRoot: SOFIA_ROOT,
   bundled: () => BUNDLED,
   window: () => win,
@@ -581,7 +582,13 @@ const send = (channel, data) => {
 };
 // One run at a time. Every message about a run carries its number, so the page shows nothing of an older one.
 let runId = 0;
-const runner = new core.Runner({ input: 'pipe', onOutput: (text, stream) => send('run:output', { id: runId, text, stream }) });
+// SOFIA_CORE_DIR tells the tools (a host's run tool, e.g. pixel.py) where the Sofia core is, so that a tool does not have to guess it from
+// the place it lies in: a host kept in a folder of its own (sofia-host/hosts/<id>, or an installed package) finds the core all the same.
+const runner = new core.Runner({
+  input: 'pipe',
+  onOutput: (text, stream) => send('run:output', { id: runId, text, stream }),
+  env: Object.assign({}, process.env, { SOFIA_CORE_DIR: core.resolveLayout(BUNDLED).coreRoot }),
+});
 let currentFolder = null;                  // the folder the page has open (folder:opened)
 // the AI panel (ai.js): Claude Code in the open project folder
 const aiRunner = new AiRunner((ev) => send('ai:event', ev));

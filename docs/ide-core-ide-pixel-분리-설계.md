@@ -294,3 +294,62 @@ core 채널(preload에 이름이 있다): `packages:list`·`install`·`uninstall
 - 설치한 플러그인의 라이브러리는 그 플러그인이 `libs`의 `srcOf`로 준다. 코드 없이 데이터만 있는 패키지는 아직 없다.
 - 설정 폴더는 시작한 제품의 것이다: ide-core에 pixel을 설치해 쓰면 pixel 플러그인의 도트 초안과 완성 목록 캐시는 `%APPDATA%\Sofia Core IDE`에 쌓이고, ide-pixel(`Sofia IDE`)의 것과 따로다. 설치한 플러그인 목록(`installedPlugins`)도 제품마다 따로다.
 - 플러그인 코드는 IDE와 같은 권한이다. 지금은 사용자가 둔 폴더만 보지만, 내려받은 패키지를 설치하는 길을 열 때는 출처 확인이 먼저 필요하다.
+
+## 12. 호스트 저장소 sofia-host로 옮기기 (2026-12-10, 같은 날 뒤에 더함)
+
+요청: 호스트들을 저장소 하나(`sofia-host`)에 모으고, ide-core의 플러그인 창에 그 안의 호스트가 보이고 하나씩 설치되게 한다. 이 장은 그 1·2단계(구조 만들기, pixel 옮기기)이고, GitHub에서 내려받는 설치(3·4단계)는 아직 하지 않았다. 11장의 "ide-pixel은 제품이면서 패키지다"는 이 장으로 바뀐다: 패키지는 `sofia-host/hosts/pixel`이고, ide-pixel은 제품만 남았다.
+
+### 12.1 배치
+
+```
+Sofia/
+  ide-core/                         core IDE (바뀐 것: toolPaths, 컬렉션, ctx.core, SOFIA_CORE_DIR)
+  ide-pixel/                        제품만: app/main.js, app/core-ref.js, tools/, core/test/product.test.js
+  sofia-host/                       호스트 저장소 (git init만, 커밋 없음)
+    sofia-plugins.json              { "dir": "hosts" }
+    hosts/pixel/                    옛 sofia-host-pixel(런타임) + 옛 ide-pixel의 플러그인 코드
+      sofia-plugin.json             main: ide/app/pixel-plugin.js
+      ide/app/                      pixel-plugin, pixel-renderer, 편집기들, png, selftest, pixel.css
+      ide/core/                     hosts/pixel.js, pixelapi.js, test/(10개 + _sofia.js)
+      pixel.py, build.py, tests.py, *.c, docs/, examples/, lib/ …
+```
+
+### 12.2 위치에 기대지 않기
+
+| 자리 | 전 | 후 |
+|---|---|---|
+| Python 도구(`pixel.py`·`build.py`·`tests.py`) | 폴더 이름 `sofia-host-pixel`로 배치를 짐작 | 코어는 `SOFIA_CORE_DIR`, 없으면 위로 올라가며 `sofia-core/`를 찾는다. `pixel.exe`는 자기 `build/`. 옛 한 폴더 배치는 `../../include/sofia.h`가 있는지로만 알아본다 |
+| IDE의 실행 | 환경변수를 넣지 않음 | `Runner`의 `env`에 `SOFIA_CORE_DIR`(F5·F6·Ctrl+F5, 나중에 호스트로 다시 실행, Shape·복합개체 미리보기 모두 이 한 `Runner`를 지난다) |
+| 호스트 도구 찾기 | 프로젝트 폴더에서 위로 상대 후보 | 호스트가 `toolPaths`(절대 경로)를 주면 설정한 경로 다음, 위로 찾기 **전에** 본다. 받은 프로젝트 안의 같은 이름 도구가 호스트의 도구를 가로채지 못한다 |
+| 플러그인의 실행 코어 | `core-ref.js`의 경로로 `require` | `ctx.core`로 받는다. 없으면 이유를 말하며 던진다. 경로 철자가 달라 `runcore.js`가 둘로 로드될 일이 없다 |
+| pixel 호스트의 폴더 | Sofia 폴더 기준으로 짐작 | `HOST_ROOT`를 `pixel.js`의 자리에서 계산. asar 안이면(묶은 앱) 옛 배치로 폴백한다(외부 프로세스는 asar를 못 읽는다) |
+| 패키지 찾기 | Sofia 폴더 안의 폴더 한 층 | 그 폴더가 컬렉션(`sofia-plugins.json`)이면 그 `dir` 안의 폴더들도. core는 저장소 이름을 모른다(의존 방향 시험이 그대로 지킨다) |
+| pixel의 Node 시험 | `../../../ide-core/…` | `_sofia.js` 하나가 ide-core의 자리를 안다(`SOFIA_IDE_CORE_DIR`로 바꿀 수 있다) |
+
+`toolPaths`를 `toolCandidates`에 절대 경로 문자열로 섞지 않고 따로 둔 것은, `TOOLS`가 언제나 조각 배열이라는 기존 약속(`ide-main.js`가 도구가 없을 때 `join('/')`로 안내 글을 만든다)을 깨지 않기 위해서다.
+
+### 12.3 검토
+
+agy(gemini neon high, 읽기 전용)에게 계획을 검토받았다. 받아들인 것: `Runner`에 `SOFIA_CORE_DIR`, 폴더 이름 대신 `include/sofia.h`로 옛 배치 알아보기, 위로 올라가며 코어 찾기, 절대 경로 도구를 프로젝트 폴더보다 먼저(하이재킹 방지), `ctx.core`, 컬렉션 매니페스트, 시험의 경로 길잡이 한 곳, `pack.js`는 매니페스트와 `ide/`만 싣고 시험은 빼기, asar 안이면 `HOST_ROOT`를 쓰지 않기, 이동 중 Sofia 안에 사본이 둘 생기지 않게 백업을 Sofia 밖에(`.sf` 개수를 세는 자동 시험), `productName` 단언은 제품에 남기기. 미룬 것은 12.5.
+
+### 12.4 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| ide-core `node --test` | 45개 통과(43 + `toolPaths` 1 + 컬렉션 1) |
+| pixel 패키지 `node --test ide/core/test` | 61개 통과 |
+| ide-pixel `node --test core/test` | 2개 통과(제품) |
+| core 자동 시험 | 12개 통과 |
+| pixel 자동 시험(내장) | 35 ok, 11장의 기준선과 **diff 0** |
+| core + 설치한 pixel(`selftest:installed`, `--plugin-dir=sofia-host`) | 35 ok, 내장과 **diff 0** |
+| pixel 런타임 `tests.py` | 546/546 |
+| 묶은 앱(`pack.js`) | pixel이 "이 IDE에 포함", `pixel.ui` 제공, 활동 막대, pixel 채널, 페이지 오류 0, asar에 시험 파일 0개(`sofia-host`에서는 매니페스트·`sofia-plugins.json`·`ide/app`·`ide/core/{hosts,pixelapi}`만) |
+
+### 12.5 남은 일 (3·4단계에서)
+
+- AI 창의 읽기 권한이 `DOCS_ROOT` 하나다. 사용자 폴더(`%APPDATA%\…\plugins\pixel`)에 설치한 플러그인의 문서·예제를 AI가 읽으려면, 플러그인이 준 문서·예제 폴더만 더 허용해야 한다(플러그인 폴더 전체나 설정 폴더는 안 된다).
+- 패키지를 찾는 순서(`--plugin-dir` > 사용자 설치 > 개발 폴더로 바꾸기), 다른 자리의 같은 id는 우선인 것이 조용히 이기게 하기, 묶은 앱에서는 Sofia 폴더를 찾지 않기.
+- `insideRoot`에 `realpath` 검사(내려받은 패키지 안의 심볼릭 링크), 사용자 폴더에서는 폴더 이름 == `id`.
+- GitHub Releases에서 호스트별 zip과 `catalog.json`: 허용 목록, HTTPS, SHA-256, 설치 동의, Zip Slip 차단, 임시 폴더에 풀고 이름 바꾸기.
+- 묶은 앱의 런타임(Python, `pixel.py`, `pixel.exe`)은 asar 밖(`resources/runtime`)에 둬야 한다. 지금 묶은 앱은 Sofia 폴더의 도구를 쓴다(11장과 같다).
+- ide-core 저장소에 `sofia-core`를 서브모듈로 넣고 `SOFIA_ROOT`가 그것을 먼저 보게 하기.

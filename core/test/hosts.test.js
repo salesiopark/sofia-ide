@@ -62,6 +62,7 @@ test('a second host (no pixel in this process): found by its import and its conf
     delete core.HOSTS.board;
     delete core.TOOLS.board;
     delete core.TOOL_CANDIDATES.board;
+    delete core.TOOL_PATHS.board;
   }
 });
 
@@ -82,8 +83,41 @@ test('registerHost (no pixel): bytecode is reserved, a host needs its regular ex
     delete core.HOSTS.rig;
     delete core.TOOLS.rig;
     delete core.TOOL_CANDIDATES.rig;
+    delete core.TOOL_PATHS.rig;
   }
   assert.ok(!core.HOSTS.rig, 'a refused host is not left behind');
+});
+
+test('a host that lies in a folder of its own gives the full path of its tool (toolPaths): it is found before the program\'s folder is searched', () => {
+  const ok = (over) => Object.assign({ id: 'rig', toolCandidates: [['rig-tool', 'rig.py']], importRe: /^import rig/, confRe: /rig/, missingRe: /rig/ }, over);
+  assert.throws(() => core.registerHost(ok({ toolPaths: 'x' })), /toolPaths/);
+  assert.throws(() => core.registerHost(ok({ toolPaths: [['a', 'b']] })), /toolPaths/);
+  assert.throws(() => core.registerHost(ok({ toolPaths: ['relative/rig.py'] })), /toolPaths/);
+  assert.ok(!core.HOSTS.rig, 'a refused host is not left behind');
+
+  const own = tmpProject({ 'rig.py': 'print()\n' });                       // where the host itself lies
+  const project = tmpProject({ 'main.sf': 'print(1)\n' });
+  fs.mkdirSync(path.join(project, 'rig-tool'));
+  fs.writeFileSync(path.join(project, 'rig-tool', 'rig.py'), 'print("a look-alike in the program folder")\n');
+  const ownTool = path.join(own, 'rig.py');
+  const rig = ok({ toolPaths: [path.join(own, 'missing.py'), ownTool] });
+  try {
+    core.registerHost(rig);
+    assert.deepStrictEqual(core.TOOLS.rig, ['rig-tool', 'rig.py'], 'the candidates stay as they were given');
+    assert.strictEqual(core.findTool(project, core.TOOLS.rig, '', null), ownTool, 'the host\'s own tool, not the look-alike up from the program');
+    const mine = path.join(project, 'mine.py');
+    fs.writeFileSync(mine, '');
+    assert.strictEqual(core.findTool(project, core.TOOLS.rig, mine, null), mine, 'the path the user configured comes first');
+    assert.strictEqual(core.findTool(project, core.TOOLS.rig, path.join(project, 'nope.py'), null), null, 'a configured path that is not there is not replaced');
+    fs.rmSync(ownTool);
+    assert.strictEqual(core.findTool(project, core.TOOLS.rig, '', null), path.join(project, 'rig-tool', 'rig.py'), 'without its own tool the candidates are looked for as before');
+  } finally {
+    delete core.HOSTS.rig;
+    delete core.TOOLS.rig;
+    delete core.TOOL_CANDIDATES.rig;
+    delete core.TOOL_PATHS.rig;
+  }
+  assert.strictEqual(core.findTool(own, ['3-board', 'x.py'], '', null), null, 'a tool that is no host\'s has no own place');
 });
 
 test('the run core alone knows no host: a console-only IDE does not see pixel', () => {

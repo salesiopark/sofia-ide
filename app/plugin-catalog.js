@@ -3,12 +3,14 @@
 //
 // A package is a folder with a manifest, sofia-plugin.json:
 //   { "id": "pixel", "name": "Pixel", "version": "0.1.0", "description": "...",
-//     "main": "app/pixel-plugin.js", "export": "createPixelPlugin",
+//     "main": "ide/app/pixel-plugin.js", "export": "createPixelPlugin",
 //     "hosts": [{ "id": "pixel", "label": "Pixel 게임 창" }], "libs": [{ "name": "pixel.ui", "description": "..." }] }
 //   id, name, main   required (main: a .js file inside the folder that exports the plugin's factory: createPlugin(ctx) -> plugin)
 //   export           the factory's name in main's exports (the default: exports.createPlugin, or the exports themselves)
 //   hosts, libs      only for the lists the page shows before the plugin is loaded; the plugin itself says what it has
 // The packages are looked for in the folders beside this IDE (the Sofia folder), in <userData>/plugins, and in --plugin-dir=DIR.
+// In each of those folders a package is a folder of it, or the folder itself; or a collection: a folder with a sofia-plugins.json
+// ({ "dir": "hosts" }) whose folder `dir` holds a package in each of its folders (the repository sofia-host/ keeps the hosts so).
 // Which packages are installed is the user's choice (settings.json: installedPlugins; --plugins=a,b says it for one run). The
 // plugins of the installed packages are loaded when the IDE starts: installing or removing one takes effect at the next start.
 // A plugin is the program's own code, run with the same rights as the IDE: only packages the user put in those folders are loaded.
@@ -23,6 +25,7 @@ const path = require('path');
 const { webOf, insideRoot } = require('./plugin-web.js');
 
 const MANIFEST = 'sofia-plugin.json';
+const COLLECTION = 'sofia-plugins.json';
 const ID_RE = /^[a-z][a-z0-9_-]{0,23}$/;
 const HOST_ID_RE = /^[a-z][a-z0-9_]*$/;
 const CHANNEL_RE = /^[a-z]+:[A-Za-z]+$/;
@@ -118,19 +121,42 @@ function discover(roots) {
     }
     return true;
   };
+  const foldersIn = (dir) => {
+    try {
+      return fs.readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules').map((e) => path.join(dir, e.name));
+    } catch (e) {
+      return [];                         // (a folder that is not there: no packages)
+    }
+  };
+  // A collection is a folder that keeps several packages together (one repository of hosts): its sofia-plugins.json names the folder
+  // inside it where each package has a folder of its own: { "dir": "hosts" }.
+  const collect = (dir) => {
+    const file = path.join(dir, COLLECTION);
+    if (!fs.existsSync(file)) {
+      return false;
+    }
+    let sub;
+    try {
+      sub = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')).dir;
+    } catch (e) {
+      problems.push({ dir, error: `${COLLECTION}을(를) 읽지 못했습니다: ${e.message}` });
+      return true;
+    }
+    if (typeof sub !== 'string' || !LIB_DIR_RE.test(sub)) {
+      problems.push({ dir, error: `${COLLECTION}: dir은 폴더 이름이어야 합니다` });
+      return true;
+    }
+    foldersIn(path.join(dir, sub)).forEach(consider);
+    return true;
+  };
   for (const root of roots) {
-    if (typeof root !== 'string' || !path.isAbsolute(root) || consider(root)) {
+    if (typeof root !== 'string' || !path.isAbsolute(root) || consider(root) || collect(root)) {
       continue;
     }
-    let entries = [];
-    try {
-      entries = fs.readdirSync(root, { withFileTypes: true });
-    } catch (e) {
-      continue;                          // (a folder that is not there: no packages)
-    }
-    for (const e of entries) {
-      if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules') {
-        consider(path.join(root, e.name));
+    for (const dir of foldersIn(root)) {
+      if (!consider(dir)) {
+        collect(dir);
       }
     }
   }

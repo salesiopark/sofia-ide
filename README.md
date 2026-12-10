@@ -38,11 +38,13 @@ npm run stdlib                    # app/stdlib-api.json을 VM의 이름과 문�
 | 라이브러리 | 플러그인이 주는 라이브러리 | **설치** 한 번으로 열린 프로젝트의 `lib/`에 복사한다(이미 있으면 덮어쓸지 먼저 묻는다). 설치하지 않은 플러그인의 라이브러리는 흐리게 "플러그인 필요"로 보인다 |
 | 호스트 | 플러그인 패키지 | **설치**·**제거**한다. 호스트와 라이브러리는 플러그인이 가져온다. 바꾼 것은 **IDE를 다시 시작해야** 적용된다(보기 위의 "지금 다시 시작", 저장 안 한 파일이 있으면 먼저 묻고, 취소하면 다시 시작도 취소된다) |
 
-**플러그인 패키지**는 `sofia-plugin.json`이 있는 폴더다. core는 Sofia 폴더 안의 폴더(ide-core 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=폴더`에서 찾는다. 예: `ide-pixel/sofia-plugin.json`.
+**플러그인 패키지**는 `sofia-plugin.json`이 있는 폴더다. core는 Sofia 폴더 안의 폴더(ide-core 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=폴더`에서 찾는다. 예: `sofia-host/hosts/pixel/sofia-plugin.json`.
+
+**컬렉션**은 여러 패키지를 한곳에 둔 폴더다(호스트 저장소 `sofia-host/`). 그 폴더의 `sofia-plugins.json`이 패키지들이 든 하위 폴더를 알려 준다: `{ "dir": "hosts" }`면 `hosts/` 안의 폴더 하나하나가 패키지다. 컬렉션은 위 자리들 바로 아래에 있어도, `--plugin-dir`로 줘도 찾는다. core는 저장소 이름을 모른다.
 
 ```json
 { "id": "pixel", "name": "Pixel", "version": "0.1.0", "description": "…",
-  "main": "app/pixel-plugin.js", "export": "createPixelPlugin",
+  "main": "ide/app/pixel-plugin.js", "export": "createPixelPlugin",
   "hosts": [{ "id": "pixel", "label": "Pixel 게임 창" }], "libs": [{ "name": "pixel.ui", "description": "…" }] }
 ```
 
@@ -55,6 +57,7 @@ npm run stdlib                    # app/stdlib-api.json을 VM의 이름과 문�
 - **설치 목록**은 `settings.json`의 `installedPlugins`다. 설치한 플러그인은 IDE를 시작할 때 불러온다. 제품이 이미 가진 플러그인(ide-pixel의 pixel)은 "이 IDE에 포함"으로 보이고 제거할 수 없다.
 - **고장 난 플러그인이 IDE를 막지 않는다.** 설치한 플러그인의 매니페스트·코드·호스트·채널에 문제가 있으면 그 플러그인만 빼고 시작하고, 호스트 보기에 이유가 빨갛게 보이고 거기서 제거할 수 있다. 플러그인은 먼저 모두 검사한 뒤에 등록하므로, 거절된 플러그인은 호스트도 채널도 남기지 않는다. 제품이 시작할 때 넣은 플러그인의 결함은 제품의 결함이라 시작을 멈춘다.
 - **플러그인은 IDE와 같은 권한으로 도는 코드다.** 사용자가 위 폴더들에 둔 것만 불러온다.
+- **플러그인은 어느 폴더에 있어도 돈다.** 실행 코어는 `ctx.core`로 받고(직접 `require`하면 경로 철자가 다를 때 모듈이 둘이 될 수 있다), 자기 파일은 자기 위치로 찾는다. 호스트의 실행 도구에는 IDE가 `SOFIA_CORE_DIR`(Sofia 코어의 폴더)을 넣어 준다.
 
 명령 줄 옵션: `--plugins=a,b`(이번 실행의 설치 목록을 이것으로 하고 저장한 목록은 쓰지 않는다; `--plugins=`는 하나도 없음), `--plugin-dir=폴더`(패키지를 더 찾을 폴더, 여러 번 가능). 자동 시험(`--selftest`)은 이 PC에 있는 것을 보지 않고 시험용 패키지(`core/test/fixtures/plugins`)나 `--plugin-dir`에 준 폴더만 본다.
 
@@ -117,7 +120,7 @@ require('<ide-core>/app/start.js').startIde({ id: 'pixel', plugins: [createPixel
 | `testHooks` | 자동 시험이 쓸 `window.ideTest`에 더할 것 |
 | `S`, `$`, `state`, `openFile`, `openModal` … | 페이지의 부분(플러그인이 쓰는 것만) |
 
-**호스트** — 호스트는 Sofia 프로그램이 자기 실행 도구로 도는 종류다(pixel 창, 나중에 보드). 정의는 `{ id, toolCandidates, importRe, confRe, missingRe, layout? }`이고 `core.registerHost(host)`로 올린다(예: ide-pixel의 `core/hosts/pixel.js`). 실행 코어 혼자서는 호스트를 하나도 모른다.
+**호스트** — 호스트는 Sofia 프로그램이 자기 실행 도구로 도는 종류다(pixel 창, 나중에 보드). 정의는 `{ id, toolCandidates, toolPaths?, importRe, confRe, missingRe, layout? }`이고 `core.registerHost(host)`로 올린다(예: pixel 패키지의 `ide/core/hosts/pixel.js`). `toolPaths`는 호스트가 자기 폴더에서 아는 실행 도구의 절대 경로다. `findTool`은 사용자가 설정한 경로 다음, 프로젝트 폴더에서 위로 찾기 **전에** 이것을 본다(프로그램 폴더에 같은 이름의 도구가 있어도 호스트 자신의 것을 쓴다). 실행 코어 혼자서는 호스트를 하나도 모른다.
 
 **아직 없는 것**(Arduino를 만들 때 필요하다고 보는 것): 실행 단계를 플러그인이 바꾸는 자리(`planRun`의 단계 훅), 호스트 쪽 오류 해석(`parseDiagnostics`), 실행 전후·끝낼 때 훅(`beforeRun`/`afterRun`/`dispose`), 아래 창의 탭 더하기, 도구 막대 자리, 실행 옵션 대화상자. 필요가 생길 때 같은 방식(등록 자리 + 시험)으로 더한다.
 
@@ -130,11 +133,11 @@ require('<ide-core>/app/start.js').startIde({ id: 'pixel', plugins: [createPixel
 | `findProjectRoot(dir)` | 위로 올라가며 처음 만나는, `main.sf`가 있는 폴더(언어명세 7.3) |
 | `hostOf(root, source)`, `chooseRunner(asked, root, source)` | 호스트 판별(시작 파일의 `import`, 그다음 `config.sf`의 `HOST`). 호스트용 프로그램은 무엇을 골랐든 그 호스트로. 호스트가 없으면 항상 `null`·`ast` |
 | `registerHost(host)` | 호스트를 하나 더한다(`{id, toolCandidates, importRe, confRe, missingRe, layout}`). 판별·단계 계획·재시도·폴더 배치가 이 목록(`HOSTS`)을 따른다. `ast`·`bytecode`·`c`는 예약된 이름이고, 같은 객체를 다시 올리는 것은 무시하며, 다른 호스트가 쓰는 id는 거절한다 |
-| `findTool(dir, rel, configured, bundled)` | 설정한 경로, 위쪽 Sofia 폴더, 함께 설치된 것 순서 |
+| `findTool(dir, rel, configured, bundled)` | 설정한 경로, 호스트가 준 자기 경로(`toolPaths`), 위쪽 Sofia 폴더, 함께 설치된 것 순서 |
 | `sfcPathFor(file, root)` | C 모드 산출물(`build/game.battle.sfc`, 라이브러리 단독 실행은 바깥 프로젝트의 `build/lib.fx.main.sfc`) |
 | `parseDiagnostics(stderr, root)` | `파일:줄: 내용`, `warning: …`, Windows 전체 경로(`C:\…\main.sf:3: …`)를 파일별 `{line, severity, message}`로 |
 | `planRun({file, rootDir, runner, python, tools, hostArgs})` | 실행 단계(명령, 인자 배열, 폴더). `hostArgs`는 호스트 실행 도구의 옵션 |
-| `new Runner({onOutput, input})` | 실행 한 번에 하나. `run(plan, hooks)`, `stop()`, `send(line)`, `endInput()` |
+| `new Runner({onOutput, input, env})` | 실행 한 번에 하나. `run(plan, hooks)`, `stop()`, `send(line)`, `endInput()`. IDE는 `env`에 `SOFIA_CORE_DIR`을 더해 준다 |
 
 `Runner`의 동작:
 
@@ -148,7 +151,7 @@ require('<ide-core>/app/start.js').startIde({ id: 'pixel', plugins: [createPixel
 
 | 명령 | 시험 |
 |---|---|
-| `npm test`의 앞쪽, `node --test core/test` | 43개: 실행 코어 10개(규칙, AST·C 실제 실행, 호스트 없는 계획), 호스트 등록 4개(가짜 호스트 `board`·`rig`, 호스트가 하나도 없는 프로세스), 자동완성 3개(`stdlib-api.json`이 최신인지, 표준 라이브러리의 완성·매개변수 안내), `joinApis` 3개, 플러그인 페이지 파일 5개(이름 검사, 표시 채우기, 낼 파일, 폴더 안쪽 검사), preload 1개(플러그인 채널의 허용 목록), `startIde` 프로필 2개, **의존 방향 5개**, **플러그인 패키지 10개**(매니페스트, 찾기, 명령 줄, 검사가 아무것도 바꾸지 않는지, 불러오기, 고장 난 것 건너뛰기, 보기의 목록) |
+| `npm test`의 앞쪽, `node --test core/test` | 45개: 실행 코어 10개(규칙, AST·C 실제 실행, 호스트 없는 계획), 호스트 등록 5개(가짜 호스트 `board`·`rig`, `toolPaths`가 프로젝트 폴더보다 먼저인지, 호스트가 하나도 없는 프로세스), 자동완성 3개(`stdlib-api.json`이 최신인지, 표준 라이브러리의 완성·매개변수 안내), `joinApis` 3개, 플러그인 페이지 파일 5개(이름 검사, 표시 채우기, 낼 파일, 폴더 안쪽 검사), preload 1개(플러그인 채널의 허용 목록), `startIde` 프로필 2개, **의존 방향 5개**, **플러그인 패키지 11개**(매니페스트, 찾기, 컬렉션, 명령 줄, 검사가 아무것도 바꾸지 않는지, 불러오기, 고장 난 것 건너뛰기, 보기의 목록) |
 | `electron . --selftest` | core 자동 시험 12개, 보이지 않는 창에서: 플러그인이 없는 화면(메뉴 6개, pixel 부분·채널·예제 없음), 새 콘솔 프로젝트를 F5(AST)·Ctrl+F5(C)로 실행해 명령 줄과 같은지, `input()`과 입력 끝, 오류 줄로 가기, `import pixel`이 호스트 없이 AST로 도는지, Markdown의 그림과 편집기 되돌아옴·모두 닫기, PNG에 편집기가 없는지, **활동 막대(위치, 보기 바꾸기, 접기)**, **고장 난 플러그인이 있어도 시작하고 호스트 보기에 이유가 보이는지, 설치한 플러그인의 호스트로 프로그램이 가는지**, **설치·제거·취소와 다시 시작 안내**, **라이브러리 설치와 덮어쓰기 질문**, 페이지 콘솔 오류 없음 |
 
 시험이 쓰는 외부 값: `SOFIA_PYTHON`(Python), `SOFIA_REQUIRE_TOOLS=1`(C 실행기가 없으면 건너뛰지 않고 실패).

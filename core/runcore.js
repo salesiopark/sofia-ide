@@ -39,6 +39,8 @@ const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
 //   { id, tool, toolCandidates, importRe, confRe, missingRe, layout(ctx) }       (core/hosts/pixel.js)
 //     id              the runner's name ('pixel')
 //     toolCandidates  the places of its tool in a Sofia folder (path parts), the first one the primary place
+//     toolPaths       (optional) the full paths of its tool where the host itself lies (a plugin knows its own folder): looked for
+//                     first (after the path the user configured), before the candidates are looked for from the project folder up
 //     importRe        an import line at the top of the entry file that says the file is for this host
 //     confRe          the line of config.sf that says so
 //     missingRe       what the console runners say when a module deeper in the program belongs to this host
@@ -48,7 +50,7 @@ const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
 const HOSTS = {};
 
 // Candidate relative paths per tool: checks both the classic/runtime layout and the split
-// sofia-core/ + sofia-pixel/ repository layout so dev trees, packaged runtime/ folders and the IDE all work.
+// sofia-core/ + sofia-host/hosts/pixel/ repository layout so dev trees, packaged runtime/ folders and the IDE all work.
 const TOOL_CANDIDATES = {
   ast: [['0-AST-interpreter', 'run.py'], ['sofia-core', '0-AST-interpreter', 'run.py']],
   bytecode: [['1-bytecode', 'run.py'], ['sofia-core', '1-bytecode', 'run.py']],
@@ -61,6 +63,9 @@ const TOOLS = {
   bytecode: TOOL_CANDIDATES.bytecode[0],
   c: TOOL_CANDIDATES.c[0],
 };
+
+// The full paths a host's tool has where the host lies (host.toolPaths), by the host's id; the built-in tools have none.
+const TOOL_PATHS = {};
 
 const RESERVED_RUNNERS = ['ast', 'bytecode', 'c'];
 
@@ -81,6 +86,10 @@ function checkHost(host) {
   if (host.layout !== undefined && typeof host.layout !== 'function') {
     throw new Error(`registerHost(${host.id}): layout must be a function`);
   }
+  if (host.toolPaths !== undefined
+    && !(Array.isArray(host.toolPaths) && host.toolPaths.every((p) => typeof p === 'string' && path.isAbsolute(p)))) {
+    throw new Error(`registerHost(${host.id}): toolPaths must be a list of full paths`);
+  }
   if (HOSTS[host.id] && HOSTS[host.id] !== host) {
     throw new Error(`registerHost(${host.id}): the id is taken by another host`);
   }
@@ -96,6 +105,7 @@ function registerHost(host) {
   HOSTS[host.id] = host;
   TOOL_CANDIDATES[host.id] = host.toolCandidates;
   TOOLS[host.id] = host.toolCandidates[0];
+  TOOL_PATHS[host.id] = host.toolPaths || [];
   return host;
 }
 
@@ -145,7 +155,7 @@ function candidatesFor(rel) {
   return [rel];
 }
 
-// Resolves the Sofia core's roots, examples and docs across both the split (sofia-core/ + sofia-pixel/) and the
+// Resolves the Sofia core's roots, examples and docs across both the split (sofia-core/ + sofia-host/hosts/pixel/) and the
 // classic/runtime single-root layouts, and what the registered hosts add (pixel: pixelRoot, pixelExe, pixelSpec, ...).
 function resolveLayout(sofiaRoot) {
   const root = path.resolve(sofiaRoot);
@@ -180,11 +190,27 @@ function chooseRunner(requested, rootDir, source) {
   return requested === 'c' || (typeof requested === 'string' && Object.prototype.hasOwnProperty.call(HOSTS, requested)) ? requested : 'ast';
 }
 
-// A tool of the Sofia folder: the configured path (null when it does not exist), the first startDir/../rel
+// The full paths a host gave for its tool (`rel` is TOOLS[id]); none for any other.
+function ownPathsFor(rel) {
+  for (const k of Object.keys(TOOLS)) {
+    if (rel === TOOLS[k]) {
+      return TOOL_PATHS[k] || [];
+    }
+  }
+  return [];
+}
+
+// A tool of the Sofia folder: the configured path (null when it does not exist), the host's own place (toolPaths: the folder the host
+// itself lies in, so that a program folder with a look-alike tool in it cannot take its place), the first startDir/../rel
 // going up, or the bundled one (bundledDir/rel; null when there is none).
 function findTool(startDir, rel, configured, bundledDir) {
   if (configured) {
     return fs.existsSync(configured) ? configured : null;
+  }
+  for (const own of ownPathsFor(rel)) {
+    if (fs.existsSync(own)) {
+      return own;
+    }
   }
   const cands = candidatesFor(rel);
   let dir = startDir;
@@ -541,4 +567,5 @@ module.exports = {
   HOSTS,
   TOOLS,
   TOOL_CANDIDATES,
+  TOOL_PATHS,
 };

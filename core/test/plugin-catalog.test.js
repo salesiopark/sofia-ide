@@ -86,6 +86,41 @@ test('discover: packages in the folders searched; a bad manifest is a problem, a
   assert.ok(r.problems.some((p) => /같은 id/.test(p.error)));
 });
 
+test('discover: a collection (sofia-plugins.json) holds a package in each folder of its dir; it is found as a root and beside others', () => {
+  const coll = path.join(tmp, 'host-repo');
+  const pkg = (id) => make(`host-repo/hosts/${id}`, { ...GOOD, id, main: 'a.js' }, { 'a.js': '' });
+  pkg('alpha');
+  pkg('beta');
+  fs.mkdirSync(path.join(coll, 'hosts', 'no-manifest'), { recursive: true });
+  fs.mkdirSync(path.join(coll, 'other', 'gamma'), { recursive: true });                           // (not in dir: not looked at)
+  fs.writeFileSync(path.join(coll, 'other', 'gamma', 'sofia-plugin.json'), JSON.stringify({ ...GOOD, id: 'gamma', main: 'a.js' }));
+  fs.writeFileSync(path.join(coll, 'sofia-plugins.json'), JSON.stringify({ dir: 'hosts' }));
+
+  const asRoot = cat.discover([coll]);
+  assert.deepStrictEqual(asRoot.packages.map((p) => p.id).sort(), ['alpha', 'beta']);
+  assert.deepStrictEqual(asRoot.problems, []);
+  assert.strictEqual(asRoot.packages.find((p) => p.id === 'alpha').dir, path.join(coll, 'hosts', 'alpha'));
+
+  // the Sofia folder holds it beside the IDE folders: the folders of a root are looked at one by one
+  const around = path.join(tmp, 'around');
+  fs.mkdirSync(around, { recursive: true });
+  fs.cpSync(coll, path.join(around, 'host-repo'), { recursive: true });
+  make('around/solo', { ...GOOD, id: 'solo', main: 'a.js' }, { 'a.js': '' });
+  assert.deepStrictEqual(cat.discover([around]).packages.map((p) => p.id).sort(), ['alpha', 'beta', 'solo']);
+
+  // a collection that cannot be read is a problem of its own, and holds no package
+  for (const [name, text] of [['bad-json', '{ no'], ['bad-dir-up', JSON.stringify({ dir: '../x' })], ['bad-dir-type', JSON.stringify({ dir: 3 })]]) {
+    const d = path.join(tmp, name);
+    fs.mkdirSync(path.join(d, 'hosts', 'p'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'hosts', 'p', 'sofia-plugin.json'), JSON.stringify({ ...GOOD, id: 'p-' + name, main: 'a.js' }));
+    fs.writeFileSync(path.join(d, 'sofia-plugins.json'), text);
+    const r = cat.discover([d]);
+    assert.deepStrictEqual(r.packages, [], name);
+    assert.strictEqual(r.problems.length, 1, `${name}: ${JSON.stringify(r.problems)}`);
+    assert.strictEqual(r.problems[0].dir, d);
+  }
+});
+
 test('the command line: --plugins=, --plugin-dir=; the folders searched; the ids that can be installed', () => {
   assert.deepStrictEqual(cat.optionsOf(['--selftest']), { plugins: null, dirs: [] });
   assert.deepStrictEqual(cat.optionsOf(['--plugins=a,b,a,Bad Id,', '--plugin-dir=' + tmp]), { plugins: ['a', 'b'], dirs: [path.resolve(tmp)] });
