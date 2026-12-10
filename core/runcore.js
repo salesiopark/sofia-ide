@@ -50,11 +50,11 @@ const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
 const HOSTS = {};
 
 // Candidate relative paths per tool: checks both the classic/runtime layout and the split
-// sofia-core/ + sofia-host/hosts/pixel/ repository layout so dev trees, packaged runtime/ folders and the IDE all work.
+// sofia-script/ + sofia-host/hosts/pixel/ repository layout so dev trees, packaged runtime/ folders and the IDE all work.
 const TOOL_CANDIDATES = {
-  ast: [['0-AST-interpreter', 'run.py'], ['sofia-core', '0-AST-interpreter', 'run.py']],
-  bytecode: [['1-bytecode', 'run.py'], ['sofia-core', '1-bytecode', 'run.py']],
-  c: [['2-c', 'build', 'sofia' + EXE_EXT], ['sofia-core', '2-c', 'build', 'sofia' + EXE_EXT]],
+  ast: [['0-AST-interpreter', 'run.py'], ['sofia-script', '0-AST-interpreter', 'run.py']],
+  bytecode: [['1-bytecode', 'run.py'], ['sofia-script', '1-bytecode', 'run.py']],
+  c: [['2-c', 'build', 'sofia' + EXE_EXT], ['sofia-script', '2-c', 'build', 'sofia' + EXE_EXT]],
 };
 
 // The tools of the runners, by their primary places in a Sofia folder (a host adds its own when registered).
@@ -155,11 +155,11 @@ function candidatesFor(rel) {
   return [rel];
 }
 
-// Resolves the Sofia core's roots, examples and docs across both the split (sofia-core/ + sofia-host/hosts/pixel/) and the
+// Resolves the Sofia core's roots, examples and docs across both the split (sofia-script/ + sofia-host/hosts/pixel/) and the
 // classic/runtime single-root layouts, and what the registered hosts add (pixel: pixelRoot, pixelExe, pixelSpec, ...).
 function resolveLayout(sofiaRoot) {
   const root = path.resolve(sofiaRoot);
-  const coreSub = path.join(root, 'sofia-core');
+  const coreSub = path.join(root, 'sofia-script');
   const coreRoot = fs.existsSync(path.join(coreSub, '0-AST-interpreter', 'run.py')) ? coreSub : root;
   const coreExamples = path.join(coreRoot, '예제');
   const layout = {

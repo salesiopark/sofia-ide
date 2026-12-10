@@ -57,7 +57,7 @@ npm run stdlib                    # app/stdlib-api.json을 VM의 이름과 문�
 - **설치 목록**은 `settings.json`의 `installedPlugins`다. 설치한 플러그인은 IDE를 시작할 때 불러온다. 제품이 이미 가진 플러그인(ide-pixel의 pixel)은 "이 IDE에 포함"으로 보이고 제거할 수 없다.
 - **고장 난 플러그인이 IDE를 막지 않는다.** 설치한 플러그인의 매니페스트·코드·호스트·채널에 문제가 있으면 그 플러그인만 빼고 시작하고, 호스트 보기에 이유가 빨갛게 보이고 거기서 제거할 수 있다. 플러그인은 먼저 모두 검사한 뒤에 등록하므로, 거절된 플러그인은 호스트도 채널도 남기지 않는다. 제품이 시작할 때 넣은 플러그인의 결함은 제품의 결함이라 시작을 멈춘다.
 - **플러그인은 IDE와 같은 권한으로 도는 코드다.** 사용자가 위 폴더들에 둔 것만 불러온다.
-- **플러그인은 어느 폴더에 있어도 돈다.** 실행 코어는 `ctx.core`로 받고(직접 `require`하면 경로 철자가 다를 때 모듈이 둘이 될 수 있다), 자기 파일은 자기 위치로 찾는다. 호스트의 실행 도구에는 IDE가 `SOFIA_CORE_DIR`(Sofia 코어의 폴더)을 넣어 준다.
+- **플러그인은 어느 폴더에 있어도 돈다.** 실행 코어는 `ctx.core`로 받고(직접 `require`하면 경로 철자가 다를 때 모듈이 둘이 될 수 있다), 자기 파일은 자기 위치로 찾는다. 호스트의 실행 도구에는 IDE가 `SOFIA_SCRIPT_DIR`(Sofia 코어의 폴더)을 넣어 준다.
 
 명령 줄 옵션: `--plugins=a,b`(이번 실행의 설치 목록을 이것으로 하고 저장한 목록은 쓰지 않는다; `--plugins=`는 하나도 없음), `--plugin-dir=폴더`(패키지를 더 찾을 폴더, 여러 번 가능). 자동 시험(`--selftest`)은 이 PC에 있는 것을 보지 않고 시험용 패키지(`core/test/fixtures/plugins`)나 `--plugin-dir`에 준 폴더만 본다.
 
@@ -137,7 +137,7 @@ require('<ide-core>/app/start.js').startIde({ id: 'pixel', plugins: [createPixel
 | `sfcPathFor(file, root)` | C 모드 산출물(`build/game.battle.sfc`, 라이브러리 단독 실행은 바깥 프로젝트의 `build/lib.fx.main.sfc`) |
 | `parseDiagnostics(stderr, root)` | `파일:줄: 내용`, `warning: …`, Windows 전체 경로(`C:\…\main.sf:3: …`)를 파일별 `{line, severity, message}`로 |
 | `planRun({file, rootDir, runner, python, tools, hostArgs})` | 실행 단계(명령, 인자 배열, 폴더). `hostArgs`는 호스트 실행 도구의 옵션 |
-| `new Runner({onOutput, input, env})` | 실행 한 번에 하나. `run(plan, hooks)`, `stop()`, `send(line)`, `endInput()`. IDE는 `env`에 `SOFIA_CORE_DIR`을 더해 준다 |
+| `new Runner({onOutput, input, env})` | 실행 한 번에 하나. `run(plan, hooks)`, `stop()`, `send(line)`, `endInput()`. IDE는 `env`에 `SOFIA_SCRIPT_DIR`을 더해 준다 |
 
 `Runner`의 동작:
 

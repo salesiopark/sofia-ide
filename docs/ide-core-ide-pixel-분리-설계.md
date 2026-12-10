@@ -4,7 +4,7 @@
 
 ## 1. 요약
 
-- 목표: ide-core는 sofia-core만 포함하고, ide-pixel은 그 위에서 pixel 모듈을 실행한다. 이어서 ide-arduino를 만들 수 있어야 한다.
+- 목표: ide-core는 sofia-script만 포함하고, ide-pixel은 그 위에서 pixel 모듈을 실행한다. 이어서 ide-arduino를 만들 수 있어야 한다.
 - 방법: 클래스 상속이 아니라 **프로필 + 플러그인**(조립)이다. 한 제품은 시작 파일 하나와 플러그인 하나다. 플러그인은 메인 프로세스 쪽(호스트, 채널, 페이지 파일 목록, 프로젝트 틀, 예제, 라이브러리, AI 문서)과 화면 쪽(탭 종류, 파일 열기, 메뉴, 단축키 …)으로 core에 끼어든다.
 - 규칙: **의존은 한 방향이다.** 플러그인은 core를 쓰지만 core는 플러그인을 모른다. 자동 시험이 지킨다.
 - 결과: 두 형제 폴더. ide-core 33 + ide-pixel 58 = 91개 Node 시험, pixel 자동 시험 35개(분리 전과 완전히 같은 결과), core 자동 시험 8개. 묶은 앱의 첫 기동도 확인했다.
@@ -195,7 +195,7 @@ ide-core의 시험은 pixel을 등록하지 않은 프로세스에서 돈다. �
 - `파일 → 저장` 메뉴가 도트 탭(`kind.save`가 있는 탭)에서 꺼져 있다(Ctrl+S는 된다).
 - 화면 쪽 플러그인 id 중복, 단축키 덮어쓰기는 검사하지 않는다. 탭 종류가 둘 이상 동시에 참인 경우(`kindOf`는 첫째를 고른다)도 시험하지 않는다. 파일 열기 처리기는 PNG가 일반 그림보다, 전용 처리기가 `asText`보다 먼저여야 한다는 순서가 계약이다.
 - `core/hosts/pixel.js`에 실행 코어가 쓰지 않는 `exe`·`tool` 속성이 있다.
-- `ide-pixel/docs/`의 옛 계획 문서와 `sofia-core/status/상태-2026-12-09.md`는 `ide/` 경로로 적힌 당시 기록이다.
+- `ide-pixel/docs/`의 옛 계획 문서와 `sofia-script/status/상태-2026-12-09.md`는 `ide/` 경로로 적힌 당시 기록이다.
 
 ## 10. 새 IDE 만들기 (ide-arduino 예)
 
@@ -303,7 +303,7 @@ core 채널(preload에 이름이 있다): `packages:list`·`install`·`uninstall
 
 ```
 Sofia/
-  ide-core/                         core IDE (바뀐 것: toolPaths, 컬렉션, ctx.core, SOFIA_CORE_DIR)
+  ide-core/                         core IDE (바뀐 것: toolPaths, 컬렉션, ctx.core, SOFIA_SCRIPT_DIR)
   ide-pixel/                        제품만: app/main.js, app/core-ref.js, tools/, core/test/product.test.js
   sofia-host/                       호스트 저장소 (git init만, 커밋 없음)
     sofia-plugins.json              { "dir": "hosts" }
@@ -318,8 +318,8 @@ Sofia/
 
 | 자리 | 전 | 후 |
 |---|---|---|
-| Python 도구(`pixel.py`·`build.py`·`tests.py`) | 폴더 이름 `sofia-host-pixel`로 배치를 짐작 | 코어는 `SOFIA_CORE_DIR`, 없으면 위로 올라가며 `sofia-core/`를 찾는다. `pixel.exe`는 자기 `build/`. 옛 한 폴더 배치는 `../../include/sofia.h`가 있는지로만 알아본다 |
-| IDE의 실행 | 환경변수를 넣지 않음 | `Runner`의 `env`에 `SOFIA_CORE_DIR`(F5·F6·Ctrl+F5, 나중에 호스트로 다시 실행, Shape·복합개체 미리보기 모두 이 한 `Runner`를 지난다) |
+| Python 도구(`pixel.py`·`build.py`·`tests.py`) | 폴더 이름 `sofia-host-pixel`로 배치를 짐작 | 코어는 `SOFIA_SCRIPT_DIR`, 없으면 위로 올라가며 `sofia-script/`를 찾는다. `pixel.exe`는 자기 `build/`. 옛 한 폴더 배치는 `../../include/sofia.h`가 있는지로만 알아본다 |
+| IDE의 실행 | 환경변수를 넣지 않음 | `Runner`의 `env`에 `SOFIA_SCRIPT_DIR`(F5·F6·Ctrl+F5, 나중에 호스트로 다시 실행, Shape·복합개체 미리보기 모두 이 한 `Runner`를 지난다) |
 | 호스트 도구 찾기 | 프로젝트 폴더에서 위로 상대 후보 | 호스트가 `toolPaths`(절대 경로)를 주면 설정한 경로 다음, 위로 찾기 **전에** 본다. 받은 프로젝트 안의 같은 이름 도구가 호스트의 도구를 가로채지 못한다 |
 | 플러그인의 실행 코어 | `core-ref.js`의 경로로 `require` | `ctx.core`로 받는다. 없으면 이유를 말하며 던진다. 경로 철자가 달라 `runcore.js`가 둘로 로드될 일이 없다 |
 | pixel 호스트의 폴더 | Sofia 폴더 기준으로 짐작 | `HOST_ROOT`를 `pixel.js`의 자리에서 계산. asar 안이면(묶은 앱) 옛 배치로 폴백한다(외부 프로세스는 asar를 못 읽는다) |
@@ -330,7 +330,7 @@ Sofia/
 
 ### 12.3 검토
 
-agy(gemini neon high, 읽기 전용)에게 계획을 검토받았다. 받아들인 것: `Runner`에 `SOFIA_CORE_DIR`, 폴더 이름 대신 `include/sofia.h`로 옛 배치 알아보기, 위로 올라가며 코어 찾기, 절대 경로 도구를 프로젝트 폴더보다 먼저(하이재킹 방지), `ctx.core`, 컬렉션 매니페스트, 시험의 경로 길잡이 한 곳, `pack.js`는 매니페스트와 `ide/`만 싣고 시험은 빼기, asar 안이면 `HOST_ROOT`를 쓰지 않기, 이동 중 Sofia 안에 사본이 둘 생기지 않게 백업을 Sofia 밖에(`.sf` 개수를 세는 자동 시험), `productName` 단언은 제품에 남기기. 미룬 것은 12.5.
+agy(gemini neon high, 읽기 전용)에게 계획을 검토받았다. 받아들인 것: `Runner`에 `SOFIA_SCRIPT_DIR`, 폴더 이름 대신 `include/sofia.h`로 옛 배치 알아보기, 위로 올라가며 코어 찾기, 절대 경로 도구를 프로젝트 폴더보다 먼저(하이재킹 방지), `ctx.core`, 컬렉션 매니페스트, 시험의 경로 길잡이 한 곳, `pack.js`는 매니페스트와 `ide/`만 싣고 시험은 빼기, asar 안이면 `HOST_ROOT`를 쓰지 않기, 이동 중 Sofia 안에 사본이 둘 생기지 않게 백업을 Sofia 밖에(`.sf` 개수를 세는 자동 시험), `productName` 단언은 제품에 남기기. 미룬 것은 12.5.
 
 ### 12.4 검증 결과
 
@@ -352,4 +352,4 @@ agy(gemini neon high, 읽기 전용)에게 계획을 검토받았다. 받아들�
 - `insideRoot`에 `realpath` 검사(내려받은 패키지 안의 심볼릭 링크), 사용자 폴더에서는 폴더 이름 == `id`.
 - GitHub Releases에서 호스트별 zip과 `catalog.json`: 허용 목록, HTTPS, SHA-256, 설치 동의, Zip Slip 차단, 임시 폴더에 풀고 이름 바꾸기.
 - 묶은 앱의 런타임(Python, `pixel.py`, `pixel.exe`)은 asar 밖(`resources/runtime`)에 둬야 한다. 지금 묶은 앱은 Sofia 폴더의 도구를 쓴다(11장과 같다).
-- ide-core 저장소에 `sofia-core`를 서브모듈로 넣고 `SOFIA_ROOT`가 그것을 먼저 보게 하기.
+- ide-core 저장소에 `sofia-script`를 서브모듈로 넣고 `SOFIA_ROOT`가 그것을 먼저 보게 하기.

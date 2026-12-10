@@ -105,7 +105,7 @@ const COLON_OWNER = { s: 'str', fmt: 'str', l: 'list', d: 'dict' };
 
 // Everything together -> the JSON of app/stdlib-api.json
 function buildStdApi(sofiaRoot) {
-  const coreSub = path.join(sofiaRoot, 'sofia-core');
+  const coreSub = path.join(sofiaRoot, 'sofia-script');
   const coreRoot = fs.existsSync(path.join(coreSub, '2-c', 'src', 'sf_lib.c')) ? coreSub : sofiaRoot;
   const lists = cLists(fs.readFileSync(path.join(coreRoot, '2-c', 'src', 'sf_lib.c'), 'utf8'));
   const modText = fs.readFileSync(path.join(coreRoot, '표준함수모듈.md'), 'utf8');
