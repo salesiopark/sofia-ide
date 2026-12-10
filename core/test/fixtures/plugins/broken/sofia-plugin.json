@@ -1,0 +1,7 @@
+{
+  "id": "broken",
+  "name": "Broken 플러그인",
+  "version": "1.0.0",
+  "description": "시험용: 불러올 때 오류를 내는 플러그인",
+  "main": "broken-plugin.js"
+}

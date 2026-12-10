@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; font-src 'self' data:; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'">
+<title>Sofia IDE</title>
+<link rel="stylesheet" href="style.css">
+<!--SOFIA-PLUGIN-STYLES-->
+</head>
+<body>
+<nav id="menubar" role="menubar" aria-label="주 메뉴">
+  <div id="menubar-items"></div>
+  <div id="menubar-right">Sofia IDE</div>
+</nav>
+<div id="menu-dropdown" class="menu-popup" role="menu" hidden></div>
+<div id="menu-submenus"></div>
+
+<div id="toolbar" role="toolbar" aria-label="도구 모음">
+  <div class="tb-group">
+    <button id="btn-new" class="tb-btn" title="새 파일 (Ctrl+N)" disabled>＋ 새 파일</button>
+  </div>
+  <span class="tb-sep" aria-hidden="true"></span>
+  <div class="tb-group">
+    <button id="btn-run" class="tb-btn tb-run" title="지금 파일 실행 (F5)" disabled>▶ 실행</button>
+    <button id="btn-project" class="tb-btn" title="프로젝트의 main.sf 실행 (F6)" disabled>▶ 프로젝트</button>
+    <button id="btn-c" class="tb-btn" title="C 실행기로 실행 (Ctrl+F5)" disabled>C 실행</button>
+    <button id="btn-stop" class="tb-btn tb-stop" title="멈춤 (Shift+F5)" disabled>■ 멈춤</button>
+  </div>
+  <span class="tb-sep" aria-hidden="true"></span>
+  <div class="tb-group">
+    <button id="btn-toggle-sidebar" class="tb-btn tb-toggle on" title="사이드바 토글 (Ctrl+B)">◧ 사이드바</button>
+    <button id="btn-toggle-panel" class="tb-btn tb-toggle on" title="하단 패널 토글 (Ctrl+J)">⬓ 패널</button>
+    <button id="btn-clear-output" class="tb-btn" title="출력 지우기">⌫ 출력 지움</button>
+  </div>
+  <span class="tb-sep" aria-hidden="true"></span>
+  <div class="tb-group">
+    <button id="btn-ai" class="tb-btn tb-toggle" title="AI 창 토글: Claude Code에게 요청하면 열린 프로젝트에 바로 반영 (Ctrl+Shift+A)">🤖 AI</button>
+  </div>
+  <span id="target"></span>
+</div>
+
+<div id="work">
+<nav id="activitybar" role="tablist" aria-orientation="vertical" aria-label="활동 막대">
+  <button class="ab-btn" data-view="files" role="tab" title="파일: 프로젝트 폴더의 파일 (Ctrl+B로 사이드바를 접고 폅니다)" aria-label="파일">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h6l2 2.5h9v9.5h-17z"/></svg>
+  </button>
+  <button class="ab-btn" data-view="libs" role="tab" title="라이브러리: 플러그인이 주는 라이브러리를 프로젝트의 lib/에 설치" aria-label="라이브러리">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5v15M9.5 4.5v15M14 5.5l3.2 14 M18.5 4.5v15"/></svg>
+  </button>
+  <button class="ab-btn" data-view="hosts" role="tab" title="호스트: 프로그램을 실행하는 호스트 플러그인을 설치하거나 제거" aria-label="호스트">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 3.5v4M14.5 3.5v4M6.5 7.5h11v4a5.5 5.5 0 0 1-11 0zM12 16.5v4"/></svg>
+  </button>
+</nav>
+<div id="work-left">
+<div id="main">
+  <div id="sidebar">
+    <div id="view-files" class="side-view">
+      <div id="sidebar-head">
+        <span id="folder-name"></span>
+        <button id="btn-refresh-tree" title="새로 고침: 폴더의 파일을 다시 읽는다 (열린 하위 폴더는 그대로)">⟳</button>
+      </div>
+      <div id="tree"></div>
+    </div>
+    <div id="view-libs" class="side-view" hidden>
+      <div class="side-head">
+        <span class="side-title">라이브러리</span>
+        <button id="btn-refresh-libs" class="side-icon" title="목록 새로 고침">⟳</button>
+      </div>
+      <div id="libs-body" class="side-body"></div>
+    </div>
+    <div id="view-hosts" class="side-view" hidden>
+      <div class="side-head">
+        <span class="side-title">호스트</span>
+        <button id="btn-refresh-hosts" class="side-icon" title="목록 새로 고침">⟳</button>
+      </div>
+      <div id="hosts-body" class="side-body"></div>
+    </div>
+  </div>
+  <div id="split-side" class="splitter col" title="끌어서 너비 조절, 두 번 누르면 처음 크기"></div>
+  <div id="center">
+    <div id="tabs"></div>
+    <div id="md-bar" hidden>
+      <span id="md-name"></span>
+      <span class="image-gap"></span>
+      <div class="md-seg" role="group" aria-label="Markdown 보기 방식">
+        <button id="btn-md-edit" class="tb-btn" title="편집 (Ctrl+Shift+V로 전환)">✎ 편집</button>
+        <button id="btn-md-view" class="tb-btn" title="보기 (Ctrl+Shift+V로 전환, 보기에서 두 번 누르면 그 자리를 편집)">👁 보기</button>
+      </div>
+      <span class="md-hint">Ctrl+Shift+V</span>
+    </div>
+    <div id="editor"></div>
+    <div id="md-view" tabindex="0" hidden><article id="md-body"></article></div>
+    <div id="welcome">
+      <p><b>Sofia IDE</b> 시제품</p>
+      <p>메뉴 <b>파일 → 폴더 열기</b> 또는 툴바의 <b>폴더 열기(Ctrl+O)</b>로 Sofia 프로젝트 폴더를 여세요.</p>
+      <p>F5 지금 파일 실행 · F6 프로젝트 실행 · Ctrl+F5 C 실행기 · Shift+F5 멈춤 · Ctrl+S 저장</p>
+    </div>
+  </div>
+</div>
+<div id="split-panel" class="splitter row-split" title="끌어서 높이 조절, 두 번 누르면 처음 크기"></div>
+<div id="panel">
+  <div id="panel-tabs">
+    <button data-tab="output" class="on">출력</button>
+    <button data-tab="problems">문제 <span id="problem-count"></span></button>
+  </div>
+  <div id="output-wrap">
+    <pre id="output"></pre>
+    <div id="input-row">
+      <input id="input" placeholder="input()에 보낼 한 줄을 쓰고 Enter" disabled>
+      <button id="btn-eof" title="입력 끝: input()이 nil을 받는다" disabled>입력 끝</button>
+    </div>
+  </div>
+  <div id="problems" hidden></div>
+</div>
+</div>
+  <div id="split-ai" class="splitter col" title="끌어서 AI 창 너비 조절, 두 번 누르면 처음 크기"></div>
+  <div id="ai-panel" aria-label="AI 창">
+    <div id="ai-head">
+      <span class="ai-title">🤖</span>
+      <select id="ai-provider" aria-label="AI 제공자 선택" title="AI 선택 (Claude / Gemini / Codex)">
+        <option value="claude">Claude</option>
+        <option value="gemini">Gemini</option>
+        <option value="codex">Codex</option>
+      </select>
+      <select id="ai-model-select" aria-label="세부 모델 선택" title="세부 모델 선택 (각 모델 최신 버전)"></select>
+      <select id="ai-effort-select" aria-label="추론 강도 선택" title="추론 강도 (Codex): 높을수록 깊이 생각하지만 느리다" hidden></select>
+      <button id="btn-ai-models-refresh" class="tb-btn tb-icon" title="최신 모델 목록 새로 고침">↻</button>
+      <span class="image-gap"></span>
+      <button id="btn-ai-new" class="tb-btn" title="새 대화: 앞의 대화를 잊고 처음부터">새 대화</button>
+      <button id="btn-ai-close" class="tb-btn tb-icon" title="AI 창 닫기 (Ctrl+Shift+A)">✕</button>
+    </div>
+    <div id="ai-subbar">
+      <span class="ai-sub" id="ai-model">Claude Code</span>
+      <span class="image-gap"></span>
+      <span id="ai-status"></span>
+    </div>
+    <div id="ai-log" tabindex="0"></div>
+    <div id="ai-input-row">
+      <textarea id="ai-input" rows="3" placeholder="요청을 쓰고 Enter (줄 바꿈은 Shift+Enter). 예: 점수가 10점 오를 때마다 공이 빨라지게 해 줘"></textarea>
+      <div id="ai-actions">
+        <label id="ai-bash-label" title="켜면 AI가 명령(Bash)을 실행할 수 있다: 프로그램 실행, 파일 옮기기·지우기까지. 끄면 파일 읽기·고치기만"><input type="checkbox" id="ai-allow-bash"> 명령 실행 허용</label>
+        <span class="image-gap"></span>
+        <button id="btn-ai-stop" class="tb-btn tb-stop" title="AI의 일을 멈춘다" disabled>■ 멈춤</button>
+        <button id="btn-ai-send" class="tb-btn tb-run" title="보내기 (Enter)">보내기</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="status"><span id="status-run"></span><span id="status-right"></span></div>
+
+<div id="modal-backdrop" hidden>
+  <div id="modal-dialog" role="dialog" aria-modal="true">
+    <div id="modal-title"></div>
+    <div id="modal-body"></div>
+    <div id="modal-actions"></div>
+  </div>
+</div>
+
+<!-- (before Monaco's AMD loader, so that the two set their globals: marked, DOMPurify) -->
+<script src="../node_modules/marked/lib/marked.umd.js"></script>
+<script src="../node_modules/dompurify/dist/purify.min.js"></script>
+<script src="../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script src="sofia-language.js"></script>
+<script src="sofia-complete.js"></script>
+<script src="ide-api.js"></script>
+<!--SOFIA-PLUGIN-SCRIPTS-->
+<script src="renderer.js"></script>
+</body>
+</html>

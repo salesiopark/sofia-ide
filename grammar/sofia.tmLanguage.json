@@ -1,0 +1,313 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "SofiaScript",
+  "scopeName": "source.sofia",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#import"
+    },
+    {
+      "include": "#func-decl"
+    },
+    {
+      "include": "#class-decl"
+    },
+    {
+      "include": "#expression"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.sofia",
+          "begin": "--\\[\\[",
+          "end": "\\]\\]"
+        },
+        {
+          "name": "comment.line.double-dash.sofia",
+          "match": "--.*$"
+        }
+      ]
+    },
+    "import": {
+      "begin": "^\\s*(import)\\b",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.import.sofia"
+        }
+      },
+      "end": "$",
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "name": "entity.name.namespace.sofia",
+          "match": "\\G\\s*\\.?[A-Za-z_][\\w.]*"
+        },
+        {
+          "match": "\\b(as)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.sofia"
+            },
+            "2": {
+              "name": "entity.name.namespace.sofia"
+            }
+          }
+        }
+      ]
+    },
+    "func-decl": {
+      "match": "\\b(func)\\s+([A-Za-z_]\\w*)\\s*(?=\\()",
+      "captures": {
+        "1": {
+          "name": "storage.type.function.sofia"
+        },
+        "2": {
+          "name": "entity.name.function.sofia"
+        }
+      }
+    },
+    "class-decl": {
+      "match": "\\b(class)\\s+([A-Za-z_]\\w*)(?:\\s*\\(\\s*([A-Za-z_][\\w.]*)\\s*\\))?",
+      "captures": {
+        "1": {
+          "name": "storage.type.class.sofia"
+        },
+        "2": {
+          "name": "entity.name.type.class.sofia"
+        },
+        "3": {
+          "name": "entity.other.inherited-class.sofia"
+        }
+      }
+    },
+    "expression": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#builtins"
+        },
+        {
+          "include": "#calls"
+        },
+        {
+          "include": "#operators"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.single.sofia",
+          "begin": "'",
+          "end": "'|(?<!\\\\)$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            },
+            {
+              "include": "#interpolation"
+            },
+            {
+              "name": "invalid.illegal.brace.sofia",
+              "match": "\\}"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.sofia",
+          "begin": "\"",
+          "end": "\"|(?<!\\\\)$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            },
+            {
+              "include": "#interpolation"
+            },
+            {
+              "name": "invalid.illegal.brace.sofia",
+              "match": "\\}"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.multiline.sofia",
+          "begin": "\\[\\[",
+          "end": "\\]\\]"
+        },
+        {
+          "name": "invalid.illegal.backtick.sofia",
+          "match": "`"
+        }
+      ]
+    },
+    "interpolation": {
+      "name": "meta.embedded.interpolation.sofia",
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.begin.sofia"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.end.sofia"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "#expression"
+        }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "#expression"
+        }
+      ]
+    },
+    "escapes": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.sofia",
+          "match": "\\\\(u\\{[0-9A-Fa-f]+\\}|[ntrabfv\\\\'\"{}]|$)"
+        },
+        {
+          "name": "invalid.illegal.escape.sofia",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.sofia",
+          "match": "\\b0[xX][0-9A-Fa-f]+\\b"
+        },
+        {
+          "name": "constant.numeric.decimal.sofia",
+          "match": "(?<![\\w.])(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(?![\\w])"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.sofia",
+          "match": "\\b(if|then|elseif|else|end|for|in|while|do|break|continue|return)\\b"
+        },
+        {
+          "name": "storage.type.sofia",
+          "match": "\\b(let|const|func|class)\\b"
+        },
+        {
+          "name": "keyword.control.import.sofia",
+          "match": "\\b(import)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.sofia",
+          "match": "\\b(and|or|not)\\b"
+        },
+        {
+          "name": "constant.language.sofia",
+          "match": "\\b(true|false|nil)\\b"
+        },
+        {
+          "name": "variable.language.self.sofia",
+          "match": "\\b(self|super)\\b"
+        },
+        {
+          "name": "keyword.operator.rest.sofia",
+          "match": "\\.\\.\\.(?=[A-Za-z_])"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.sofia",
+          "match": "(?<![.:])\\b(print|type|len|toStr|toNum|isSame|isObj|unpack|error|assert|pcall|traceback|here)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "support.variable.global.sofia",
+          "match": "(?<![.:])\\bglobal\\b"
+        },
+        {
+          "name": "support.class.module.sofia",
+          "match": "(?<![.:])\\b(math|str|list|dict|os|json|bit|file)\\b(?=\\s*\\.)"
+        }
+      ]
+    },
+    "calls": {
+      "patterns": [
+        {
+          "match": "(:)\\s*([A-Za-z_]\\w*)\\s*(?=\\()",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.method.sofia"
+            },
+            "2": {
+              "name": "support.function.type-function.sofia"
+            }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_]\\w*)\\s*(?=\\()",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.call.sofia"
+            }
+          }
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.assignment.compound.sofia",
+          "match": "(\\+=|-=|\\*=|//=|/=|%=)"
+        },
+        {
+          "name": "keyword.operator.comparison.sofia",
+          "match": "(==|~=|<=|>=|<|>)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.sofia",
+          "match": "(//|\\+|-|\\*|/|%)"
+        },
+        {
+          "name": "keyword.operator.assignment.sofia",
+          "match": "="
+        }
+      ]
+    }
+  }
+}

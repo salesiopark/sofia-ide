@@ -1,0 +1,10 @@
+{
+  "id": "extra",
+  "name": "Extra 플러그인",
+  "version": "0.2.0",
+  "description": "시험용: 설치하지 않은 채 목록에만 있는 플러그인",
+  "main": "extra-plugin.js",
+  "export": "makeExtra",
+  "hosts": [{ "id": "extra", "label": "Extra 실행기" }],
+  "libs": [{ "name": "extra.tools", "description": "Extra의 도구 모음" }]
+}

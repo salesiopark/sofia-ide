@@ -1,0 +1,7 @@
+# npm install으로 다시 받는 것, 묶어 만든 앱과 그때 잠깐 복사하는 문법 파일(tools/pack.js), 측정 결과
+node_modules/
+out/
+shared/
+measure/
+# 바로 가기(Sofia IDE.lnk): 이 PC의 절대 경로가 들어 있다
+*.lnk

@@ -1,0 +1,9 @@
+{
+  "id": "demo",
+  "name": "Demo 호스트",
+  "version": "1.0.0",
+  "description": "시험용 플러그인: 호스트 하나와 라이브러리 하나",
+  "main": "demo-plugin.js",
+  "hosts": [{ "id": "demo", "label": "Demo 실행기" }],
+  "libs": [{ "name": "demo.kit", "description": "시험용 라이브러리" }]
+}

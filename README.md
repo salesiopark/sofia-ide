@@ -1,0 +1,154 @@
+# ide-core
+
+Sofia IDE의 **core**다. Sofia 파일을 편집하고(Monaco, TextMate 문법, 자동완성), F5·F6·Ctrl+F5로 AST 인터프리터와 C VM에서 실행하고, 오류가 난 줄로 가고, AI 창(Claude·Gemini·Codex)을 쓴다. **플러그인 없이 혼자서 돈다.**
+
+pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core가 모른다. 그런 IDE는 core 위에 **플러그인**을 얹어 만든다.
+
+| 폴더 | 무엇 |
+|---|---|
+| `ide-core/` (여기) | core IDE. `npm start`로 혼자 실행 |
+| [`../ide-pixel/`](../ide-pixel/README.md) | core + pixel 플러그인 (pixel 게임, 도트·Shape·복합개체 편집기) |
+| `../ide-arduino/` (나중) | core + 보드 플러그인 |
+
+왜 이렇게 나눴는지, 갈림길의 선택, 검토 결과, 남은 일은 [설계 문서](docs/ide-core-ide-pixel-분리-설계.md)에 있다.
+
+**의존은 한 방향이다.** 플러그인은 core를 쓰지만 core는 플러그인을 모른다. `core/test/dependency.test.js`가 지킨다: 코드(주석 제외)에 pixel 낱말이 없는지, core 밖의 파일을 `require`하지 않는지, `index.html`이 core의 파일만 싣는지, preload가 core의 메인이 답하는 채널만 부르는지, core가 플러그인 없이 시작하는지.
+
+## 실행
+
+Node 18 이상. 패키지(Electron, Monaco 등)는 이 폴더에 한 번만 설치한다. ide-pixel도 이 폴더의 Electron으로 돈다.
+
+```
+npm install                       # Electron, Monaco, vscode-textmate, vscode-oniguruma ...
+npm start                         # core IDE (지난번에 연 폴더가 열린다)
+npx electron . --open 폴더 [파일]  # 이 폴더(와 파일)를 열고 시작
+npm test                          # core 시험(node --test), 그다음 core 자동 시험(보이지 않는 창)
+npm run stdlib                    # app/stdlib-api.json을 VM의 이름과 문서에서 다시 만든다
+```
+
+`Sofia Core IDE.lnk` 바로 가기를 두 번 누르면 콘솔 창 없이 `npm start`와 같이 뜬다. 이 바로 가기는 `node_modules/electron/dist/electron.exe`를 가리키고 이 PC의 절대 경로가 들어 있어서 저장소에는 넣지 않는다(`.gitignore`의 `*.lnk`).
+
+## 활동 막대와 플러그인 설치
+
+창의 맨 왼쪽에 VS Code처럼 세로 버튼이 있고, 버튼마다 사이드바의 보기가 하나씩 열린다. 보이는 보기의 버튼을 다시 누르면 사이드바가 접힌다(Ctrl+B, 도구 막대의 ◧, 보기 메뉴도 같다).
+
+| 버튼 | 보기 | 하는 일 |
+|---|---|---|
+| 파일 | 프로젝트 폴더의 트리 | 전과 같다 |
+| 라이브러리 | 플러그인이 주는 라이브러리 | **설치** 한 번으로 열린 프로젝트의 `lib/`에 복사한다(이미 있으면 덮어쓸지 먼저 묻는다). 설치하지 않은 플러그인의 라이브러리는 흐리게 "플러그인 필요"로 보인다 |
+| 호스트 | 플러그인 패키지 | **설치**·**제거**한다. 호스트와 라이브러리는 플러그인이 가져온다. 바꾼 것은 **IDE를 다시 시작해야** 적용된다(보기 위의 "지금 다시 시작", 저장 안 한 파일이 있으면 먼저 묻고, 취소하면 다시 시작도 취소된다) |
+
+**플러그인 패키지**는 `sofia-plugin.json`이 있는 폴더다. core는 Sofia 폴더 안의 폴더(ide-core 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=폴더`에서 찾는다. 예: `ide-pixel/sofia-plugin.json`.
+
+```json
+{ "id": "pixel", "name": "Pixel", "version": "0.1.0", "description": "…",
+  "main": "app/pixel-plugin.js", "export": "createPixelPlugin",
+  "hosts": [{ "id": "pixel", "label": "Pixel 게임 창" }], "libs": [{ "name": "pixel.ui", "description": "…" }] }
+```
+
+| 키 | 뜻 |
+|---|---|
+| `id`, `name`, `main` | 꼭 있어야 한다. `main`은 패키지 폴더 안의 `.js` 파일이고, 플러그인을 만드는 함수(`createPlugin(ctx)`, 위 표의 모양)를 내보낸다 |
+| `export` | 그 함수의 이름(없으면 `createPlugin`, 아니면 내보낸 것 자체) |
+| `version`, `description`, `hosts`, `libs` | 설치하기 전에 목록에 보일 것뿐이다. 실제로 무엇이 있는지는 플러그인이 말한다 |
+
+- **설치 목록**은 `settings.json`의 `installedPlugins`다. 설치한 플러그인은 IDE를 시작할 때 불러온다. 제품이 이미 가진 플러그인(ide-pixel의 pixel)은 "이 IDE에 포함"으로 보이고 제거할 수 없다.
+- **고장 난 플러그인이 IDE를 막지 않는다.** 설치한 플러그인의 매니페스트·코드·호스트·채널에 문제가 있으면 그 플러그인만 빼고 시작하고, 호스트 보기에 이유가 빨갛게 보이고 거기서 제거할 수 있다. 플러그인은 먼저 모두 검사한 뒤에 등록하므로, 거절된 플러그인은 호스트도 채널도 남기지 않는다. 제품이 시작할 때 넣은 플러그인의 결함은 제품의 결함이라 시작을 멈춘다.
+- **플러그인은 IDE와 같은 권한으로 도는 코드다.** 사용자가 위 폴더들에 둔 것만 불러온다.
+
+명령 줄 옵션: `--plugins=a,b`(이번 실행의 설치 목록을 이것으로 하고 저장한 목록은 쓰지 않는다; `--plugins=`는 하나도 없음), `--plugin-dir=폴더`(패키지를 더 찾을 폴더, 여러 번 가능). 자동 시험(`--selftest`)은 이 PC에 있는 것을 보지 않고 시험용 패키지(`core/test/fixtures/plugins`)나 `--plugin-dir`에 준 폴더만 본다.
+
+새 채널(core 것): `packages:list`·`install`·`uninstall`·`restart`(preload의 `sofia.packages`), `lib:list`(`sofia.listLibs(프로젝트 폴더)`). 이 모듈은 `app/plugin-catalog.js`다.
+
+core는 Sofia 폴더 안에서 돌고, 실행 도구도 이 Sofia 폴더의 것을 쓴다. Python은 `SOFIA_PYTHON` 또는 PATH의 `python`이다. 설정과 최근 폴더는 `%APPDATA%\Sofia Core IDE`에 저장한다(ide-pixel은 `Sofia IDE`).
+
+## 파일
+
+| 파일 | 하는 일 |
+|---|---|
+| `app/core-main.js` | core 단독 시작 파일: 플러그인 없이 `startIde`를 부른다 |
+| `app/start.js` | `startIde(profile)`: 한 제품이 시작할 때 맨 먼저 부르는 곳. 프로필(`{id, plugins, selftest?}`)을 검사하고 `ide-main.js`를 싣는다 |
+| `app/ide-main.js` | 메인 프로세스: 창, 파일 읽기·쓰기, 실행, 프로젝트, AI. 페이지 파일은 `app://ide/…`로 내고, 플러그인의 페이지 파일은 `app://ide/plugin/<id>/<파일>`로 낸다. `require`만으로는 아무것도 시작하지 않는다 |
+| `app/plugin-web.js` | 플러그인의 페이지 파일(스크립트·스타일)의 이름 검사, `index.html`의 두 표시 채우기, 목록에 있는 파일만 내기 |
+| `app/plugin-catalog.js` | 플러그인 패키지(`sofia-plugin.json`): 찾기, 매니페스트 검사, 플러그인 검사(`checkPlugin`: 아무것도 바꾸지 않음)와 등록, 설치한 것 불러오기(고장 난 것은 건너뜀), 호스트·라이브러리 보기의 목록 |
+| `app/preload.js` | 페이지가 메인 프로세스에 부탁할 수 있는 것(파일, 실행, AI). 플러그인의 채널은 이름을 적지 않고 `sofia.plugin.invoke`로 부르며, 창이 열릴 때 메인이 준 목록(`--sofia-plugin-ipc`)에 있는 것만 지나간다 |
+| `app/index.html`, `style.css`, `renderer.js` | 화면: 트리, 탭, 편집기, 출력·문제 창, Markdown 보기, 키. 플러그인이 더하는 자리(`ide` 객체)를 둔다 |
+| `app/ide-api.js` | 화면 플러그인의 등록 자리(`SofiaIde.register`) |
+| `app/ai.js` | AI 창의 메인 프로세스 쪽: Claude Code·Gemini·Codex를 불러 그 줄들을 화면의 사건으로 바꾼다. 플러그인이 AI에게 줄 문서·예제를 더할 수 있다 |
+| `app/sofia-language.js`, `grammar/` | Monaco 언어 등록, TextMate 문법과 언어 설정 |
+| `app/sofia-complete.js` | 자동완성: 파일 글의 분석과 Monaco의 완성·매개변수 안내·마우스 올림. 호스트의 모듈은 `joinApis(std, [{module, prefix, api}])`로 더한다 |
+| `app/stdlib-api.json`, `core/stdapi.js`, `tools/make-stdlib.js` | 표준 라이브러리의 목록과 그것을 VM의 이름과 문서에서 만드는 코드 |
+| `core/runcore.js` | 실행 코어: 실행 규칙과 프로세스 관리 (아래) |
+| `app/selftest-core.js` | core의 자동 시험(`--selftest`) |
+| `core/test/` | `node --test`로 도는 시험 |
+
+## 다른 IDE를 이 위에 만들려면
+
+한 제품은 시작 파일 하나와 플러그인 하나다. ide-pixel의 `app/main.js`가 본보기다.
+
+```js
+require('<ide-core>/app/start.js').startIde({ id: 'pixel', plugins: [createPixelPlugin], selftest: '<자기 자동 시험 파일>' });
+```
+
+**메인 프로세스 쪽 플러그인** — `createPlugin(ctx)`가 돌려주는 것(모두 없어도 된다):
+
+| 키 | 뜻 |
+|---|---|
+| `id` | 이름(소문자·숫자·`-_`, 플러그인마다 달라야 한다) |
+| `hosts`, `hostNames` | 호스트(아래 `registerHost`)와 실행 창에 보일 이름. 시작할 때 실행 코어에 올린다 |
+| `web` | 페이지에 더할 파일: `{ root, scripts: ['x.js'], styles: ['x.css'] }`. 이름은 평범한 `.js`·`.css` 파일 이름만 되고, 목록에 있는 파일만 낸다 |
+| `ipc` | 페이지가 부를 채널: `{ 'owner:action': (event, ...args) => 값 }`. 이름이 `소문자:영문`이 아니거나 겹치면 시작할 때 거절한다 |
+| `templates`, `examples`, `libs` | 새 프로젝트 틀, 예제 폴더, `Lib` 메뉴로 복사할 라이브러리 |
+| `aiDocs`, `aiExamples` | AI 창이 읽을 문서와 예제 |
+
+`ctx`는 core가 빌려주는 것이다(값은 쓸 때 읽는다): `app`, `dialog`, `sofiaRoot`, `bundled()`, `window()`, `settings()`, `folder()`, `testing()`, `startRun(req)`.
+
+**페이지 쪽 플러그인** — 스크립트가 `SofiaIde.register({ id, setup(ide) })`를 부르고, `renderer.js`가 시작 전에 `setup(ide)`를 한 번 부른다. `ide`로 더할 수 있는 것:
+
+| 이름 | 뜻 |
+|---|---|
+| `registerTabKind(kind)` | 탭의 종류(그림, 소리, 편집기 탭 …): `{ id, field, show, isDirty?, save?, onClose?, beforeUnload?, onFocus?, status?, reload? … }` |
+| `registerFileHandler(h)` | 파일을 여는 법: `{ id, test(file, opts), open(file, opts), title? }`. 먼저 맡겠다고 한 것이 연다. `title`은 트리에서 그 파일에 마우스를 올릴 때의 안내 |
+| `addMenu(def, beforeId)` | 메뉴 막대에 메뉴 하나 |
+| `addProjectTemplate({ id, label, example? })`, `addRunNote(runner, text)` | 새 프로젝트의 종류(`example`은 이름 칸의 예), 그 실행기로 돌릴 때 출력 창 첫머리의 안내 |
+| `addShortcut(key, f, help?)` | 키(`'Ctrl+Shift+KeyD'`). `help`는 `[쓰는 법, 하는 일]`로 단축키 안내 창에 올라간다 |
+| `addAiPromptExample(text)` | 빈 AI 창에 보일 요청의 예 |
+| `onEditorReady(f)`, `hostApis`, `joinLang`, `copyLib` | 편집기가 만들어질 때, 호스트 모듈의 완성 목록, 언어 연결, `Lib` 복사 |
+| `testHooks` | 자동 시험이 쓸 `window.ideTest`에 더할 것 |
+| `S`, `$`, `state`, `openFile`, `openModal` … | 페이지의 부분(플러그인이 쓰는 것만) |
+
+**호스트** — 호스트는 Sofia 프로그램이 자기 실행 도구로 도는 종류다(pixel 창, 나중에 보드). 정의는 `{ id, toolCandidates, importRe, confRe, missingRe, layout? }`이고 `core.registerHost(host)`로 올린다(예: ide-pixel의 `core/hosts/pixel.js`). 실행 코어 혼자서는 호스트를 하나도 모른다.
+
+**아직 없는 것**(Arduino를 만들 때 필요하다고 보는 것): 실행 단계를 플러그인이 바꾸는 자리(`planRun`의 단계 훅), 호스트 쪽 오류 해석(`parseDiagnostics`), 실행 전후·끝낼 때 훅(`beforeRun`/`afterRun`/`dispose`), 아래 창의 탭 더하기, 도구 막대 자리, 실행 옵션 대화상자. 필요가 생길 때 같은 방식(등록 자리 + 시험)으로 더한다.
+
+## 실행 코어 `core/runcore.js`
+
+".sf 파일 하나를 실행한다"는 요청을 프로세스로 바꾸는 규칙과, 그 프로세스를 돌리고 멈추는 일을 맡는다. 편집기 API는 쓰지 않는다. 도구를 찾는 설정, 출력 창, 오류 줄 표시는 부르는 쪽의 일이다.
+
+| 함수 | 하는 일 |
+|---|---|
+| `findProjectRoot(dir)` | 위로 올라가며 처음 만나는, `main.sf`가 있는 폴더(언어명세 7.3) |
+| `hostOf(root, source)`, `chooseRunner(asked, root, source)` | 호스트 판별(시작 파일의 `import`, 그다음 `config.sf`의 `HOST`). 호스트용 프로그램은 무엇을 골랐든 그 호스트로. 호스트가 없으면 항상 `null`·`ast` |
+| `registerHost(host)` | 호스트를 하나 더한다(`{id, toolCandidates, importRe, confRe, missingRe, layout}`). 판별·단계 계획·재시도·폴더 배치가 이 목록(`HOSTS`)을 따른다. `ast`·`bytecode`·`c`는 예약된 이름이고, 같은 객체를 다시 올리는 것은 무시하며, 다른 호스트가 쓰는 id는 거절한다 |
+| `findTool(dir, rel, configured, bundled)` | 설정한 경로, 위쪽 Sofia 폴더, 함께 설치된 것 순서 |
+| `sfcPathFor(file, root)` | C 모드 산출물(`build/game.battle.sfc`, 라이브러리 단독 실행은 바깥 프로젝트의 `build/lib.fx.main.sfc`) |
+| `parseDiagnostics(stderr, root)` | `파일:줄: 내용`, `warning: …`, Windows 전체 경로(`C:\…\main.sf:3: …`)를 파일별 `{line, severity, message}`로 |
+| `planRun({file, rootDir, runner, python, tools, hostArgs})` | 실행 단계(명령, 인자 배열, 폴더). `hostArgs`는 호스트 실행 도구의 옵션 |
+| `new Runner({onOutput, input})` | 실행 한 번에 하나. `run(plan, hooks)`, `stop()`, `send(line)`, `endInput()` |
+
+`Runner`의 동작:
+
+- **멈추면 그 실행이 띄운 프로세스를 모두 끝낸다.** 호스트의 도구가 다른 프로그램을 띄우므로 Python만 끝내면 그것이 남는다. Windows에서는 `taskkill /T /F`로 끝낸다. 다른 OS에서는 프로세스 그룹으로 끝낸다.
+- **새 실행은 앞 실행이 끝난 것을 확인한 뒤 시작한다.** 앞 실행이 늦게 보낸 출력은 버린다.
+- **출력은 만들어지는 대로 온다.** Python에는 `PYTHONUNBUFFERED=1`을 준다. `sofia.exe`는 출력이 파이프면 줄마다 내보낸다.
+- **입력.** `input: 'none'`이면 콘솔 프로그램의 `input()`이 바로 nil을 받는다(입력칸이 없는 출력 창). `'pipe'`이면 `send(line)`으로 한 줄씩 주고, `endInput()`으로 끝을 알린다(IDE 입력칸).
+- **나중에 호스트를 찾은 경우.** 안쪽 모듈이 호스트의 모듈을 `import`해서 `module '…' not found`가 나면, 그 호스트로 한 번 다시 실행한다(`hooks.onSwitch`).
+
+## 시험
+
+| 명령 | 시험 |
+|---|---|
+| `npm test`의 앞쪽, `node --test core/test` | 43개: 실행 코어 10개(규칙, AST·C 실제 실행, 호스트 없는 계획), 호스트 등록 4개(가짜 호스트 `board`·`rig`, 호스트가 하나도 없는 프로세스), 자동완성 3개(`stdlib-api.json`이 최신인지, 표준 라이브러리의 완성·매개변수 안내), `joinApis` 3개, 플러그인 페이지 파일 5개(이름 검사, 표시 채우기, 낼 파일, 폴더 안쪽 검사), preload 1개(플러그인 채널의 허용 목록), `startIde` 프로필 2개, **의존 방향 5개**, **플러그인 패키지 10개**(매니페스트, 찾기, 명령 줄, 검사가 아무것도 바꾸지 않는지, 불러오기, 고장 난 것 건너뛰기, 보기의 목록) |
+| `electron . --selftest` | core 자동 시험 12개, 보이지 않는 창에서: 플러그인이 없는 화면(메뉴 6개, pixel 부분·채널·예제 없음), 새 콘솔 프로젝트를 F5(AST)·Ctrl+F5(C)로 실행해 명령 줄과 같은지, `input()`과 입력 끝, 오류 줄로 가기, `import pixel`이 호스트 없이 AST로 도는지, Markdown의 그림과 편집기 되돌아옴·모두 닫기, PNG에 편집기가 없는지, **활동 막대(위치, 보기 바꾸기, 접기)**, **고장 난 플러그인이 있어도 시작하고 호스트 보기에 이유가 보이는지, 설치한 플러그인의 호스트로 프로그램이 가는지**, **설치·제거·취소와 다시 시작 안내**, **라이브러리 설치와 덮어쓰기 질문**, 페이지 콘솔 오류 없음 |
+
+시험이 쓰는 외부 값: `SOFIA_PYTHON`(Python), `SOFIA_REQUIRE_TOOLS=1`(C 실행기가 없으면 건너뛰지 않고 실패).

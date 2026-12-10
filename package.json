@@ -1,0 +1,25 @@
+{
+  "name": "sofia-ide-core",
+  "productName": "Sofia Core IDE",
+  "version": "0.1.0",
+  "description": "SofiaScript IDE의 core: 편집, F5 실행(AST·C), 오류 줄로 이동. 플러그인 없이 단독으로 실행되고, ide-pixel 같은 IDE의 바탕이 된다",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "app/core-main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test core/test && electron . --selftest",
+    "stdlib": "node tools/make-stdlib.js"
+  },
+  "dependencies": {
+    "dompurify": "3.4.17",
+    "marked": "14.0.0",
+    "monaco-editor": "0.58.0",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.6.1"
+  }
+}

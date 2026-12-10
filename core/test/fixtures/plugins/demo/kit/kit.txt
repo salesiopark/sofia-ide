@@ -1,0 +1,1 @@
+demo kit (the library of a test plugin: one file that is not Sofia code, so the tree of this folder has no .sf file more)
