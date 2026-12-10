@@ -1,4 +1,4 @@
-# ide-core
+# sofia-ide
 
 Sofia IDE의 **core**다. Sofia 파일을 편집하고(Monaco, TextMate 문법, 자동완성), F5·F6·Ctrl+F5로 AST 인터프리터와 C VM에서 실행하고, 오류가 난 줄로 가고, AI 창(Claude·Gemini·Codex)을 쓴다. **플러그인 없이 혼자서 돈다.**
 
@@ -6,13 +6,35 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 
 | 폴더 | 무엇 |
 |---|---|
-| `ide-core/` (여기) | core IDE. `npm start`로 혼자 실행 |
-| [`../ide-pixel/`](../ide-pixel/README.md) | core + pixel 플러그인 (pixel 게임, 도트·Shape·복합개체 편집기) |
+| `sofia-ide/` (여기) | core IDE. `npm start`로 혼자 실행 |
+| `../ide-pixel/` | core + pixel 플러그인 (pixel 게임, 도트·Shape·복합개체 편집기). 아직 공개하지 않았다 |
 | `../ide-arduino/` (나중) | core + 보드 플러그인 |
 
-왜 이렇게 나눴는지, 갈림길의 선택, 검토 결과, 남은 일은 [설계 문서](docs/ide-core-ide-pixel-분리-설계.md)에 있다.
+왜 이렇게 나눴는지, 갈림길의 선택, 검토 결과, 남은 일은 [설계 문서](docs/sofia-ide-ide-pixel-분리-설계.md)에 있다.
 
 **의존은 한 방향이다.** 플러그인은 core를 쓰지만 core는 플러그인을 모른다. `core/test/dependency.test.js`가 지킨다: 코드(주석 제외)에 pixel 낱말이 없는지, core 밖의 파일을 `require`하지 않는지, `index.html`이 core의 파일만 싣는지, preload가 core의 메인이 답하는 채널만 부르는지, core가 플러그인 없이 시작하는지.
+
+## 받아서 실행하기
+
+IDE는 언어 저장소 [sofia-script](https://github.com/salesiopark/sofia-script)의 실행기로 프로그램을 돌린다. 두 저장소를 한 폴더에 나란히 받는다. pixel 같은 호스트를 쓰려면 [sofia-host](https://github.com/salesiopark/sofia-host)도 옆에 둔다.
+
+```
+Sofia/
+  sofia-ide/       이 저장소
+  sofia-script/    언어: AST 인터프리터, 바이트코드 컴파일러, C VM (2-c/build.py로 sofia.exe를 빌드)
+  sofia-host/      (골라서) 호스트 플러그인 패키지: hosts/pixel
+```
+
+```
+git clone https://github.com/salesiopark/sofia-ide.git
+git clone https://github.com/salesiopark/sofia-script.git
+cd sofia-ide
+npm install
+npm start
+```
+
+- **Python 3.10 이상**이 PATH에 있어야 한다(외부 패키지 없음). 다른 Python을 쓰려면 환경변수 `SOFIA_PYTHON`에 그 경로를 적는다.
+- **C VM으로 실행(Ctrl+F5)** 하려면 `sofia.exe`가 필요하다. `sofia-script`에서 `python 2-c/build.py`로 빌드하거나(gcc), [sofia-script 릴리스](https://github.com/salesiopark/sofia-script/releases)의 zip을 풀어 그 폴더 이름을 `sofia-script`로 바꿔 둔다(배치가 같다). 릴리스에 든 Python을 쓰려면 `SOFIA_PYTHON`에 `…\sofia-script\python\python.exe`를 적는다.
 
 ## 실행
 
@@ -38,7 +60,7 @@ npm run stdlib                    # app/stdlib-api.json을 VM의 이름과 문�
 | 라이브러리 | 플러그인이 주는 라이브러리 | **설치** 한 번으로 열린 프로젝트의 `lib/`에 복사한다(이미 있으면 덮어쓸지 먼저 묻는다). 설치하지 않은 플러그인의 라이브러리는 흐리게 "플러그인 필요"로 보인다 |
 | 호스트 | 플러그인 패키지 | **설치**·**제거**한다. 호스트와 라이브러리는 플러그인이 가져온다. 바꾼 것은 **IDE를 다시 시작해야** 적용된다(보기 위의 "지금 다시 시작", 저장 안 한 파일이 있으면 먼저 묻고, 취소하면 다시 시작도 취소된다) |
 
-**플러그인 패키지**는 `sofia-plugin.json`이 있는 폴더다. core는 Sofia 폴더 안의 폴더(ide-core 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=폴더`에서 찾는다. 예: `sofia-host/hosts/pixel/sofia-plugin.json`.
+**플러그인 패키지**는 `sofia-plugin.json`이 있는 폴더다. core는 Sofia 폴더 안의 폴더(sofia-ide 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=폴더`에서 찾는다. 예: `sofia-host/hosts/pixel/sofia-plugin.json`.
 
 **컬렉션**은 여러 패키지를 한곳에 둔 폴더다(호스트 저장소 `sofia-host/`). 그 폴더의 `sofia-plugins.json`이 패키지들이 든 하위 폴더를 알려 준다: `{ "dir": "hosts" }`면 `hosts/` 안의 폴더 하나하나가 패키지다. 컬렉션은 위 자리들 바로 아래에 있어도, `--plugin-dir`로 줘도 찾는다. core는 저장소 이름을 모른다.
 
@@ -90,7 +112,7 @@ core는 Sofia 폴더 안에서 돌고, 실행 도구도 이 Sofia 폴더의 것�
 한 제품은 시작 파일 하나와 플러그인 하나다. ide-pixel의 `app/main.js`가 본보기다.
 
 ```js
-require('<ide-core>/app/start.js').startIde({ id: 'pixel', plugins: [createPixelPlugin], selftest: '<자기 자동 시험 파일>' });
+require('<sofia-ide>/app/start.js').startIde({ id: 'pixel', plugins: [createPixelPlugin], selftest: '<자기 자동 시험 파일>' });
 ```
 
 **메인 프로세스 쪽 플러그인** — `createPlugin(ctx)`가 돌려주는 것(모두 없어도 된다):
@@ -155,3 +177,7 @@ require('<ide-core>/app/start.js').startIde({ id: 'pixel', plugins: [createPixel
 | `electron . --selftest` | core 자동 시험 12개, 보이지 않는 창에서: 플러그인이 없는 화면(메뉴 6개, pixel 부분·채널·예제 없음), 새 콘솔 프로젝트를 F5(AST)·Ctrl+F5(C)로 실행해 명령 줄과 같은지, `input()`과 입력 끝, 오류 줄로 가기, `import pixel`이 호스트 없이 AST로 도는지, Markdown의 그림과 편집기 되돌아옴·모두 닫기, PNG에 편집기가 없는지, **활동 막대(위치, 보기 바꾸기, 접기)**, **고장 난 플러그인이 있어도 시작하고 호스트 보기에 이유가 보이는지, 설치한 플러그인의 호스트로 프로그램이 가는지**, **설치·제거·취소와 다시 시작 안내**, **라이브러리 설치와 덮어쓰기 질문**, 페이지 콘솔 오류 없음 |
 
 시험이 쓰는 외부 값: `SOFIA_PYTHON`(Python), `SOFIA_REQUIRE_TOOLS=1`(C 실행기가 없으면 건너뛰지 않고 실패).
+
+## 라이선스
+
+[MIT](LICENSE). `npm install`로 받는 패키지(Electron, Monaco, vscode-textmate, vscode-oniguruma, marked, DOMPurify 등)는 각자의 라이선스를 따른다.

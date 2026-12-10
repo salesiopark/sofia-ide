@@ -7,7 +7,7 @@
 //
 // The VM checks the arguments of these itself (no signature string), so the parameters come from the docs only and
 // have no types. A name the docs do not show gets `(…)`; a name only the docs show (a removed one) is left out.
-// `npm run stdlib` (node tools/make-stdlib.js, in ide-core) writes app/stdlib-api.json from this; a test checks the file is up to date.
+// `npm run stdlib` (node tools/make-stdlib.js, in sofia-ide) writes app/stdlib-api.json from this; a test checks the file is up to date.
 'use strict';
 
 const fs = require('fs');

@@ -1,24 +1,26 @@
-# ide-core / ide-pixel 분리 설계
+# sofia-ide / ide-pixel 분리 설계
 
-2026-12-10. `Sofia/ide` 하나였던 IDE를 **ide-core**(Sofia 기본 문법을 실습하는 IDE, 혼자 실행됨)와 **ide-pixel**(core에 pixel 플러그인을 얹은 IDE)로 나눴다. 나중에 **ide-arduino**도 core 위에 만든다. 이 문서는 무엇을 왜 어떻게 나눴는지, 어떻게 검증했는지, 새 IDE를 만들려면 무엇을 하는지를 적는다. 쓰는 법은 [README](../README.md)에 있다.
+2026-12-10. `Sofia/ide` 하나였던 IDE를 **sofia-ide**(Sofia 기본 문법을 실습하는 IDE, 혼자 실행됨)와 **ide-pixel**(core에 pixel 플러그인을 얹은 IDE)로 나눴다. 나중에 **ide-arduino**도 core 위에 만든다. 이 문서는 무엇을 왜 어떻게 나눴는지, 어떻게 검증했는지, 새 IDE를 만들려면 무엇을 하는지를 적는다. 쓰는 법은 [README](../README.md)에 있다.
+
+(2026-12-11: 폴더와 저장소의 이름을 `ide-core`에서 `sofia-ide`로 바꿨다. 이 문서도 새 이름으로 고쳤고, 테스트 경로 환경변수는 `SOFIA_IDE_CORE_DIR`에서 `SOFIA_IDE_DIR`이 되었다. 제품 이름 "Sofia Core IDE"와 설정 폴더 `%APPDATA%\Sofia Core IDE`는 그대로다.)
 
 ## 1. 요약
 
-- 목표: ide-core는 sofia-script만 포함하고, ide-pixel은 그 위에서 pixel 모듈을 실행한다. 이어서 ide-arduino를 만들 수 있어야 한다.
+- 목표: sofia-ide는 sofia-script만 포함하고, ide-pixel은 그 위에서 pixel 모듈을 실행한다. 이어서 ide-arduino를 만들 수 있어야 한다.
 - 방법: 클래스 상속이 아니라 **프로필 + 플러그인**(조립)이다. 한 제품은 시작 파일 하나와 플러그인 하나다. 플러그인은 메인 프로세스 쪽(호스트, 채널, 페이지 파일 목록, 프로젝트 틀, 예제, 라이브러리, AI 문서)과 화면 쪽(탭 종류, 파일 열기, 메뉴, 단축키 …)으로 core에 끼어든다.
 - 규칙: **의존은 한 방향이다.** 플러그인은 core를 쓰지만 core는 플러그인을 모른다. 자동 시험이 지킨다.
-- 결과: 두 형제 폴더. ide-core 33 + ide-pixel 58 = 91개 Node 시험, pixel 자동 시험 35개(분리 전과 완전히 같은 결과), core 자동 시험 8개. 묶은 앱의 첫 기동도 확인했다.
+- 결과: 두 형제 폴더. sofia-ide 33 + ide-pixel 58 = 91개 Node 시험, pixel 자동 시험 35개(분리 전과 완전히 같은 결과), core 자동 시험 8개. 묶은 앱의 첫 기동도 확인했다.
 
 ## 2. 폴더와 소유
 
 ```
 Sofia/
-  ide-core/                       core IDE (혼자 실행: npm start)
+  sofia-ide/                       core IDE (혼자 실행: npm start)
     app/   core-main.js  start.js  ide-main.js  preload.js  renderer.js  ide-api.js  plugin-web.js
            index.html  style.css  ai.js  sofia-language.js  sofia-complete.js  stdlib-api.json  selftest-core.js
     core/  runcore.js  stdapi.js   test/ (33개)
     grammar/  tools/make-stdlib.js  docs/  node_modules/  package.json  package-lock.json
-  ide-pixel/                      pixel IDE (ide-core의 Electron으로 실행)
+  ide-pixel/                      pixel IDE (sofia-ide의 Electron으로 실행)
     app/   main.js  core-ref.js  pixel-plugin.js  pixel-renderer.js  pixel.css  png.js
            dot-core.js dot-anim.js dot-editor.js  shape-core.js shape-editor.js  comp-core.js comp-editor.js  selftest.js
     core/  hosts/pixel.js  pixelapi.js   test/ (58개)
@@ -48,7 +50,7 @@ ide-pixel/app/main.js
               ├─ app://ide/ 처리기(core 파일, plugin/<id>/<파일>, index.html의 표시 채우기)
               └─ 창 열기(허용 채널 목록을 --sofia-plugin-ipc로 넘김)
 
-ide-core/app/core-main.js   →   startIde({ id:'core', plugins:[] })      (플러그인 없는 core)
+sofia-ide/app/core-main.js   →   startIde({ id:'core', plugins:[] })      (플러그인 없는 core)
 ```
 
 - `ide-main.js`를 `require`하는 것만으로는 아무것도 시작하지 않는다. 시작은 항상 `startIde`다.
@@ -90,11 +92,11 @@ pixel의 화면 스크립트 8개와 `pixel.css`는 core의 `index.html`에 적�
 
 ### 3.7 프로토콜 `app://ide/`
 
-호스트가 `ide`가 아니면 404, 주소 디코딩이 틀리면 400, 경로는 `path.relative`로 폴더 안쪽인지 확인하고(드라이브 대소문자·UNC·`..` 거절), 폴더 자체는 내지 않는다. core 파일은 ide-core 폴더에서, 플러그인 파일은 3.5의 목록에서만 낸다.
+호스트가 `ide`가 아니면 404, 주소 디코딩이 틀리면 400, 경로는 `path.relative`로 폴더 안쪽인지 확인하고(드라이브 대소문자·UNC·`..` 거절), 폴더 자체는 내지 않는다. core 파일은 sofia-ide 폴더에서, 플러그인 파일은 3.5의 목록에서만 낸다.
 
 ## 4. 의존 방향과 시험
 
-`core/test/dependency.test.js`(5개)가 ide-core 자신의 소스를 읽는다.
+`core/test/dependency.test.js`(5개)가 sofia-ide 자신의 소스를 읽는다.
 
 1. **코드(주석 제외)에 pixel 낱말이 없다.** 주석을 걷어낸 뒤 `pixel·도트·게임·dot-editor·shape-core·comp-editor·.shape.json …`을 찾는다(주석은 플러그인을 확장 자리의 예로 들어도 된다). 예외는 "없어야 하는 것"을 확인하는 `selftest-core.js` 하나다. 문자열 검색만으로는 `returnsOf`처럼 단어 없이 박힌 결합을 못 잡으므로 아래 항목이 더 있다.
 2. **`require`는 core 자신의 파일, Node, electron, `package.json`에 적은 패키지만** 부른다. 계산된 이름의 `require`는 `ide-main.js`가 제품의 자동 시험 파일을 싣는 한 곳만 허용한다.
@@ -102,9 +104,9 @@ pixel의 화면 스크립트 8개와 `pixel.css`는 core의 `index.html`에 적�
 4. **preload가 보내는 채널은 core의 메인이 모두 답한다.**
 5. **core는 플러그인 없이 시작하고**(`core-main.js`), 플러그인 이름을 딴 파일·패키지가 없다.
 
-이 시험이 정말 누수를 잡는지는 ide-core를 임시 폴더에 복사해 누수 4종(코드에 pixel 낱말, core 밖 `require`, preload의 pixel 채널, `index.html`의 플러그인 스크립트 + `plugins`에 플러그인)을 일부러 넣어 보고 5개가 모두 실패하는 것을 확인했다.
+이 시험이 정말 누수를 잡는지는 sofia-ide를 임시 폴더에 복사해 누수 4종(코드에 pixel 낱말, core 밖 `require`, preload의 pixel 채널, `index.html`의 플러그인 스크립트 + `plugins`에 플러그인)을 일부러 넣어 보고 5개가 모두 실패하는 것을 확인했다.
 
-ide-core의 시험은 pixel을 등록하지 않은 프로세스에서 돈다. 호스트 등록 시험은 가짜 호스트(`board`, `rig`)로 하고, "호스트가 하나도 없는 프로세스"는 자식 프로세스로 따로 확인한다.
+sofia-ide의 시험은 pixel을 등록하지 않은 프로세스에서 돈다. 호스트 등록 시험은 가짜 호스트(`board`, `rig`)로 하고, "호스트가 하나도 없는 프로세스"는 자식 프로세스로 따로 확인한다.
 
 ## 5. 갈림길과 선택
 
@@ -112,7 +114,7 @@ ide-core의 시험은 pixel을 등록하지 않은 프로세스에서 돈다. �
 |---|---|---|
 | D1 시작 파일 | **제품마다 얇은 시작 파일.** `startIde`를 내는 모듈(`start.js`)과 core 단독 실행 파일(`core-main.js`)을 나눈다 | pixel이 core를 `require`할 때 core 창이 먼저 뜨는 사고를 막고, 제품 이름이 곧 `userData` 위치라서 기존 설정이 보존된다 |
 | D2 페이지 파일 | **검사한 목록으로 `index.html`의 표시를 채운다** | 스크립트 순서(`marked`·`DOMPurify` → 로더 → `ide-api` → 플러그인 → `renderer`)를 HTML에 그대로 둘 수 있고, 같은 목록으로 내보내기를 막는다. agy는 `boot()`에서 동적 `<script>` 로드를 권했고 Codex는 목록 채우기를 권했다. 순서 보존과 부팅 대기·실패 처리를 새로 짜지 않아도 되는 쪽을 골랐다 |
-| D3 패키지 | **`node_modules`는 ide-core 한 곳.** ide-pixel은 그 Electron으로 실행 | 검증된 설치를 그대로 옮기면 끝난다. junction은 OneDrive에서 위험하고, 양쪽 설치는 300 MB가 두 벌이며, 루트 workspaces는 C/Python 저장소 루트를 건드린다. ide-pixel에는 npm 의존성이 없다 |
+| D3 패키지 | **`node_modules`는 sofia-ide 한 곳.** ide-pixel은 그 Electron으로 실행 | 검증된 설치를 그대로 옮기면 끝난다. junction은 OneDrive에서 위험하고, 양쪽 설치는 300 MB가 두 벌이며, 루트 workspaces는 C/Python 저장소 루트를 건드린다. ide-pixel에는 npm 의존성이 없다 |
 | D4 자동 시험 | **`selftest.js` 35개는 통째로 ide-pixel에, core용 작은 시험을 새로** | 분리 전후의 같은 제품을 비교하는 기준이라서, 쪼개면 원인을 추적하기 어렵다 |
 | D5 묶기 | **임시 폴더에 두 제품을 나란히 복사해 묶는다** | `app.asar` 밖의 형제 폴더는 실행 때 보이지 않는다. 링크는 `asar`에서 깨지기 쉽다 |
 
@@ -150,7 +152,7 @@ ide-core의 시험은 pixel을 등록하지 않은 프로세스에서 돈다. �
 | `runcore`가 pixel을 자동 등록해 빈 프로필이 비지 않음, 시험이 그 전역 상태에 기댐 | 둘 다 | 명시 등록으로 바꾸고, 호스트 없는 프로세스를 자식 프로세스로 시험 |
 | Markdown 보기 뒤 `.sf` 탭에서 편집기가 영구히 숨음 | agy | 반영 |
 | `closeAllTabs`가 Markdown 정리를 빼먹고 취소하면 반쯤 닫힘 | agy | 반영(먼저 묻고, 취소하면 그대로) |
-| 패키징 때 `app.asar` 밖의 `../ide-core`가 없음 | 둘 다 | 임시 폴더에 복사해 묶음. 묶은 exe의 첫 기동으로 확인(준비 613 ms, 오류 0) |
+| 패키징 때 `app.asar` 밖의 `../sofia-ide`가 없음 | 둘 다 | 임시 폴더에 복사해 묶음. 묶은 exe의 첫 기동으로 확인(준비 613 ms, 오류 0) |
 | 단일 `IDE_ROOT`를 역할별로 나눠야 함 | agy | core 정적 파일(`IDE_ROOT`), Sofia 폴더(`SOFIA_ROOT`), 플러그인 파일(`web.root`), 제품 버전(`app.getVersion()`)으로 나눔 |
 | preload에 pixel 채널이 박혀 있음, `invoke`는 허용 목록이 필요 | 둘 다 | 이름 있는 core 메서드 + 허용 목록 `plugin.invoke` |
 | 페이지 파일 주입 위험, 프로토콜 경로 탈출 | 둘 다 | 이름 검사, 목록에 있는 파일만, 디코딩 오류 400, `path.relative` |
@@ -168,7 +170,7 @@ ide-core의 시험은 pixel을 등록하지 않은 프로세스에서 돈다. �
 
 | 항목 | 결과 |
 |---|---|
-| ide-core `node --test` | 33개 통과(실행 코어 10, 호스트 등록 4, 자동완성 3, `joinApis` 3, 플러그인 페이지 파일 5, preload 1, `startIde` 2, 의존 방향 5) |
+| sofia-ide `node --test` | 33개 통과(실행 코어 10, 호스트 등록 4, 자동완성 3, `joinApis` 3, 플러그인 페이지 파일 5, preload 1, `startIde` 2, 의존 방향 5) |
 | ide-pixel `node --test` | 58개 통과 |
 | 기준 이름 | 분리 전 61개가 모두 남음, 중복 없음 |
 | pixel 자동 시험 | 35 ok, 기준선과 diff 0(분리 후 3번) |
@@ -190,7 +192,7 @@ ide-core의 시험은 pixel을 등록하지 않은 프로세스에서 돈다. �
 
 **이번에 하지 않은 것.**
 - `returnsOf`(sofia-complete.js): `addTimer → Timer`, `get·is·hits…`는 값 없음, 나머지는 `self`라는 **pixel 메서드 규칙을 모든 호스트 클래스에 적용**한다. 다른 호스트 API를 넣으면 체인 완성이 틀릴 수 있다. 반환 정보를 호스트 API 데이터에서 받아야 한다.
-- core의 프로토콜 공개 범위는 ide-core 폴더 전체이고(전에도 그랬다) `realpath` 확인이 없다. 링크·junction을 쓰지 않아 지금은 문제 없지만, 공개 폴더를 `app/`·`grammar/`·`node_modules/`로 좁히는 것이 안전하다.
+- core의 프로토콜 공개 범위는 sofia-ide 폴더 전체이고(전에도 그랬다) `realpath` 확인이 없다. 링크·junction을 쓰지 않아 지금은 문제 없지만, 공개 폴더를 `app/`·`grammar/`·`node_modules/`로 좁히는 것이 안전하다.
 - `fs:write`(core)와 `dot:save`(pixel)가 열린 폴더 밖의 절대 경로에도 쓴다. 열린 폴더 하위로 제한하는 것을 검토한다.
 - `파일 → 저장` 메뉴가 도트 탭(`kind.save`가 있는 탭)에서 꺼져 있다(Ctrl+S는 된다).
 - 화면 쪽 플러그인 id 중복, 단축키 덮어쓰기는 검사하지 않는다. 탭 종류가 둘 이상 동시에 참인 경우(`kindOf`는 첫째를 고른다)도 시험하지 않는다. 파일 열기 처리기는 PNG가 일반 그림보다, 전용 처리기가 `asText`보다 먼저여야 한다는 순서가 계약이다.
@@ -199,20 +201,20 @@ ide-core의 시험은 pixel을 등록하지 않은 프로세스에서 돈다. �
 
 ## 10. 새 IDE 만들기 (ide-arduino 예)
 
-1. `ide-arduino/`를 만든다. `package.json`에 `name`·`productName`·`main: app/main.js`. 의존성은 두지 않는다(Electron은 `../ide-core/node_modules/electron/cli.js`).
+1. `ide-arduino/`를 만든다. `package.json`에 `name`·`productName`·`main: app/main.js`. 의존성은 두지 않는다(Electron은 `../sofia-ide/node_modules/electron/cli.js`).
 2. `app/core-ref.js`(ide-pixel의 것을 따라), `app/main.js`:
    ```js
    fromCore('app/start.js').startIde({ id: 'arduino', plugins: [createArduinoPlugin], selftest: path.join(__dirname, 'selftest.js') });
    ```
 3. `app/arduino-plugin.js`: 호스트 정의, 채널, 페이지 파일(`web`), 프로젝트 틀, 예제 …
 4. `app/arduino-renderer.js`: `SofiaIde.register({ id: 'arduino', setup(ide) { … } })`.
-5. 시험: 호스트 등록은 가짜 호스트로 ide-core의 `hosts.test.js`가 이미 한다. 플러그인 쪽은 ide-pixel의 `pixel-plugin.test.js`와 `plugin-web-pixel.test.js`를 본뜬다.
-6. 9장의 자리 중 필요한 것을 **ide-core에** 먼저 더한다(등록 자리 + 시험). 플러그인에 core 코드를 복사하지 않는다.
+5. 시험: 호스트 등록은 가짜 호스트로 sofia-ide의 `hosts.test.js`가 이미 한다. 플러그인 쪽은 ide-pixel의 `pixel-plugin.test.js`와 `plugin-web-pixel.test.js`를 본뜬다.
+6. 9장의 자리 중 필요한 것을 **sofia-ide에** 먼저 더한다(등록 자리 + 시험). 플러그인에 core 코드를 복사하지 않는다.
 7. 묶기는 `ide-pixel/tools/pack.js`를 본떠 제품 입력(이름, 시작 파일, 출력 위치)만 바꾼다.
 
 ## 11. 활동 막대와 플러그인 설치 (같은 날 뒤에 더함)
 
-요청: ide-core 창의 맨 왼쪽에 VS Code 같은 세로 버튼을 두고 파일·라이브러리·호스트를 고르게 하며, 라이브러리와 호스트를 **플러그인 방식으로 골라 설치**할 수 있게 한다. 위 1~10장은 이 일을 하기 전의 상태이고, 시험 개수는 이 장에서 바뀐 값을 적는다.
+요청: sofia-ide 창의 맨 왼쪽에 VS Code 같은 세로 버튼을 두고 파일·라이브러리·호스트를 고르게 하며, 라이브러리와 호스트를 **플러그인 방식으로 골라 설치**할 수 있게 한다. 위 1~10장은 이 일을 하기 전의 상태이고, 시험 개수는 이 장에서 바뀐 값을 적는다.
 
 ### 11.1 요청을 어떻게 읽었나
 
@@ -235,7 +237,7 @@ ide-core의 시험은 pixel을 등록하지 않은 프로세스에서 돈다. �
 
 패키지는 `sofia-plugin.json`이 있는 폴더다(형식은 README의 "활동 막대와 플러그인 설치"). ide-pixel은 제품이면서 패키지다: `ide-pixel/sofia-plugin.json`이 `app/pixel-plugin.js`의 `createPixelPlugin`을 가리킨다.
 
-- **찾는 곳**: Sofia 폴더 안의 폴더(ide-core 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=`. 자동 시험은 이 PC에 있는 것을 보지 않고 시험용 패키지와 `--plugin-dir`만 본다(결과가 PC에 따라 달라지지 않도록).
+- **찾는 곳**: Sofia 폴더 안의 폴더(sofia-ide 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=`. 자동 시험은 이 PC에 있는 것을 보지 않고 시험용 패키지와 `--plugin-dir`만 본다(결과가 PC에 따라 달라지지 않도록).
 - **설치 목록**: `settings.json`의 `installedPlugins`. `--plugins=a,b`는 한 번의 실행에 한해 이 목록을 덮어쓰고, 그때는 설치·제거 버튼이 이유를 말하며 거절한다.
 - **제품이 가진 플러그인**(ide-pixel 안의 pixel)은 "이 IDE에 포함"이고 제거할 수 없다. 같은 id가 설치 목록에 있어도 한 번만 로드한다.
 
@@ -266,20 +268,20 @@ core 채널(preload에 이름이 있다): `packages:list`·`install`·`uninstall
 - `core/test/plugin-catalog.test.js` 10개: 매니페스트(각 결함), 찾기, 명령 줄, 검사가 아무것도 바꾸지 않는지(거절된 플러그인이 호스트를 남기지 않음), 등록, 만들기(export 규칙, id 불일치, 던지는 코드), 불러오기(고장 난 것·없는 것을 건너뛰고 나머지는 올림), 보기의 상태(builtin·installed·adding·removing·error·available)와 다시 시작 필요 여부, 라이브러리 목록.
 - 시험용 패키지 `core/test/fixtures/plugins/`: `demo`(설치됨: 호스트와 라이브러리), `broken`(설치됨, 불러올 때 던짐), `extra`(목록에만).
 - core 자동 시험 4개 추가(8 → 12): 막대의 위치와 보기 바꾸기·접기, 고장 난 플러그인이 있어도 시작하고 이유가 보이는지와 설치한 플러그인의 호스트로 프로그램이 가는지, 설치·제거·취소와 다시 시작 안내(거절된 것은 다시 시작이 필요 없음), 라이브러리 설치·덮어쓰기 질문·"플러그인 필요" 안내.
-- ide-pixel `core/test/plugin-install.test.js` 3개: ide-core가 ide-pixel을 패키지로 찾는지, 카탈로그로 로드한 pixel이 실행 코어 하나를 쓰고 호스트·예제·라이브러리·채널이 맞는지, 매니페스트와 플러그인이 같은 말을 하는지.
+- ide-pixel `core/test/plugin-install.test.js` 3개: sofia-ide가 ide-pixel을 패키지로 찾는지, 카탈로그로 로드한 pixel이 실행 코어 하나를 쓰고 호스트·예제·라이브러리·채널이 맞는지, 매니페스트와 플러그인이 같은 말을 하는지.
 - **종단 시험**: `npm run selftest:installed`(ide-pixel). 플러그인 없는 core(`id: 'core'`)가 ide-pixel을 패키지로 찾아 설치된 것처럼 불러오고 pixel의 자동 시험 35개를 돌린다. 설치한 pixel이 곧 pixel IDE라는 증거다.
 
 ### 11.7 검증 결과
 
 | 항목 | 결과 |
 |---|---|
-| ide-core `node --test` | 43개 통과(33 + 카탈로그 10) |
+| sofia-ide `node --test` | 43개 통과(33 + 카탈로그 10) |
 | ide-pixel `node --test` | 61개 통과(58 + 설치 3) |
 | 의존 방향 시험 | 통과. 계산된 `require`는 두 곳만 허용(제품의 자동 시험 파일을 싣는 `ide-main.js`, 플러그인의 main을 싣는 `plugin-catalog.js`) |
 | core 자동 시험 | 12개 통과, 고장 난 `broken` 플러그인이 설치된 채로 시작한다 |
 | pixel 자동 시험(내장) | 35 ok. 기준선과 다른 것은 아래 둘뿐(통과·실패는 같다) |
 | core + 설치한 pixel(`selftest:installed`) | 35 ok, 내장 pixel IDE와 **diff 0**, 플러그인 오류 메시지 없음 |
-| 누출 변이(ide-core 복사본에 일부러 넣어 봄) | 깨끗한 복사본은 실패 0. 계산된 `require` 추가(`ide-main`, `plugin-catalog`), 플러그인의 계산된 `require` 제거, 코드에 pixel 낱말, preload에 pixel 채널, `index.html`에 플러그인 스크립트: 6종 모두 의존 방향 시험이 실패한다 |
+| 누출 변이(sofia-ide 복사본에 일부러 넣어 봄) | 깨끗한 복사본은 실패 0. 계산된 `require` 추가(`ide-main`, `plugin-catalog`), 플러그인의 계산된 `require` 제거, 코드에 pixel 낱말, preload에 pixel 채널, `index.html`에 플러그인 스크립트: 6종 모두 의존 방향 시험이 실패한다 |
 | 실제 다시 시작(DevTools로 창을 조작, 임시 설정 폴더) | 설치 → 다시 시작 → 로드됨 → 제거 → 다시 시작 → 빠짐을 확인. 자동으로 다시 떴고, 설정 파일에 목록이 남음 |
 | 묶은 앱(`pack.js`) | 호스트 보기가 asar 안의 매니페스트를 읽어 pixel을 "이 IDE에 포함"으로 보임, 라이브러리 `pixel.ui` 제공, 활동 막대 있음, pixel 채널 열림, 페이지 오류 0. asar에 시험 파일 0개 |
 
@@ -292,18 +294,18 @@ core 채널(preload에 이름이 있다): `packages:list`·`install`·`uninstall
 
 - 저장하지 않은 파일이 있을 때의 다시 시작(질문에서 **취소**하면 다시 시작도 취소되는 것)은 코드로 막았지만 자동으로 시험하지 못했다(네이티브 대화상자). 손으로 확인해야 한다.
 - 설치한 플러그인의 라이브러리는 그 플러그인이 `libs`의 `srcOf`로 준다. 코드 없이 데이터만 있는 패키지는 아직 없다.
-- 설정 폴더는 시작한 제품의 것이다: ide-core에 pixel을 설치해 쓰면 pixel 플러그인의 도트 초안과 완성 목록 캐시는 `%APPDATA%\Sofia Core IDE`에 쌓이고, ide-pixel(`Sofia IDE`)의 것과 따로다. 설치한 플러그인 목록(`installedPlugins`)도 제품마다 따로다.
+- 설정 폴더는 시작한 제품의 것이다: sofia-ide에 pixel을 설치해 쓰면 pixel 플러그인의 도트 초안과 완성 목록 캐시는 `%APPDATA%\Sofia Core IDE`에 쌓이고, ide-pixel(`Sofia IDE`)의 것과 따로다. 설치한 플러그인 목록(`installedPlugins`)도 제품마다 따로다.
 - 플러그인 코드는 IDE와 같은 권한이다. 지금은 사용자가 둔 폴더만 보지만, 내려받은 패키지를 설치하는 길을 열 때는 출처 확인이 먼저 필요하다.
 
 ## 12. 호스트 저장소 sofia-host로 옮기기 (2026-12-10, 같은 날 뒤에 더함)
 
-요청: 호스트들을 저장소 하나(`sofia-host`)에 모으고, ide-core의 플러그인 창에 그 안의 호스트가 보이고 하나씩 설치되게 한다. 이 장은 그 1·2단계(구조 만들기, pixel 옮기기)이고, GitHub에서 내려받는 설치(3·4단계)는 아직 하지 않았다. 11장의 "ide-pixel은 제품이면서 패키지다"는 이 장으로 바뀐다: 패키지는 `sofia-host/hosts/pixel`이고, ide-pixel은 제품만 남았다.
+요청: 호스트들을 저장소 하나(`sofia-host`)에 모으고, sofia-ide의 플러그인 창에 그 안의 호스트가 보이고 하나씩 설치되게 한다. 이 장은 그 1·2단계(구조 만들기, pixel 옮기기)이고, GitHub에서 내려받는 설치(3·4단계)는 아직 하지 않았다. 11장의 "ide-pixel은 제품이면서 패키지다"는 이 장으로 바뀐다: 패키지는 `sofia-host/hosts/pixel`이고, ide-pixel은 제품만 남았다.
 
 ### 12.1 배치
 
 ```
 Sofia/
-  ide-core/                         core IDE (바뀐 것: toolPaths, 컬렉션, ctx.core, SOFIA_SCRIPT_DIR)
+  sofia-ide/                         core IDE (바뀐 것: toolPaths, 컬렉션, ctx.core, SOFIA_SCRIPT_DIR)
   ide-pixel/                        제품만: app/main.js, app/core-ref.js, tools/, core/test/product.test.js
   sofia-host/                       호스트 저장소 (git init만, 커밋 없음)
     sofia-plugins.json              { "dir": "hosts" }
@@ -324,7 +326,7 @@ Sofia/
 | 플러그인의 실행 코어 | `core-ref.js`의 경로로 `require` | `ctx.core`로 받는다. 없으면 이유를 말하며 던진다. 경로 철자가 달라 `runcore.js`가 둘로 로드될 일이 없다 |
 | pixel 호스트의 폴더 | Sofia 폴더 기준으로 짐작 | `HOST_ROOT`를 `pixel.js`의 자리에서 계산. asar 안이면(묶은 앱) 옛 배치로 폴백한다(외부 프로세스는 asar를 못 읽는다) |
 | 패키지 찾기 | Sofia 폴더 안의 폴더 한 층 | 그 폴더가 컬렉션(`sofia-plugins.json`)이면 그 `dir` 안의 폴더들도. core는 저장소 이름을 모른다(의존 방향 시험이 그대로 지킨다) |
-| pixel의 Node 시험 | `../../../ide-core/…` | `_sofia.js` 하나가 ide-core의 자리를 안다(`SOFIA_IDE_CORE_DIR`로 바꿀 수 있다) |
+| pixel의 Node 시험 | `../../../sofia-ide/…` | `_sofia.js` 하나가 sofia-ide의 자리를 안다(`SOFIA_IDE_DIR`로 바꿀 수 있다) |
 
 `toolPaths`를 `toolCandidates`에 절대 경로 문자열로 섞지 않고 따로 둔 것은, `TOOLS`가 언제나 조각 배열이라는 기존 약속(`ide-main.js`가 도구가 없을 때 `join('/')`로 안내 글을 만든다)을 깨지 않기 위해서다.
 
@@ -336,7 +338,7 @@ agy(gemini neon high, 읽기 전용)에게 계획을 검토받았다. 받아들�
 
 | 항목 | 결과 |
 |---|---|
-| ide-core `node --test` | 45개 통과(43 + `toolPaths` 1 + 컬렉션 1) |
+| sofia-ide `node --test` | 45개 통과(43 + `toolPaths` 1 + 컬렉션 1) |
 | pixel 패키지 `node --test ide/core/test` | 61개 통과 |
 | ide-pixel `node --test core/test` | 2개 통과(제품) |
 | core 자동 시험 | 12개 통과 |
@@ -352,4 +354,4 @@ agy(gemini neon high, 읽기 전용)에게 계획을 검토받았다. 받아들�
 - `insideRoot`에 `realpath` 검사(내려받은 패키지 안의 심볼릭 링크), 사용자 폴더에서는 폴더 이름 == `id`.
 - GitHub Releases에서 호스트별 zip과 `catalog.json`: 허용 목록, HTTPS, SHA-256, 설치 동의, Zip Slip 차단, 임시 폴더에 풀고 이름 바꾸기.
 - 묶은 앱의 런타임(Python, `pixel.py`, `pixel.exe`)은 asar 밖(`resources/runtime`)에 둬야 한다. 지금 묶은 앱은 Sofia 폴더의 도구를 쓴다(11장과 같다).
-- ide-core 저장소에 `sofia-script`를 서브모듈로 넣고 `SOFIA_ROOT`가 그것을 먼저 보게 하기.
+- sofia-ide 저장소에 `sofia-script`를 서브모듈로 넣고 `SOFIA_ROOT`가 그것을 먼저 보게 하기.

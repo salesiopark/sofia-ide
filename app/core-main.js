@@ -10,7 +10,7 @@ const { app } = require('electron');
 
 // the checks of this product (--selftest) keep their browser files apart from the user's IDE
 if (process.argv.includes('--selftest')) {
-  app.setPath('userData', path.join(os.tmpdir(), 'sofia-ide-core-selftest'));
+  app.setPath('userData', path.join(os.tmpdir(), 'sofia-ide-selftest'));
 }
 
 require('./start.js').startIde({ id: 'core', plugins: [] });

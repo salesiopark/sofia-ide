@@ -1326,7 +1326,7 @@
       body.appendChild(banner);
     }
     if (view.entries.length === 0) {
-      body.appendChild(node('div', 'side-note', '설치할 수 있는 플러그인이 없습니다. sofia-plugin.json이 있는 플러그인 폴더를 Sofia 폴더 안(ide-core 옆)에 두면 여기에 나타납니다.'));
+      body.appendChild(node('div', 'side-note', '설치할 수 있는 플러그인이 없습니다. sofia-plugin.json이 있는 플러그인 폴더를 Sofia 폴더 안(sofia-ide 옆)에 두면 여기에 나타납니다.'));
     }
     for (const p of view.entries) {
       const card = node('div', 'card');

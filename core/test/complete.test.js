@@ -35,7 +35,7 @@ function call(src) {
 }
 
 test('the standard library: stdlib-api.json is up to date with the VM and the docs', () => {
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(buildStdApi(SOFIA))), STD, 'run npm run stdlib in ide-core');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(buildStdApi(SOFIA))), STD, 'run npm run stdlib in sofia-ide');
   assert.ok(STD.modules.math.preloaded && STD.modules.json.importable);
   assert.strictEqual(PC.paramsText(STD.modules.math.functions.clamp.params), 'x, lo, hi');
   assert.strictEqual(PC.shortParams(STD.modules.math.functions.random), '() | (a, b)');
