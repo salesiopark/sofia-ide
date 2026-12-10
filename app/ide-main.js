@@ -33,7 +33,7 @@ const SELFTEST = argv.includes('--selftest');
 const MEASURE = argv.includes('--measure');
 
 // The tools: in the Sofia folder this IDE folder lies in (a developer's copy), else the bundled runtime
-// (the installer of 2단계 puts it in resources/runtime).
+// (tools/make_release.py puts the sofia-script release in resources/runtime).
 const SOFIA_ROOT = path.resolve(IDE_ROOT, '..');
 
 // The profile: what kind of IDE this is. The code of this file is the IDE's own (files, tabs, runs of Sofia programs,
@@ -677,6 +677,8 @@ function createWindow(show) {
     show: false,
     backgroundColor: '#1e1e1e',
     title: 'Sofia IDE',
+    // (the program made by tools/pack.js shows its .exe's icon; run from the folder, the window takes the same one from assets/)
+    ...(app.isPackaged ? {} : { icon: path.join(IDE_ROOT, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png') }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -982,7 +984,7 @@ app.whenReady().then(async () => {
     win.setIgnoreMouseEvents(true);
     win.setOpacity(0);
     win.showInactive();
-    const code = await require(PROFILE.selftest || path.join(__dirname, 'selftest-core.js')).run(win, { runner, IDE_ROOT, SOFIA_ROOT, core });
+    const code = await require(PROFILE.selftest || path.join(__dirname, 'selftest-core.js')).run(win, { runner, IDE_ROOT, SOFIA_ROOT, BUNDLED, python: pythonCommand(), core });
     await Promise.all([runner.stop(), aiRunner.stop()]);
     app.exit(code);
   }

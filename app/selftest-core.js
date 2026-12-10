@@ -20,8 +20,10 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // a 1 x 1 PNG (for the picture of a Markdown file)
 const PNG_1X1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
-async function run(win, { SOFIA_ROOT, core }) {
-  const LAY = core.resolveLayout(SOFIA_ROOT);
+// ctx: BUNDLED is the runtime the IDE runs on (the Sofia folder of a developer's copy, resources/runtime of the packed program),
+// python the Python the IDE runs it with: the command line the output is compared with uses the same two
+async function run(win, { SOFIA_ROOT, BUNDLED, python: idePython, core }) {
+  const LAY = core.resolveLayout(BUNDLED || SOFIA_ROOT);
   const wc = win.webContents;
   const pageErrors = [];
   wc.on('console-message', (e) => {
@@ -51,7 +53,7 @@ async function run(win, { SOFIA_ROOT, core }) {
       await sleep(100);
     }
   };
-  const python = process.env.SOFIA_PYTHON || 'python';
+  const python = idePython || process.env.SOFIA_PYTHON || 'python';
   const cli = (file, cwd) => cp.execFileSync(python, ['-X', 'utf8', LAY.astRunPy, file],
     { cwd, env: Object.assign({}, process.env, { PYTHONIOENCODING: 'utf-8' }) }).toString().replace(/\r\n/g, '\n');
   // the program's output in the panel: between the first line (▶) and the last (■ ...)

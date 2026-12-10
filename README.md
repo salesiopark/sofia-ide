@@ -14,7 +14,16 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 
 **의존은 한 방향이다.** 플러그인은 core를 쓰지만 core는 플러그인을 모른다. `core/test/dependency.test.js`가 지킨다: 코드(주석 제외)에 pixel 낱말이 없는지, core 밖의 파일을 `require`하지 않는지, `index.html`이 core의 파일만 싣는지, preload가 core의 메인이 답하는 채널만 부르는지, core가 플러그인 없이 시작하는지.
 
-## 받아서 실행하기
+## Windows 프로그램으로 받기
+
+[Releases](https://github.com/salesiopark/sofia-ide/releases/latest)에서 `sofia-ide-<버전>-win-x64.zip`을 받아 압축을 풀고 `Sofia Core IDE.exe`를 실행한다. 설치할 것이 없다. SofiaScript 실행 도구가 `resources\runtime`에 들어 있다(sofia-script 릴리스: Python, 실행기 세 개, `sofia.exe`, 예제, 설명서).
+
+- 서명하지 않은 프로그램이라 처음 실행할 때 Windows가 "PC 보호" 경고를 띄울 수 있다("추가 정보 → 실행").
+- 받은 파일은 같은 릴리스의 `SHA256SUMS.txt`로 확인할 수 있다: `certutil -hashfile sofia-ide-<버전>-win-x64.zip SHA256`.
+- AI 창은 이 PC에 설치하고 로그인한 Claude Code, Gemini CLI 또는 Codex CLI를 부른다. 이 프로그램들은 들어 있지 않다.
+- 호스트(pixel 등)는 [sofia-host 릴리스](https://github.com/salesiopark/sofia-host/releases)의 zip을 `%APPDATA%\Sofia Core IDE\plugins\`에 풀고 호스트 보기에서 설치한다.
+
+## 받아서 실행하기 (소스)
 
 IDE는 언어 저장소 [sofia-script](https://github.com/salesiopark/sofia-script)의 실행기로 프로그램을 돌린다. 두 저장소를 한 폴더에 나란히 받는다. pixel 같은 호스트를 쓰려면 [sofia-host](https://github.com/salesiopark/sofia-host)도 옆에 둔다.
 
@@ -46,9 +55,23 @@ npm start                         # core IDE (지난번에 연 폴더가 열린�
 npx electron . --open 폴더 [파일]  # 이 폴더(와 파일)를 열고 시작
 npm test                          # core 시험(node --test), 그다음 core 자동 시험(보이지 않는 창)
 npm run stdlib                    # app/stdlib-api.json을 VM의 이름과 문서에서 다시 만든다
+npm run pack                      # Windows 프로그램 폴더 out/Sofia Core IDE-win32-x64 (실행 도구는 넣지 않는다)
 ```
 
 `Sofia Core IDE.lnk` 바로 가기를 두 번 누르면 콘솔 창 없이 `npm start`와 같이 뜬다. 이 바로 가기는 `node_modules/electron/dist/electron.exe`를 가리키고 이 PC의 절대 경로가 들어 있어서 저장소에는 넣지 않는다(`.gitignore`의 `*.lnk`).
+
+### 릴리스 만들기
+
+```
+python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
+```
+
+1. `node tools/pack.js`로 프로그램 폴더를 만든다(`out/Sofia Core IDE-win32-x64`). asar에는 `app/`, `core/runcore.js`·`stdapi.js`, `grammar/`, `LICENSE`, 화면이 싣는 패키지 파일만 넣는다. exe의 아이콘은 `assets/icon.ico`다(`python tools/make_icon.py`로 다시 그린다).
+2. sofia-script 릴리스 zip을 최상위 폴더 없이 `resources/runtime`에 푼다. zip 옆에 `SHA256SUMS.txt`가 있으면 먼저 맞춰 본다. IDE는 Sofia 폴더 안에 있지 않으면 여기서 Python, 실행기, 예제, 설명서를 찾는다.
+3. 맨 위에 `README.txt`, `LICENSE-sofia-ide.txt`, `licenses/`(asar에 든 라이브러리의 라이선스)를 둔다.
+4. `dist/sofia-ide-<버전>-win-x64.zip`과 `dist/SHA256SUMS.txt`를 만든다.
+
+묶은 프로그램도 자동 시험을 돌릴 수 있다: `"Sofia Core IDE.exe" --selftest --plugin-dir=<core/test/fixtures/plugins의 복사본>`. 시험용 플러그인은 asar에 넣지 않으므로 이렇게 건넨다.
 
 ## 활동 막대와 플러그인 설치
 
@@ -85,7 +108,7 @@ npm run stdlib                    # app/stdlib-api.json을 VM의 이름과 문�
 
 새 채널(core 것): `packages:list`·`install`·`uninstall`·`restart`(preload의 `sofia.packages`), `lib:list`(`sofia.listLibs(프로젝트 폴더)`). 이 모듈은 `app/plugin-catalog.js`다.
 
-core는 Sofia 폴더 안에서 돌고, 실행 도구도 이 Sofia 폴더의 것을 쓴다. Python은 `SOFIA_PYTHON` 또는 PATH의 `python`이다. 설정과 최근 폴더는 `%APPDATA%\Sofia Core IDE`에 저장한다(ide-pixel은 `Sofia IDE`).
+소스 폴더에서 실행하면 core는 Sofia 폴더의 실행 도구를 쓰고, Python은 `SOFIA_PYTHON` 또는 PATH의 `python`이다. 묶은 프로그램은 `resources/runtime`의 실행 도구와 Python을 쓴다(`SOFIA_PYTHON`이 있으면 그것). 설정과 최근 폴더는 `%APPDATA%\Sofia Core IDE`에 저장한다(ide-pixel은 `Sofia IDE`).
 
 ## 파일
 
@@ -106,6 +129,8 @@ core는 Sofia 폴더 안에서 돌고, 실행 도구도 이 Sofia 폴더의 것�
 | `core/runcore.js` | 실행 코어: 실행 규칙과 프로세스 관리 (아래) |
 | `app/selftest-core.js` | core의 자동 시험(`--selftest`) |
 | `core/test/` | `node --test`로 도는 시험 |
+| `tools/pack.js`, `tools/make_release.py` | Windows 프로그램 폴더 만들기, 실행 도구를 넣은 릴리스 zip 만들기 |
+| `assets/icon.ico`, `icon.png`, `tools/make_icon.py` | 프로그램 아이콘과 그것을 그리는 코드(Pillow) |
 
 ## 다른 IDE를 이 위에 만들려면
 

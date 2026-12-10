@@ -4,12 +4,13 @@
   "version": "0.1.0",
   "description": "SofiaScript IDE의 core: 편집, F5 실행(AST·C), 오류 줄로 이동. 플러그인 없이 단독으로 실행되고, ide-pixel 같은 IDE의 바탕이 된다",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "main": "app/core-main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test core/test && electron . --selftest",
-    "stdlib": "node tools/make-stdlib.js"
+    "stdlib": "node tools/make-stdlib.js",
+    "pack": "node tools/pack.js"
   },
   "dependencies": {
     "dompurify": "3.4.17",

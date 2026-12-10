@@ -353,5 +353,5 @@ agy(gemini neon high, 읽기 전용)에게 계획을 검토받았다. 받아들�
 - 패키지를 찾는 순서(`--plugin-dir` > 사용자 설치 > 개발 폴더로 바꾸기), 다른 자리의 같은 id는 우선인 것이 조용히 이기게 하기, 묶은 앱에서는 Sofia 폴더를 찾지 않기.
 - `insideRoot`에 `realpath` 검사(내려받은 패키지 안의 심볼릭 링크), 사용자 폴더에서는 폴더 이름 == `id`.
 - GitHub Releases에서 호스트별 zip과 `catalog.json`: 허용 목록, HTTPS, SHA-256, 설치 동의, Zip Slip 차단, 임시 폴더에 풀고 이름 바꾸기.
-- 묶은 앱의 런타임(Python, `pixel.py`, `pixel.exe`)은 asar 밖(`resources/runtime`)에 둬야 한다. 지금 묶은 앱은 Sofia 폴더의 도구를 쓴다(11장과 같다).
+- ~~묶은 앱의 런타임은 asar 밖(`resources/runtime`)에 둬야 한다.~~ **2026-12-11, core 제품은 됐다:** `tools/make_release.py`가 sofia-script 릴리스(1.0.1부터 설명서 세 개와 `예제/폴더구조` 포함)를 `resources/runtime`에 넣는다. 묶은 앱에서 시스템 Python 없이 core 자동 시험 12개가 통과하고, `%APPDATA%`에 설치한 pixel 릴리스도 그 Python으로 `pixel.py`를 돌려 플러그인 폴더의 `pixel.exe`로 실행된다. ide-pixel의 `pack.js`는 아직 런타임을 넣지 않는다. 또 sofia-ide를 목록으로 고르지 않고 빼는 방식이라 sofia-ide의 `.git`까지 담을 수 있었다(같은 날 제외 목록에 `.git`, `dist`, `assets`를 더했다). 나중에 sofia-ide의 `pack.js`처럼 넣을 것을 목록으로 정하는 편이 낫다.
 - sofia-ide 저장소에 `sofia-script`를 서브모듈로 넣고 `SOFIA_ROOT`가 그것을 먼저 보게 하기.
