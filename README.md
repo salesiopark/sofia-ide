@@ -8,7 +8,7 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 |---|---|
 | `sofia-ide/` (여기) | core IDE. `npm start`로 혼자 실행 |
 | `../sofia-host-pixel/` | pixel 게임 호스트, 도트·Shape·복합개체 편집기([IDE 기능 안내](https://github.com/salesiopark/sofia-host-pixel/blob/main/docs/ide/IDE.md)) |
-| `../sofia-host-arduino/` | 보드 호스트 패키지 모음 (`hosts/rp2040/` 등) |
+| `../sofia-host-mcu/` | MCU 보드 호스트 패키지 모음 (`hosts/rp2040/` 등) |
 | `../sofia-host/` | 공식 호스트 레지스트리 (`catalog.json`) |
 
 왜 이렇게 나눴는지, 갈림길의 선택, 검토 결과, 남은 일은 [설계 문서](docs/sofia-ide-ide-pixel-분리-설계.md)에 있다. 그때는 core에 pixel을 내장한 제품 ide-pixel이 따로 있었다. 호스트 보기에서 설치할 수 있게 되어 2026-12-11에 없앴다.
@@ -22,18 +22,18 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 - 서명하지 않은 프로그램이라 처음 실행할 때 Windows가 "PC 보호" 경고를 띄울 수 있다("추가 정보 → 실행").
 - 받은 파일은 같은 릴리스의 `SHA256SUMS.txt`로 확인할 수 있다: `certutil -hashfile sofia-ide-<버전>-win-x64.zip SHA256`.
 - AI 창은 이 PC에 설치하고 로그인한 Claude Code, Gemini CLI 또는 Codex CLI를 부른다. 이 프로그램들은 들어 있지 않다.
-- 호스트(pixel, rp2040 등)는 왼쪽 활동 막대의 호스트 보기에서 고른다. [sofia-host](https://github.com/salesiopark/sofia-host) 목록에서 받을 수 있는 호스트가 보이고, **내려받아 설치**를 누른 뒤 다시 시작하면 된다. (손으로 하려면 각 호스트 저장소 [sofia-host-pixel](https://github.com/salesiopark/sofia-host-pixel/releases), [sofia-host-arduino](https://github.com/salesiopark/sofia-host-arduino/releases)의 릴리스 zip을 `%APPDATA%\Sofia Core IDE\plugins\`에 풀고 호스트 보기에서 설치한다.)
+- 호스트(pixel, rp2040 등)는 왼쪽 활동 막대의 호스트 보기에서 고른다. [sofia-host](https://github.com/salesiopark/sofia-host) 목록에서 받을 수 있는 호스트가 보이고, **내려받아 설치**를 누른 뒤 다시 시작하면 된다. (손으로 하려면 각 호스트 저장소 [sofia-host-pixel](https://github.com/salesiopark/sofia-host-pixel/releases), [sofia-host-mcu](https://github.com/salesiopark/sofia-host-mcu/releases)의 릴리스 zip을 `%APPDATA%\Sofia Core IDE\plugins\`에 풀고 호스트 보기에서 설치한다.)
 
 ## 받아서 실행하기 (소스)
 
-IDE는 언어 저장소 [sofia-script](https://github.com/salesiopark/sofia-script)의 실행기로 프로그램을 돌린다. 두 저장소를 한 폴더에 나란히 받는다. pixel이나 보드 같은 호스트를 소스로 함께 쓰려면 [sofia-host-pixel](https://github.com/salesiopark/sofia-host-pixel), [sofia-host-arduino](https://github.com/salesiopark/sofia-host-arduino)도 옆에 둔다.
+IDE는 언어 저장소 [sofia-script](https://github.com/salesiopark/sofia-script)의 실행기로 프로그램을 돌린다. 두 저장소를 한 폴더에 나란히 받는다. pixel이나 보드 같은 호스트를 소스로 함께 쓰려면 [sofia-host-pixel](https://github.com/salesiopark/sofia-host-pixel), [sofia-host-mcu](https://github.com/salesiopark/sofia-host-mcu)도 옆에 둔다.
 
 ```
 Sofia/
   sofia-ide/            이 저장소
   sofia-script/         언어: AST 인터프리터, 바이트코드 컴파일러, C VM (2-c/build.py로 sofia.exe를 빌드)
   sofia-host-pixel/     (골라서) pixel 호스트 플러그인 패키지
-  sofia-host-arduino/   (골라서) MCU 보드 호스트 패키지 컬렉션 (hosts/rp2040 등)
+  sofia-host-mcu/       (골라서) MCU 보드 호스트 패키지 컬렉션 (hosts/rp2040 등)
 ```
 
 ```
@@ -97,7 +97,7 @@ python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
 
 **플러그인 패키지**는 `sofia-plugin.json`이 있는 폴더다. core는 Sofia 폴더 안의 폴더(sofia-ide 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=폴더`에서 찾는다. 예: `sofia-host-pixel/sofia-plugin.json`.
 
-**컬렉션**은 여러 패키지를 한곳에 둔 폴더다(보드 호스트 저장소 `sofia-host-arduino/`). 그 폴더의 `sofia-plugins.json`이 패키지들이 든 하위 폴더를 알려 준다: `{ "dir": "hosts" }`면 `hosts/` 안의 폴더 하나하나가 패키지다. 컬렉션은 위 자리들 바로 아래에 있어도, `--plugin-dir`로 줘도 찾는다. core는 저장소 이름을 모른다.
+**컬렉션**은 여러 패키지를 한곳에 둔 폴더다(MCU 보드 호스트 저장소 `sofia-host-mcu/`). 그 폴더의 `sofia-plugins.json`이 패키지들이 든 하위 폴더를 알려 준다: `{ "dir": "hosts" }`면 `hosts/` 안의 폴더 하나하나가 패키지다. 컬렉션은 위 자리들 바로 아래에 있어도, `--plugin-dir`로 줘도 찾는다. core는 저장소 이름을 모른다.
 
 ```json
 { "id": "pixel", "name": "Pixel", "version": "0.1.0", "description": "…",
