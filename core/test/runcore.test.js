@@ -3,7 +3,7 @@
 // The rules (project folder, output file, error lines) need nothing but Node. The runs start the real tools of this Sofia folder:
 // the AST interpreter and the compiler with Python (SOFIA_PYTHON, or python), and 2-c/build/sofia.exe (skipped when not built).
 // No host is registered here: the run core by itself is the console IDE's. What a host adds (pixel's import, config.sf, its
-// runs) is tested where the host is, in ide-pixel (core/test/runcore.test.js).
+// runs) is tested where the host is, in its package (sofia-host/hosts/pixel/ide/core/test).
 'use strict';
 
 const test = require('node:test');

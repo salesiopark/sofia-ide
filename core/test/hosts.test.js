@@ -1,7 +1,7 @@
 'use strict';
 // The host registry of the run core (core/runcore.js registerHost): a host other than the console's (a board, later) is told from a
 // console program, chosen, planned and laid out the same way. The run core knows no host of its own, and these tests register none
-// of the pixel IDE: the stand-in hosts are 'board' and 'rig'. The pixel host's own registration is tested in ide-pixel.
+// of the pixel IDE: the stand-in hosts are 'board' and 'rig'. The pixel host's own registration is tested in its package (sofia-host/hosts/pixel/ide/core/test).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');

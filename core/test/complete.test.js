@@ -1,6 +1,6 @@
 // Tests of the completion of the standard library (app/sofia-complete.js with core/stdapi.js):  node --test core/test
 // The standard library is app/stdlib-api.json (checked against the VM's names and the docs). The completion of the pixel module
-// (the host's names, objects, parameter hints) is tested in ide-pixel, with the pixel host.
+// (the host's names, objects, parameter hints) is tested with the pixel host, in its package (sofia-host/hosts/pixel/ide/core/test).
 'use strict';
 
 const test = require('node:test');

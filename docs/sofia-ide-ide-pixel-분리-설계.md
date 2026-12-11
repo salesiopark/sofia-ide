@@ -1,5 +1,7 @@
 # sofia-ide / ide-pixel 분리 설계
 
+> 2026-12-11: ide-pixel은 없앴다. sofia-ide의 호스트 보기에서 pixel을 설치하면 같은 IDE가 되기 때문이다. pixel의 IDE 기능 안내와 계획 문서는 `sofia-host/hosts/pixel/docs/ide/`로 옮겼다. 자동 시험은 `sofia-host/hosts/pixel/ide/tools/selftest.js`로 돈다(설치한 상태). 아래는 분리할 때의 기록이다.
+
 2026-12-10. `Sofia/ide` 하나였던 IDE를 **sofia-ide**(Sofia 기본 문법을 실습하는 IDE, 혼자 실행됨)와 **ide-pixel**(core에 pixel 플러그인을 얹은 IDE)로 나눴다. 나중에 **ide-arduino**도 core 위에 만든다. 이 문서는 무엇을 왜 어떻게 나눴는지, 어떻게 검증했는지, 새 IDE를 만들려면 무엇을 하는지를 적는다. 쓰는 법은 [README](../README.md)에 있다.
 
 (2026-12-11: 폴더와 저장소의 이름을 `ide-core`에서 `sofia-ide`로 바꿨다. 이 문서도 새 이름으로 고쳤고, 테스트 경로 환경변수는 `SOFIA_IDE_CORE_DIR`에서 `SOFIA_IDE_DIR`이 되었다. 제품 이름 "Sofia Core IDE"와 설정 폴더 `%APPDATA%\Sofia Core IDE`는 그대로다.)

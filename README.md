@@ -2,15 +2,14 @@
 
 Sofia IDE의 **core**다. Sofia 파일을 편집하고(Monaco, TextMate 문법, 자동완성), F5·F6·Ctrl+F5로 AST 인터프리터와 C VM에서 실행하고, 오류가 난 줄로 가고, AI 창(Claude·Gemini·Codex)을 쓴다. **플러그인 없이 혼자서 돈다.**
 
-pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core가 모른다. 그런 IDE는 core 위에 **플러그인**을 얹어 만든다.
+pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core가 모른다. 그런 것은 **호스트 플러그인**으로 설치한다(왼쪽 활동 막대의 호스트 보기).
 
 | 폴더 | 무엇 |
 |---|---|
 | `sofia-ide/` (여기) | core IDE. `npm start`로 혼자 실행 |
-| `../ide-pixel/` | core + pixel 플러그인 (pixel 게임, 도트·Shape·복합개체 편집기). 아직 공개하지 않았다 |
-| `../ide-arduino/` (나중) | core + 보드 플러그인 |
+| `../sofia-host/` | 호스트 플러그인 패키지 모음. `hosts/pixel`: pixel 게임, 도트·Shape·복합개체 편집기([IDE 기능 안내](https://github.com/salesiopark/sofia-host/blob/main/hosts/pixel/docs/ide/IDE.md)). 나중에 보드 호스트 |
 
-왜 이렇게 나눴는지, 갈림길의 선택, 검토 결과, 남은 일은 [설계 문서](docs/sofia-ide-ide-pixel-분리-설계.md)에 있다.
+왜 이렇게 나눴는지, 갈림길의 선택, 검토 결과, 남은 일은 [설계 문서](docs/sofia-ide-ide-pixel-분리-설계.md)에 있다. 그때는 core에 pixel을 내장한 제품 ide-pixel이 따로 있었다. 호스트 보기에서 설치할 수 있게 되어 2026-12-11에 없앴다.
 
 **의존은 한 방향이다.** 플러그인은 core를 쓰지만 core는 플러그인을 모른다. `core/test/dependency.test.js`가 지킨다: 코드(주석 제외)에 pixel 낱말이 없는지, core 밖의 파일을 `require`하지 않는지, `index.html`이 core의 파일만 싣는지, preload가 core의 메인이 답하는 채널만 부르는지, core가 플러그인 없이 시작하는지.
 
@@ -47,7 +46,7 @@ npm start
 
 ## 실행
 
-Node 18 이상. 패키지(Electron, Monaco 등)는 이 폴더에 한 번만 설치한다. ide-pixel도 이 폴더의 Electron으로 돈다.
+Node 18 이상. 패키지(Electron, Monaco 등)는 이 폴더에 한 번만 설치한다. 호스트 패키지의 자동 시험(예: `sofia-host/hosts/pixel/ide/tools/selftest.js`)도 이 폴더의 Electron으로 돈다.
 
 ```
 npm install                       # Electron, Monaco, vscode-textmate, vscode-oniguruma ...
@@ -109,7 +108,7 @@ python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
 | `export` | 그 함수의 이름(없으면 `createPlugin`, 아니면 내보낸 것 자체) |
 | `version`, `description`, `hosts`, `libs` | 설치하기 전에 목록에 보일 것뿐이다. 실제로 무엇이 있는지는 플러그인이 말한다 |
 
-- **설치 목록**은 `settings.json`의 `installedPlugins`다. 설치한 플러그인은 IDE를 시작할 때 불러온다. 제품이 이미 가진 플러그인(ide-pixel의 pixel)은 "이 IDE에 포함"으로 보이고 제거할 수 없다.
+- **설치 목록**은 `settings.json`의 `installedPlugins`다. 설치한 플러그인은 IDE를 시작할 때 불러온다. 제품이 시작 파일에서 이미 가진 플러그인(`startIde`의 `plugins`)은 "이 IDE에 포함"으로 보이고 제거할 수 없다.
 - **고장 난 플러그인이 IDE를 막지 않는다.** 설치한 플러그인의 매니페스트·코드·호스트·채널에 문제가 있으면 그 플러그인만 빼고 시작하고, 호스트 보기에 이유가 빨갛게 보이고 거기서 제거할 수 있다. 플러그인은 먼저 모두 검사한 뒤에 등록하므로, 거절된 플러그인은 호스트도 채널도 남기지 않는다. 제품이 시작할 때 넣은 플러그인의 결함은 제품의 결함이라 시작을 멈춘다.
 - **플러그인은 IDE와 같은 권한으로 도는 코드다.** 사용자가 위 폴더들에 둔 것만 불러온다.
 - **플러그인은 어느 폴더에 있어도 돈다.** 실행 코어는 `ctx.core`로 받고(직접 `require`하면 경로 철자가 다를 때 모듈이 둘이 될 수 있다), 자기 파일은 자기 위치로 찾는다. 호스트의 실행 도구에는 IDE가 `SOFIA_SCRIPT_DIR`(Sofia 코어의 폴더)을 넣어 준다.
@@ -118,7 +117,7 @@ python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
 
 새 채널(core 것): `packages:list`·`install`·`uninstall`·`restart`(preload의 `sofia.packages`), `lib:list`(`sofia.listLibs(프로젝트 폴더)`). 이 모듈은 `app/plugin-catalog.js`다.
 
-소스 폴더에서 실행하면 core는 Sofia 폴더의 실행 도구를 쓰고, Python은 `SOFIA_PYTHON` 또는 PATH의 `python`이다. 묶은 프로그램은 `resources/runtime`의 실행 도구와 Python을 쓴다(`SOFIA_PYTHON`이 있으면 그것). 설정과 최근 폴더는 `%APPDATA%\Sofia Core IDE`에 저장한다(ide-pixel은 `Sofia IDE`).
+소스 폴더에서 실행하면 core는 Sofia 폴더의 실행 도구를 쓰고, Python은 `SOFIA_PYTHON` 또는 PATH의 `python`이다. 묶은 프로그램은 `resources/runtime`의 실행 도구와 Python을 쓴다(`SOFIA_PYTHON`이 있으면 그것). 설정과 최근 폴더는 `%APPDATA%\Sofia Core IDE`에 저장한다(예전 ide-pixel은 `Sofia IDE`였다. 그 설정은 옮겨지지 않는다).
 
 ## 파일
 
@@ -143,13 +142,18 @@ python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
 | `tools/pack.js`, `tools/make_release.py` | Windows 프로그램 폴더 만들기, 실행 도구를 넣은 릴리스 zip 만들기 |
 | `assets/icon.ico`, `icon.png`, `tools/make_icon.py` | 프로그램 아이콘과 그것을 그리는 코드(Pillow) |
 
-## 다른 IDE를 이 위에 만들려면
+## 플러그인 만들기
 
-한 제품은 시작 파일 하나와 플러그인 하나다. ide-pixel의 `app/main.js`가 본보기다.
+호스트 플러그인은 패키지 하나다: 매니페스트 `sofia-plugin.json`, 메인 프로세스 쪽 `createPlugin(ctx)`, 페이지 쪽 스크립트. 호스트 보기에서 설치하면 IDE가 다음 시작에 불러온다. [sofia-host](https://github.com/salesiopark/sofia-host)의 `hosts/pixel`이 본보기다.
+
+플러그인의 자동 시험은 core를 플러그인 없이 시작하고, 그 패키지를 설치한 것처럼 불러와서 돌린다(`sofia-host/hosts/pixel/ide/tools/selftest.js`):
 
 ```js
-require('<sofia-ide>/app/start.js').startIde({ id: 'pixel', plugins: [createPixelPlugin], selftest: '<자기 자동 시험 파일>' });
+process.argv.push('--plugins=pixel', `--plugin-dir=${'<sofia-host>'}`);
+require('<sofia-ide>/app/start.js').startIde({ id: 'core', plugins: [], selftest: '<자기 자동 시험 파일>' });
 ```
+
+플러그인을 내장한 제품을 따로 만들 수도 있다: `startIde({ id, plugins: [createPlugin], selftest })`.
 
 **메인 프로세스 쪽 플러그인** — `createPlugin(ctx)`가 돌려주는 것(모두 없어도 된다):
 

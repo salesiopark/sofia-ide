@@ -1,4 +1,4 @@
-// How an IDE starts. A product (ide-pixel, the core's own entry core-main.js) calls startIde(profile) once, as the first
+// How an IDE starts. A start file (the core's own entry core-main.js, or a host's check runner such as sofia-host/hosts/pixel/ide/tools/selftest.js) calls startIde(profile) once, as the first
 // thing its main file does; the code of the IDE (ide-main.js) then runs with that profile and nothing else is started
 // by requiring it.
 //

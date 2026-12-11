@@ -1,5 +1,5 @@
 // The core IDE by itself: Sofia files, runs on the AST interpreter and the C VM, the AI window; no plugin, so no host,
-// no pixel tabs. It is what other IDEs (ide-pixel, later ide-arduino) are built on.
+// no pixel tabs. Host plugins (pixel, later others) are installed on it.
 //
 //   electron app/core-main.js [--selftest] [--open DIR [FILE]]
 'use strict';

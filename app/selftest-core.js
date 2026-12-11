@@ -4,8 +4,8 @@
 // and the end of input, an error goes to its line, a program that imports pixel is not run on a host, a Markdown file with
 // a picture shows it, and the editor is not lost behind a Markdown view; the activity bar (files, libraries, hosts), and the plugin
 // packages: test packages (core/test/fixtures/plugins) are installed or listed, one of them broken, to see that the IDE starts, lists,
-// installs and removes them. The product with plugins (ide-pixel) has its own,
-// bigger checks (selftest.js); these run as a process of their own, so nothing a plugin registered is there to help.
+// installs and removes them. A host plugin has its own, bigger checks (the pixel host's: sofia-host/hosts/pixel/ide/app/selftest.js,
+// run on this IDE with it installed); these run as a process of their own, so nothing a plugin registered is there to help.
 //   One line per check: 'SELFTEST ok NAME' or 'SELFTEST FAIL NAME: why'; the exit code is the number of failures.
 'use strict';
 

@@ -1,5 +1,5 @@
 'use strict';
-// The direction of the dependencies. sofia-ide is the base other IDEs are built on (ide-pixel, later ide-arduino): it must not need
+// The direction of the dependencies. sofia-ide is the base the host plugins are installed on (pixel, later others): it must not need
 // any of them. A plugin leans on the core, never the other way round. These tests read the core's own sources and fail when a plugin
 // has leaked back into it:
 //   - the code (comments cut out) names no word of the pixel plugin,
