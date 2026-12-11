@@ -172,13 +172,52 @@ button:disabled { opacity: 0.45; cursor: default; }
   align-items: center;
   gap: 4px;
   flex: none;
+  height: 26px;
+  border-radius: 4px;
 }
-.tb-sep {
-  width: 1px;
-  height: 18px;
-  background: #3e3e42;
-  margin: 0 2px;
+/* a line between two groups (the groups can be put in any order: no separator elements) */
+.tb-group + .tb-group {
+  border-left: 1px solid #3e3e42;
+  border-radius: 0;
+  padding-left: 4px;
+}
+/* the grip at the left of a group: drag it (or ←/→ when it has the focus) to move the group */
+.tb-grip {
+  width: 10px;
+  height: 22px;
+  padding: 0;
+  margin-right: -1px;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  color: #5d5f63;
+  font-size: 12px;
+  line-height: 22px;
+  letter-spacing: -3px;
+  cursor: grab;
   flex: none;
+}
+.tb-group:hover > .tb-grip,
+.tb-grip:focus-visible {
+  color: #a9abaf;
+}
+.tb-grip:hover {
+  background: #37393d;
+}
+.tb-grip:focus-visible {
+  outline: 1px solid #3f6d99;
+}
+#toolbar.tb-arranging,
+#toolbar.tb-arranging * {
+  cursor: grabbing !important;
+}
+.tb-group.tb-dragging {
+  background: #2f3a46;
+  outline: 1px dashed #4f7fae;
+  outline-offset: -1px;
+}
+.tb-group.tb-dragging > .tb-grip {
+  color: #dcdcdc;
 }
 .tb-btn {
   background: #333538;

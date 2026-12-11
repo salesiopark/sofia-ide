@@ -17,24 +17,21 @@
 <div id="menu-submenus"></div>
 
 <div id="toolbar" role="toolbar" aria-label="도구 모음">
-  <div class="tb-group">
+  <div class="tb-group" data-group="file" data-label="파일">
     <button id="btn-new" class="tb-btn" title="새 파일 (Ctrl+N)" disabled>＋ 새 파일</button>
   </div>
-  <span class="tb-sep" aria-hidden="true"></span>
-  <div class="tb-group">
+  <div class="tb-group" data-group="run" data-label="실행">
     <button id="btn-run" class="tb-btn tb-run" title="지금 파일 실행 (F5)" disabled>▶ 실행</button>
     <button id="btn-project" class="tb-btn" title="프로젝트의 main.sf 실행 (F6)" disabled>▶ 프로젝트</button>
     <button id="btn-c" class="tb-btn" title="C 실행기로 실행 (Ctrl+F5)" disabled>C 실행</button>
     <button id="btn-stop" class="tb-btn tb-stop" title="멈춤 (Shift+F5)" disabled>■ 멈춤</button>
   </div>
-  <span class="tb-sep" aria-hidden="true"></span>
-  <div class="tb-group">
+  <div class="tb-group" data-group="view" data-label="보기">
     <button id="btn-toggle-sidebar" class="tb-btn tb-toggle on" title="사이드바 토글 (Ctrl+B)">◧ 사이드바</button>
     <button id="btn-toggle-panel" class="tb-btn tb-toggle on" title="하단 패널 토글 (Ctrl+J)">⬓ 패널</button>
     <button id="btn-clear-output" class="tb-btn" title="출력 지우기">⌫ 출력 지움</button>
   </div>
-  <span class="tb-sep" aria-hidden="true"></span>
-  <div class="tb-group">
+  <div class="tb-group" data-group="ai" data-label="AI">
     <button id="btn-ai" class="tb-btn tb-toggle" title="AI 창 토글: Claude Code에게 요청하면 열린 프로젝트에 바로 반영 (Ctrl+Shift+A)">🤖 AI</button>
   </div>
   <span id="target"></span>

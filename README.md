@@ -171,6 +171,7 @@ require('<sofia-ide>/app/start.js').startIde({ id: 'pixel', plugins: [createPixe
 | `registerTabKind(kind)` | 탭의 종류(그림, 소리, 편집기 탭 …): `{ id, field, show, isDirty?, save?, onClose?, beforeUnload?, onFocus?, status?, reload? … }` |
 | `registerFileHandler(h)` | 파일을 여는 법: `{ id, test(file, opts), open(file, opts), title? }`. 먼저 맡겠다고 한 것이 연다. `title`은 트리에서 그 파일에 마우스를 올릴 때의 안내 |
 | `addMenu(def, beforeId)` | 메뉴 막대에 메뉴 하나 |
+| `toolbarGroup()` | 툴바에서 이 플러그인의 묶음(`div.tb-group`, 처음 부를 때 AI 묶음 앞에 만든다). 버튼은 여기에 넣는다. 다른 곳(core의 묶음 안이나 묶음 사이)에 넣은 것도 `setup`이 끝나면 이 묶음으로 옮긴다. 묶음 이름은 패키지의 `name`이다 |
 | `addProjectTemplate({ id, label, example? })`, `addRunNote(runner, text)` | 새 프로젝트의 종류(`example`은 이름 칸의 예), 그 실행기로 돌릴 때 출력 창 첫머리의 안내 |
 | `addShortcut(key, f, help?)` | 키(`'Ctrl+Shift+KeyD'`). `help`는 `[쓰는 법, 하는 일]`로 단축키 안내 창에 올라간다 |
 | `addAiPromptExample(text)` | 빈 AI 창에 보일 요청의 예 |
@@ -178,9 +179,11 @@ require('<sofia-ide>/app/start.js').startIde({ id: 'pixel', plugins: [createPixe
 | `testHooks` | 자동 시험이 쓸 `window.ideTest`에 더할 것 |
 | `S`, `$`, `state`, `openFile`, `openModal` … | 페이지의 부분(플러그인이 쓰는 것만) |
 
+**툴바의 묶음** — 툴바는 묶음의 줄이다. core의 묶음 넷(`file`, `run`, `view`, `ai`)과 툴바에 무엇을 넣은 플러그인마다 하나(`plugin:<id>`)가 있다. 묶음 왼쪽의 손잡이(⋮)를 끌거나, 손잡이에 포커스가 있을 때 ←/→/Home/End로 자리를 옮긴다. 순서는 설정의 `toolbarOrder`에 남아 다음 시작에 돌아온다. 지금 없는 플러그인의 자리도 남겨서, 다시 설치하면 그 자리로 간다. 목록에 없는 묶음(새로 설치한 플러그인)은 처음 순서에서 앞에 있던 묶음 뒤에 들어간다. **보기 > 툴바 순서 초기화**는 처음 순서로 되돌린다.
+
 **호스트** — 호스트는 Sofia 프로그램이 자기 실행 도구로 도는 종류다(pixel 창, 나중에 보드). 정의는 `{ id, toolCandidates, toolPaths?, importRe, confRe, missingRe, layout? }`이고 `core.registerHost(host)`로 올린다(예: pixel 패키지의 `ide/core/hosts/pixel.js`). `toolPaths`는 호스트가 자기 폴더에서 아는 실행 도구의 절대 경로다. `findTool`은 사용자가 설정한 경로 다음, 프로젝트 폴더에서 위로 찾기 **전에** 이것을 본다(프로그램 폴더에 같은 이름의 도구가 있어도 호스트 자신의 것을 쓴다). 실행 코어 혼자서는 호스트를 하나도 모른다.
 
-**아직 없는 것**(Arduino를 만들 때 필요하다고 보는 것): 실행 단계를 플러그인이 바꾸는 자리(`planRun`의 단계 훅), 호스트 쪽 오류 해석(`parseDiagnostics`), 실행 전후·끝낼 때 훅(`beforeRun`/`afterRun`/`dispose`), 아래 창의 탭 더하기, 도구 막대 자리, 실행 옵션 대화상자. 필요가 생길 때 같은 방식(등록 자리 + 시험)으로 더한다.
+**아직 없는 것**(Arduino를 만들 때 필요하다고 보는 것): 실행 단계를 플러그인이 바꾸는 자리(`planRun`의 단계 훅), 호스트 쪽 오류 해석(`parseDiagnostics`), 실행 전후·끝낼 때 훅(`beforeRun`/`afterRun`/`dispose`), 아래 창의 탭 더하기, 실행 옵션 대화상자. 필요가 생길 때 같은 방식(등록 자리 + 시험)으로 더한다.
 
 ## 실행 코어 `core/runcore.js`
 

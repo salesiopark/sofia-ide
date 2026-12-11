@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('sofia', {
   saveLayout: (sizes) => ipcRenderer.invoke('layout:save', sizes),
   saveFontSize: (size) => ipcRenderer.invoke('editor:fontSize', size),
   saveMinimap: (on) => ipcRenderer.invoke('editor:minimap', on),
+  saveToolbarOrder: (order) => ipcRenderer.invoke('toolbar:order', order),
   list: (dir) => ipcRenderer.invoke('fs:list', dir),
   read: (file) => ipcRenderer.invoke('fs:read', file),
   readImage: (file) => ipcRenderer.invoke('fs:readImage', file),

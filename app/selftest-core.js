@@ -385,6 +385,68 @@ async function run(win, { SOFIA_ROOT, BUNDLED, python: idePython, core, installD
       await bar('files');
     });
 
+    await check('core: the toolbar is made of groups, each with a grip: dragging a grip or ←/→ on it moves the group, the order of last time comes back, 툴바 순서 초기화 puts it back; what a plugin puts in the toolbar goes into a group of its own', async () => {
+      const order = () => js('ideTest.toolbarOrder()');
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const first = ['file', 'run', 'view', 'ai'];
+      expect(same(await order(), first) && same(await js('ideTest.toolbarFirst()'), first), `the first order: ${await order()}`);
+      const grips = await js("[...document.querySelectorAll('#toolbar > .tb-group')].map((g) => g.firstElementChild.className + ':' + g.getAttribute('aria-label'))");
+      expect(same(grips, ['tb-grip:파일', 'tb-grip:실행', 'tb-grip:보기', 'tb-grip:AI']), `the grips: ${grips}`);
+      expect(await js("document.querySelectorAll('#toolbar .tb-sep').length") === 0, 'separator elements are left');
+      // ←/→ on a grip
+      await js("(() => { const g = document.querySelector('#toolbar > [data-group=file] > .tb-grip'); g.focus(); g.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); })()");
+      expect(same(await order(), ['run', 'file', 'view', 'ai']), `→ on the file grip: ${await order()}`);
+      await js("document.querySelector('#toolbar > [data-group=file] > .tb-grip').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))");
+      expect(same(await order(), ['run', 'view', 'ai', 'file']), `End on the file grip: ${await order()}`);
+      expect(await js("document.activeElement === document.querySelector('#toolbar > [data-group=file] > .tb-grip')"), 'the grip lost the focus');
+      // dragging the grip of the AI group to the left of the run group, then the run group past the view group
+      const drag = (id, to) => js(`(() => {
+        const grip = document.querySelector('#toolbar > [data-group="${id}"] > .tb-grip');
+        const r = grip.getBoundingClientRect();
+        const t = document.querySelector('#toolbar > [data-group="${to.group}"]').getBoundingClientRect();
+        const x = ${to.side === 'left' ? 't.left + 2' : 't.right - 2'};
+        const ev = (type, cx) => grip.dispatchEvent(new PointerEvent(type, { pointerId: 1, button: 0, buttons: 1, clientX: cx, clientY: r.top + 5, bubbles: true }));
+        ev('pointerdown', r.left + 3);
+        const dragging = document.querySelector('#toolbar > [data-group="${id}"]').classList.contains('tb-dragging');
+        ev('pointermove', (r.left + x) / 2);
+        ev('pointermove', x);
+        ev('pointerup', x);
+        return dragging && !document.querySelector('#toolbar .tb-dragging') && !document.getElementById('toolbar').classList.contains('tb-arranging');
+      })()`);
+      expect(await drag('ai', { group: 'run', side: 'left' }), 'the group was not marked while dragged, or still is');
+      expect(same(await order(), ['ai', 'run', 'view', 'file']), `the AI group dragged before the run group: ${await order()}`);
+      await drag('run', { group: 'view', side: 'right' });
+      expect(same(await order(), ['ai', 'view', 'run', 'file']), `the run group dragged past the view group: ${await order()}`);
+      expect(await js("document.getElementById('target').previousElementSibling.dataset.group === 'file'"), 'the note at the right is not last');
+      // the menu item, and back to the first order
+      const resetItem = () => js("(() => { ideTest.openMenu('view'); const b = document.querySelector('#menu-dropdown [data-menu-item=\"view.toolbarReset\"]'); const r = b ? !b.disabled : null; ideTest.closeMenu(); return r; })()");
+      expect(await resetItem() === true, 'the reset item is not offered when the order is changed');
+      await js('ideTest.resetToolbarOrder()');
+      expect(same(await order(), first), `after the reset: ${await order()}`);
+      expect(await resetItem() === false, 'the reset item is offered in the first order');
+      // the order of last time: ids not there now are passed over, groups not in it keep their first places
+      await js("ideTest.arrangeToolbar(['ai', 'plugin:gone', 'view'])");
+      expect(same(await order(), ['file', 'run', 'ai', 'view']), `the order of last time: ${await order()}`);
+      await js('ideTest.resetToolbarOrder()');
+      // a plugin that puts buttons beside the AI button (as pixel 0.1.0 does) and between the groups: they go into its group
+      const adopted = await js(`(() => {
+        const before = new Set(document.querySelectorAll('#toolbar *'));
+        document.getElementById('btn-ai').insertAdjacentHTML('beforebegin', '<button id="btn-fake-1" class="tb-btn">하나</button><button id="btn-fake-2" class="tb-btn">둘</button>');
+        document.getElementById('target').insertAdjacentHTML('beforebegin', '<button id="btn-fake-3" class="tb-btn">셋</button>');
+        ideTest.adoptToolbarParts({ id: 'fake', name: '가짜' }, before);
+        const g = document.querySelector('#toolbar > [data-group="plugin:fake"]');
+        return { order: ideTest.toolbarOrder(), label: g && g.getAttribute('aria-label'),
+          inside: g ? [...g.children].map((e) => e.id || e.className) : [],
+          ai: [...document.querySelector('#toolbar > [data-group=ai]').children].map((e) => e.id || e.className) };
+      })()`);
+      expect(same(adopted.order, ['file', 'run', 'view', 'plugin:fake', 'ai']), `with the plugin's group: ${adopted.order}`);
+      expect(adopted.label === '가짜' && same(adopted.inside, ['tb-grip', 'btn-fake-1', 'btn-fake-2', 'btn-fake-3']), `the plugin's group: ${adopted.label} ${adopted.inside}`);
+      expect(same(adopted.ai, ['tb-grip', 'btn-ai']), `the AI group: ${adopted.ai}`);
+      expect(await js("ideTest.moveToolbarGroup('plugin:fake', 0) && ideTest.toolbarOrder()[0] === 'plugin:fake'"), 'the plugin group did not move');
+      await js("document.querySelector('#toolbar > [data-group=\"plugin:fake\"]').remove()");
+      expect(same(await order(), first), `after the fake plugin: ${await order()}`);
+    });
+
     await check('no errors in the page console', async () => {
       const real = pageErrors.filter((m) => !/Autofill\.|DevTools/.test(m));
       const stacks = await js('ideTest.errors');

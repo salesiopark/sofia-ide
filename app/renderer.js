@@ -1165,6 +1165,227 @@
     setToolbarVisible(!state.showToolbar);
   }
 
+  // ---------------------------------------------------------------- the toolbar's groups
+  // The toolbar is a row of groups (.tb-group, data-group the id, data-label the name): the IDE's own (file, run, view, ai) and
+  // one for each plugin that puts something in the toolbar (plugin:<id>). What a plugin's setup adds to the toolbar is gathered
+  // into its group, wherever it put it (adoptToolbarParts), or it asks for the group itself (ide.toolbarGroup()). A group is
+  // moved by dragging its grip (the ⋮ at its left), or with ←/→/Home/End when the grip has the focus; the order is kept for
+  // the next start (settings.toolbarOrder; also the places of plugins not loaded now, for when they are again).
+  // 보기 > 툴바 순서 초기화 puts the groups back in their first order (the IDE's, a plugin's before the AI group).
+  const toolbarArrange = { first: [], saved: [] };
+
+  function toolbarGroups() {
+    return [...$('toolbar').children].filter((g) => g.classList.contains('tb-group'));
+  }
+
+  function toolbarOrder() {
+    return toolbarGroups().map((g) => g.dataset.group);
+  }
+
+  // `primary` with the ids of `other` that it lacks, each after the nearest id before it in `other` that is there (else first)
+  function mergeOrder(primary, other) {
+    const out = primary.filter((id, i) => primary.indexOf(id) === i);
+    other.forEach((id, i) => {
+      if (out.includes(id)) {
+        return;
+      }
+      let at = 0;
+      for (let j = i - 1; j >= 0; j -= 1) {
+        const k = out.indexOf(other[j]);
+        if (k >= 0) {
+          at = k + 1;
+          break;
+        }
+      }
+      out.splice(at, 0, id);
+    });
+    return out;
+  }
+
+  // the name of a group: on the group and its grip
+  function nameToolbarGroup(g, label) {
+    g.dataset.label = label;
+    g.setAttribute('aria-label', label);
+    const grip = g.querySelector(':scope > .tb-grip');
+    if (grip) {
+      grip.title = `${label}: 끌어서 이 묶음의 자리를 옮긴다 (포커스가 있을 때 ←/→)`;
+      grip.setAttribute('aria-label', `${label} 묶음 옮기기`);
+    }
+  }
+
+  // the grip and the names of a group (once)
+  function prepareToolbarGroup(g) {
+    if (g.querySelector(':scope > .tb-grip')) {
+      return g;
+    }
+    g.setAttribute('role', 'group');
+    const grip = node('button', 'tb-grip', '⋮⋮');
+    grip.type = 'button';
+    grip.addEventListener('pointerdown', (e) => dragToolbarGroup(e, g));
+    grip.addEventListener('keydown', (e) => {
+      const groups = toolbarGroups();
+      const i = groups.indexOf(g);
+      const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: groups.length - 1 }[e.key];
+      if (to === undefined) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (moveToolbarGroup(g.dataset.group, to)) {
+        saveToolbarOrder();
+      }
+      grip.focus();
+    });
+    g.prepend(grip);
+    nameToolbarGroup(g, g.dataset.label || g.dataset.group);
+    return g;
+  }
+
+  // a plugin's group, made (before the AI group) when there is none yet
+  function toolbarGroupOf(plugin) {
+    const id = `plugin:${plugin.id}`;
+    let g = toolbarGroups().find((x) => x.dataset.group === id);
+    if (!g) {
+      g = node('div', 'tb-group');
+      g.dataset.group = id;
+      g.dataset.label = plugin.name || plugin.id;
+      const ai = toolbarGroups().find((x) => x.dataset.group === 'ai');
+      $('toolbar').insertBefore(g, ai || $('target'));
+      prepareToolbarGroup(g);
+    }
+    return g;
+  }
+
+  // what a plugin's setup put in the toolbar (in a group of the IDE's, or between the groups) goes into the plugin's group
+  function adoptToolbarParts(plugin, before) {
+    const toolbar = $('toolbar');
+    const own = new Set(toolbarGroups().filter((g) => !g.dataset.group.startsWith('plugin:')));
+    const added = [...toolbar.querySelectorAll('*')].filter((e) => !before.has(e) && e.id !== 'target'
+      && !e.classList.contains('tb-group') && (e.parentElement === toolbar || own.has(e.parentElement)));
+    if (added.length) {
+      const g = toolbarGroupOf(plugin);
+      for (const e of added) {
+        g.appendChild(e);
+      }
+    }
+    // a group the plugin made itself, without a name or a grip
+    for (const g of toolbarGroups()) {
+      if (!before.has(g)) {
+        if (!g.dataset.group) {
+          const ids = toolbarOrder();
+          let id = `plugin:${plugin.id}`;
+          for (let n = 2; ids.includes(id); n += 1) {
+            id = `plugin:${plugin.id}:${n}`;
+          }
+          g.dataset.group = id;
+        }
+        if (!g.dataset.label) {
+          g.dataset.label = plugin.name || plugin.id;
+        }
+        if ($('target').compareDocumentPosition(g) & Node.DOCUMENT_POSITION_FOLLOWING) {
+          const ai = toolbarGroups().find((x) => x.dataset.group === 'ai');
+          $('toolbar').insertBefore(g, ai || $('target'));      // (not after the target note at the right)
+        }
+        prepareToolbarGroup(g);
+      }
+    }
+  }
+
+  // puts the group `id` at place `to` (0: first); true when it moved
+  function moveToolbarGroup(id, to) {
+    const groups = toolbarGroups();
+    const g = groups.find((x) => x.dataset.group === id);
+    const from = groups.indexOf(g);
+    if (!g || !Number.isInteger(to) || to < 0 || to >= groups.length || to === from) {
+      return false;
+    }
+    const rest = groups.filter((x) => x !== g);
+    $('toolbar').insertBefore(g, rest[to] || $('target'));
+    return true;
+  }
+
+  // a plugin's group is named as its package (the manifest's name), when the plugin did not say
+  async function nameToolbarGroups() {
+    let view = null;
+    try {
+      view = await S.packages.list();
+    } catch (e) {
+      return;
+    }
+    for (const entry of (view && Array.isArray(view.entries) ? view.entries : [])) {
+      const g = toolbarGroups().find((x) => x.dataset.group === `plugin:${entry.id}`);
+      const p = window.SofiaIde.plugins.find((x) => x.id === entry.id);
+      if (g && entry.name && !(p && p.name)) {
+        nameToolbarGroup(g, entry.name);
+      }
+    }
+  }
+
+  function arrangeToolbar(order) {
+    const groups = new Map(toolbarGroups().map((g) => [g.dataset.group, g]));
+    const want = mergeOrder((Array.isArray(order) ? order : []).filter((id) => groups.has(id)), toolbarArrange.first);
+    for (const id of want) {
+      $('toolbar').insertBefore(groups.get(id), $('target'));
+    }
+  }
+
+  function saveToolbarOrder() {
+    toolbarArrange.saved = mergeOrder(toolbarOrder(), toolbarArrange.saved);
+    S.saveToolbarOrder(toolbarArrange.saved);
+  }
+
+  function resetToolbarOrder() {
+    arrangeToolbar(toolbarArrange.first);
+    toolbarArrange.saved = toolbarOrder();
+    S.saveToolbarOrder([]);
+  }
+
+  // dragging a group by its grip: the group moves as the pointer passes the middle of another
+  function dragToolbarGroup(e, g) {
+    if (e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    const grip = e.currentTarget;
+    try {
+      grip.setPointerCapture(e.pointerId);
+    } catch (err) {
+      // (a pointer that is not down, as in the checks: the moves come to the grip anyway)
+    }
+    const was = toolbarOrder().join('\n');
+    g.classList.add('tb-dragging');
+    $('toolbar').classList.add('tb-arranging');
+    const move = (ev) => {
+      let before = $('target');
+      for (const o of toolbarGroups()) {
+        if (o === g) {
+          continue;
+        }
+        const r = o.getBoundingClientRect();
+        if (ev.clientX < r.left + r.width / 2) {
+          before = o;
+          break;
+        }
+      }
+      if (g.nextElementSibling !== before) {
+        $('toolbar').insertBefore(g, before);
+      }
+    };
+    const end = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
+      g.classList.remove('tb-dragging');
+      $('toolbar').classList.remove('tb-arranging');
+      if (toolbarOrder().join('\n') !== was) {
+        saveToolbarOrder();
+      }
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  }
+
   function setSidebarVisible(on) {
     state.showSidebar = !!on;
     $('sidebar').hidden = !state.showSidebar;
@@ -2462,6 +2683,8 @@
       label: '보기',
       items: () => [
         { id: 'view.toolbar', label: '툴바', checked: state.showToolbar, action: toggleToolbar },
+        { id: 'view.toolbarReset', label: '  툴바 순서 초기화', enabled: toolbarOrder().join('\n') !== toolbarArrange.first.join('\n'),
+          action: resetToolbarOrder },
         { id: 'view.sidebar', label: '사이드바', shortcut: 'Ctrl+B', checked: state.showSidebar, action: toggleSidebar },
         { id: 'view.sideFiles', label: '  파일', checked: state.showSidebar && state.sideView === 'files', action: () => showSideView('files') },
         { id: 'view.sideLibs', label: '  라이브러리', checked: state.showSidebar && state.sideView === 'libs', action: () => showSideView('libs') },
@@ -2992,6 +3215,11 @@
     if (typeof start.minimap === 'boolean') {
       state.minimap = start.minimap;
     }
+    if (Array.isArray(start.toolbarOrder)) {
+      toolbarArrange.saved = start.toolbarOrder.filter((id) => typeof id === 'string');
+      arrangeToolbar(toolbarArrange.saved);
+    }
+    nameToolbarGroups();
     dragBorder($('split-side'), 'sidebar', 'col', +1);
     dragBorder($('split-panel'), 'panel', 'row', -1);
     dragBorder($('split-ai'), 'ai', 'col', -1);
@@ -3217,10 +3445,28 @@
       const i = MENUS.findIndex((m) => m.id === beforeId);
       MENUS.splice(i < 0 ? MENUS.length : i, 0, def);
     },
+    // the plugin's own group of the toolbar (made at its first call; only in setup): put its buttons in it. What a plugin puts
+    // in the toolbar otherwise is moved into this group after its setup. The user can move the group (its grip)
+    toolbarGroup() {
+      if (!setupPlugin) {
+        throw new Error('ide.toolbarGroup() is for a plugin\'s setup');
+      }
+      return toolbarGroupOf(setupPlugin);
+    },
   };
+  let setupPlugin = null;
+  toolbarGroups().forEach(prepareToolbarGroup);
   for (const p of window.SofiaIde.plugins) {
-    p.setup(ide);
+    const before = new Set($('toolbar').querySelectorAll('*'));
+    setupPlugin = p;
+    try {
+      p.setup(ide);
+    } finally {
+      setupPlugin = null;
+    }
+    adoptToolbarParts(p, before);
   }
+  toolbarArrange.first = toolbarOrder();
 
   const errors = [];
   window.addEventListener('error', (e) => errors.push(e.error && e.error.stack ? e.error.stack : String(e.message)));
@@ -3228,7 +3474,8 @@
   window.ideTest = {
     errors,
     state, openFolder, openFile, run, stop, save, saveAll, closeTab, closeAllTabs, goToProblem, compareTokens, showPanel, classes,
-    openMenu, closeMenu, toggleSidebar, togglePanel, toggleToolbar, createNewFile, createNewProject, openNewFileModal, openNewProjectModal, closeModal,
+    openMenu, closeMenu, toggleSidebar, togglePanel, toggleToolbar, moveToolbarGroup, resetToolbarOrder, arrangeToolbar,
+    toolbarOrder, toolbarFirst: () => toolbarArrange.first.slice(), adoptToolbarParts, createNewFile, createNewProject, openNewFileModal, openNewProjectModal, closeModal,
     moveInTree,
     showSideView, chooseSideView, refreshLibsView, refreshHostsView, changePackage, downloadHost, restartIde,
     sideView: () => ({ view: state.sideView, shown: state.showSidebar }),

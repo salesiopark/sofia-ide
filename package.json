@@ -1,7 +1,7 @@
 {
   "name": "sofia-ide",
   "productName": "Sofia Core IDE",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "SofiaScript IDE의 core: 편집, F5 실행(AST·C), 오류 줄로 이동. 플러그인 없이 단독으로 실행되고, ide-pixel 같은 IDE의 바탕이 된다",
   "private": true,
   "license": "MIT",

@@ -885,6 +885,18 @@ function registerIpc() {
       saveSettings(settings);
     }
   });
+  ipcMain.handle('toolbar:order', (e, order) => {
+    // the order of the toolbar's groups, as the user dragged them (ids: file, run, view, ai, plugin:<id>); [] = the first order
+    if (!SELFTEST && !MEASURE && Array.isArray(order) && order.length <= 100
+      && order.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 100)) {
+      if (order.length) {
+        settings.toolbarOrder = order;
+      } else {
+        delete settings.toolbarOrder;
+      }
+      saveSettings(settings);
+    }
+  });
   ipcMain.handle('fs:list', (e, dir) => {
     try {
       return listDir(dir);
@@ -1027,6 +1039,7 @@ function registerIpc() {
       fontSize: Number.isFinite(settings.fontSize) ? settings.fontSize : null,
       recentFolders,
       minimap: typeof settings.minimap === 'boolean' && !SELFTEST ? settings.minimap : true,
+      toolbarOrder: Array.isArray(settings.toolbarOrder) && !SELFTEST && !MEASURE ? settings.toolbarOrder : null,
       aiOpen: typeof settings.aiOpen === 'boolean' && !SELFTEST ? settings.aiOpen : true,
       aiProvider: AI_PROVIDERS.includes(settings.aiProvider) && !SELFTEST ? settings.aiProvider : 'claude',
       aiModel: typeof settings.aiModel === 'string' && settings.aiModel && !SELFTEST ? settings.aiModel : 'sonnet',
