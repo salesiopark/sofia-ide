@@ -7,7 +7,9 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 | 폴더 | 무엇 |
 |---|---|
 | `sofia-ide/` (여기) | core IDE. `npm start`로 혼자 실행 |
-| `../sofia-host/` | 호스트 플러그인 패키지 모음. `hosts/pixel`: pixel 게임, 도트·Shape·복합개체 편집기([IDE 기능 안내](https://github.com/salesiopark/sofia-host/blob/main/hosts/pixel/docs/ide/IDE.md)). 나중에 보드 호스트 |
+| `../sofia-host-pixel/` | pixel 게임 호스트, 도트·Shape·복합개체 편집기([IDE 기능 안내](https://github.com/salesiopark/sofia-host-pixel/blob/main/docs/ide/IDE.md)) |
+| `../sofia-host-arduino/` | 보드 호스트 패키지 모음 (`hosts/rp2040/` 등) |
+| `../sofia-host/` | 공식 호스트 레지스트리 (`catalog.json`) |
 
 왜 이렇게 나눴는지, 갈림길의 선택, 검토 결과, 남은 일은 [설계 문서](docs/sofia-ide-ide-pixel-분리-설계.md)에 있다. 그때는 core에 pixel을 내장한 제품 ide-pixel이 따로 있었다. 호스트 보기에서 설치할 수 있게 되어 2026-12-11에 없앴다.
 
@@ -20,17 +22,18 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 - 서명하지 않은 프로그램이라 처음 실행할 때 Windows가 "PC 보호" 경고를 띄울 수 있다("추가 정보 → 실행").
 - 받은 파일은 같은 릴리스의 `SHA256SUMS.txt`로 확인할 수 있다: `certutil -hashfile sofia-ide-<버전>-win-x64.zip SHA256`.
 - AI 창은 이 PC에 설치하고 로그인한 Claude Code, Gemini CLI 또는 Codex CLI를 부른다. 이 프로그램들은 들어 있지 않다.
-- 호스트(pixel 등)는 왼쪽 활동 막대의 호스트 보기에서 고른다. [sofia-host](https://github.com/salesiopark/sofia-host)에서 받을 수 있는 호스트가 보이고, **내려받아 설치**를 누른 뒤 다시 시작하면 된다. (손으로 하려면 [sofia-host 릴리스](https://github.com/salesiopark/sofia-host/releases)의 zip을 `%APPDATA%\Sofia Core IDE\plugins\`에 풀고 호스트 보기에서 설치한다.)
+- 호스트(pixel, rp2040 등)는 왼쪽 활동 막대의 호스트 보기에서 고른다. [sofia-host](https://github.com/salesiopark/sofia-host) 목록에서 받을 수 있는 호스트가 보이고, **내려받아 설치**를 누른 뒤 다시 시작하면 된다. (손으로 하려면 각 호스트 저장소 [sofia-host-pixel](https://github.com/salesiopark/sofia-host-pixel/releases), [sofia-host-arduino](https://github.com/salesiopark/sofia-host-arduino/releases)의 릴리스 zip을 `%APPDATA%\Sofia Core IDE\plugins\`에 풀고 호스트 보기에서 설치한다.)
 
 ## 받아서 실행하기 (소스)
 
-IDE는 언어 저장소 [sofia-script](https://github.com/salesiopark/sofia-script)의 실행기로 프로그램을 돌린다. 두 저장소를 한 폴더에 나란히 받는다. pixel 같은 호스트를 쓰려면 [sofia-host](https://github.com/salesiopark/sofia-host)도 옆에 둔다.
+IDE는 언어 저장소 [sofia-script](https://github.com/salesiopark/sofia-script)의 실행기로 프로그램을 돌린다. 두 저장소를 한 폴더에 나란히 받는다. pixel이나 보드 같은 호스트를 소스로 함께 쓰려면 [sofia-host-pixel](https://github.com/salesiopark/sofia-host-pixel), [sofia-host-arduino](https://github.com/salesiopark/sofia-host-arduino)도 옆에 둔다.
 
 ```
 Sofia/
-  sofia-ide/       이 저장소
-  sofia-script/    언어: AST 인터프리터, 바이트코드 컴파일러, C VM (2-c/build.py로 sofia.exe를 빌드)
-  sofia-host/      (골라서) 호스트 플러그인 패키지: hosts/pixel
+  sofia-ide/            이 저장소
+  sofia-script/         언어: AST 인터프리터, 바이트코드 컴파일러, C VM (2-c/build.py로 sofia.exe를 빌드)
+  sofia-host-pixel/     (골라서) pixel 호스트 플러그인 패키지
+  sofia-host-arduino/   (골라서) MCU 보드 호스트 패키지 컬렉션 (hosts/rp2040 등)
 ```
 
 ```
@@ -46,7 +49,7 @@ npm start
 
 ## 실행
 
-Node 18 이상. 패키지(Electron, Monaco 등)는 이 폴더에 한 번만 설치한다. 호스트 패키지의 자동 시험(예: `sofia-host/hosts/pixel/ide/tools/selftest.js`)도 이 폴더의 Electron으로 돈다.
+Node 18 이상. 패키지(Electron, Monaco 등)는 이 폴더에 한 번만 설치한다. 호스트 패키지의 자동 시험(예: `sofia-host-pixel/ide/tools/selftest.js`)도 이 폴더의 Electron으로 돈다.
 
 ```
 npm install                       # Electron, Monaco, vscode-textmate, vscode-oniguruma ...
@@ -85,16 +88,16 @@ python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
 **GitHub에서 받기.** 호스트 보기를 열면 IDE가 sofia-host의 `catalog.json`(`https://raw.githubusercontent.com/salesiopark/sofia-host/main/catalog.json`, sofia-host의 `tools/make_release.py`가 만든다)을 읽어 이 PC의 플랫폼(`win-x64`)에 맞는 호스트를 보인다(`app/plugin-remote.js`).
 - **보이는 것:** 아직 없는 호스트는 **내려받아 설치**, 전에 내려받은 것보다 새 버전이면 **업데이트**로 보인다. 개발 폴더나 사용자가 직접 둔 같은 id의 패키지는 내려받은 것으로 바꾸지 않는다. 목록은 10분 동안 기억하고, 보기 위의 ⟳는 다시 읽는다.
 - **설치하기 전에 묻는다:** 받는 곳, 파일, 크기를 보이고, 호스트는 IDE와 같은 권한으로 도는 프로그램이라고 알린다.
-- **믿는 곳:** 목록의 주소와 `https://github.com/salesiopark/sofia-host/releases/download/` 아래의 파일만 받는다. 다른 곳을 가리키는 항목은 목록에서 뺀다.
+- **믿는 곳:** 목록의 주소(`sofia-host`)와 `https://github.com/salesiopark/sofia-host(-<이름>)/releases/download/` 아래의 파일만 받는다. 다른 곳을 가리키는 항목은 목록에서 뺀다.
 - **받은 파일의 검사:** 크기와 SHA-256이 목록과 같아야 한다. zip 안에는 id 이름의 폴더 하나만 있어야 한다(`..`, 절대 경로, 링크, 깨진 파일은 거절한다).
 - **설치:** `%APPDATA%\Sofia Core IDE\plugins\` 안의 숨긴 폴더에 먼저 풀고, 그 `sofia-plugin.json`의 id가 맞으면 `plugins\<id>`로 이름을 바꾼다. 실패하면 아무것도 남기지 않고, 이미 있던 버전도 건드리지 않는다. 내려받은 것은 바로 설치 목록에 들어가고 다시 시작하면 불러온다.
 - **sofia-script 버전:** 항목의 `requires.sofia-script`가 IDE가 쓰는 sofia-script보다 새것이면 설치할 수 없다고 보인다.
 - **시험이나 직접 만든 목록:** `SOFIA_PLUGIN_CATALOG=주소`로 다른 목록을 쓴다. 그 목록의 zip은 목록과 같은 폴더 아래에 있어야 하고, http는 이 PC(127.0.0.1)에서만 된다.
 - **자동 시험은 인터넷에 나가지 않는다:** 스스로 띄운 127.0.0.1의 목록만 읽는다.
 
-**플러그인 패키지**는 `sofia-plugin.json`이 있는 폴더다. core는 Sofia 폴더 안의 폴더(sofia-ide 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=폴더`에서 찾는다. 예: `sofia-host/hosts/pixel/sofia-plugin.json`.
+**플러그인 패키지**는 `sofia-plugin.json`이 있는 폴더다. core는 Sofia 폴더 안의 폴더(sofia-ide 옆), `%APPDATA%\Sofia Core IDE\plugins\`, `--plugin-dir=폴더`에서 찾는다. 예: `sofia-host-pixel/sofia-plugin.json`.
 
-**컬렉션**은 여러 패키지를 한곳에 둔 폴더다(호스트 저장소 `sofia-host/`). 그 폴더의 `sofia-plugins.json`이 패키지들이 든 하위 폴더를 알려 준다: `{ "dir": "hosts" }`면 `hosts/` 안의 폴더 하나하나가 패키지다. 컬렉션은 위 자리들 바로 아래에 있어도, `--plugin-dir`로 줘도 찾는다. core는 저장소 이름을 모른다.
+**컬렉션**은 여러 패키지를 한곳에 둔 폴더다(보드 호스트 저장소 `sofia-host-arduino/`). 그 폴더의 `sofia-plugins.json`이 패키지들이 든 하위 폴더를 알려 준다: `{ "dir": "hosts" }`면 `hosts/` 안의 폴더 하나하나가 패키지다. 컬렉션은 위 자리들 바로 아래에 있어도, `--plugin-dir`로 줘도 찾는다. core는 저장소 이름을 모른다.
 
 ```json
 { "id": "pixel", "name": "Pixel", "version": "0.1.0", "description": "…",
@@ -144,12 +147,12 @@ python tools/make_release.py --runtime sofia-script-<버전>-win-x64.zip
 
 ## 플러그인 만들기
 
-호스트 플러그인은 패키지 하나다: 매니페스트 `sofia-plugin.json`, 메인 프로세스 쪽 `createPlugin(ctx)`, 페이지 쪽 스크립트. 호스트 보기에서 설치하면 IDE가 다음 시작에 불러온다. [sofia-host](https://github.com/salesiopark/sofia-host)의 `hosts/pixel`이 본보기다.
+호스트 플러그인은 패키지 하나다: 매니페스트 `sofia-plugin.json`, 메인 프로세스 쪽 `createPlugin(ctx)`, 페이지 쪽 스크립트. 호스트 보기에서 설치하면 IDE가 다음 시작에 불러온다. [sofia-host-pixel](https://github.com/salesiopark/sofia-host-pixel)이 본보기다.
 
-플러그인의 자동 시험은 core를 플러그인 없이 시작하고, 그 패키지를 설치한 것처럼 불러와서 돌린다(`sofia-host/hosts/pixel/ide/tools/selftest.js`):
+플러그인의 자동 시험은 core를 플러그인 없이 시작하고, 그 패키지를 설치한 것처럼 불러와서 돌린다(`sofia-host-pixel/ide/tools/selftest.js`):
 
 ```js
-process.argv.push('--plugins=pixel', `--plugin-dir=${'<sofia-host>'}`);
+process.argv.push('--plugins=pixel', `--plugin-dir=${'<sofia-host-pixel>'}`);
 require('<sofia-ide>/app/start.js').startIde({ id: 'core', plugins: [], selftest: '<자기 자동 시험 파일>' });
 ```
 

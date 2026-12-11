@@ -6,7 +6,8 @@
 // catalog.json (format 1), written by sofia-host/tools/make_release.py:
 //   { "format": 1, "packages": [{ "id", "name", "version", "description", "platform": "win-x64",
 //       "requires": { "sofia-script": "1.0.0" }, "url", "sha256", "size" }] }
-// What is trusted is the catalog's address (CATALOG_URL, HTTPS) and the place of the zips (ALLOW: the repository's releases); a
+// What is trusted is the catalog's address (CATALOG_URL, HTTPS: sofia-host) and the places of the zips (ALLOW: the releases of
+// sofia-host and the host repositories sofia-host-pixel, sofia-host-arduino, ... under salesiopark); a
 // package whose url lies elsewhere is not offered. A zip must have the size and the SHA-256 the catalog gives, and hold only the
 // folder named as the package's id: files and folders, no links, no path that leaves the folder, each file whole (CRC-32). It is
 // unpacked into a hidden folder beside the others (discover() passes over folders whose names start with a dot) and renamed into
@@ -24,7 +25,9 @@ const zlib = require('zlib');
 const { readManifest, ID_RE } = require('./plugin-catalog.js');
 
 const CATALOG_URL = 'https://raw.githubusercontent.com/salesiopark/sofia-host/main/catalog.json';
-const ALLOW = 'https://github.com/salesiopark/sofia-host/releases/download/';
+// where a zip may come from on GitHub: the registry repository or a host repository (sofia-host-<name>), never g/y flags
+const ALLOW = /^https:\/\/github\.com\/salesiopark\/sofia-host(?:-[a-z0-9]+)*\/releases\/download\//;
+const ALLOW_TEXT = 'https://github.com/salesiopark/sofia-host(-<이름>)/releases/download/';
 const MAX_CATALOG = 1024 * 1024;
 const MAX_ZIP = 256 * 1024 * 1024;
 const MAX_UNPACKED = 1024 * 1024 * 1024;
@@ -114,11 +117,23 @@ function checkEntry(p, allow) {
   return checkFile(p, allow);
 }
 
+// what follows `allow` in `url` (allow: a string prefix for SOFIA_PLUGIN_CATALOG, or an anchored RegExp for GitHub), or null
+function restOf(url, allow) {
+  if (typeof url !== 'string') {
+    return null;
+  }
+  if (typeof allow === 'string') {
+    return url.startsWith(allow) ? url.slice(allow.length) : null;
+  }
+  const m = allow instanceof RegExp ? allow.exec(url) : null;
+  return m && m.index === 0 ? url.slice(m[0].length) : null;
+}
+
 // why the file of an entry (url, sha256, size) is not taken, or ''
 function checkFile(p, allow) {
-  const rest = typeof p.url === 'string' && p.url.startsWith(allow) ? p.url.slice(allow.length) : null;
+  const rest = restOf(p.url, allow);
   if (rest === null || !/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(rest) || rest.split('/').some((s) => s === '.' || s === '..')) {
-    return `url이 허용한 곳(${allow}) 밖입니다`;
+    return `url이 허용한 곳(${typeof allow === 'string' ? allow : ALLOW_TEXT}) 밖입니다`;
   }
   if (typeof p.sha256 !== 'string' || !/^[0-9a-fA-F]{64}$/.test(p.sha256)) {
     return 'sha256이 없습니다';
@@ -479,6 +494,6 @@ function installZip(buf, id, installDir) {
 }
 
 module.exports = {
-  CATALOG_URL, ALLOW, catalogSource, platformId, compareVersions, runtimeVersion, checkEntry, parseCatalog, fetchCatalog, remoteEntries,
+  CATALOG_URL, ALLOW, ALLOW_TEXT, restOf, catalogSource, platformId, compareVersions, runtimeVersion, checkEntry, parseCatalog, fetchCatalog, remoteEntries,
   download, readZip, makeZip, crc32, installZip, isInside,
 };

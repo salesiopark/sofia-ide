@@ -11,6 +11,7 @@ const R = require('../../app/plugin-remote.js');
 const cat = require('../../app/plugin-catalog.js');
 
 const ALLOW = R.ALLOW;
+const REL = 'https://github.com/salesiopark/sofia-host-pixel/releases/download/';
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 // a package's zip: one folder named id, with its manifest and main
@@ -26,7 +27,7 @@ function packageZip(id, version, extra = []) {
 function entry(id, version, buf, over = {}) {
   return Object.assign({
     id, name: id, version, description: '', platform: 'win-x64', requires: { 'sofia-script': '1.0.0' },
-    url: `${ALLOW}${id}-v${version}/${id}-${version}-win-x64.zip`, sha256: sha(buf), size: buf.length,
+    url: `${REL}${id}-v${version}/${id}-${version}-win-x64.zip`, sha256: sha(buf), size: buf.length,
   }, over);
 }
 
@@ -53,7 +54,7 @@ function fakeFetch(map) {
 
 test('catalogSource: GitHub by default; SOFIA_PLUGIN_CATALOG over https anywhere, over http only on this PC', () => {
   assert.deepStrictEqual(R.catalogSource({}), { url: R.CATALOG_URL, allow: ALLOW });
-  assert.ok(R.CATALOG_URL.startsWith('https://raw.githubusercontent.com/') && ALLOW.startsWith('https://github.com/'));
+  assert.ok(R.CATALOG_URL.startsWith('https://raw.githubusercontent.com/') && ALLOW instanceof RegExp && !/[gy]/.test(ALLOW.flags));
   assert.deepStrictEqual(R.catalogSource({ SOFIA_PLUGIN_CATALOG: 'https://example.org/hosts/catalog.json' }),
     { url: 'https://example.org/hosts/catalog.json', allow: 'https://example.org/hosts/' });
   assert.strictEqual(R.catalogSource({ SOFIA_PLUGIN_CATALOG: 'http://127.0.0.1:5000/c/catalog.json' }).allow, 'http://127.0.0.1:5000/c/');
@@ -70,7 +71,7 @@ test('parseCatalog: the entries of this platform; entries that are not right are
       good,
       entry('linuxonly', '1.0.0', buf, { platform: 'linux-x64' }),
       entry('evil', '1.0.0', buf, { url: 'https://example.org/evil.zip' }),
-      entry('climb', '1.0.0', buf, { url: `${ALLOW}../../other/repo.zip` }),
+      entry('climb', '1.0.0', buf, { url: `${REL}../../other/repo.zip` }),
       entry('nosha', '1.0.0', buf, { sha256: 'abc' }),
       entry('Bad Id', '1.0.0', buf),
       entry('huge', '1.0.0', buf, { size: 10 * 1024 * 1024 * 1024 }),
@@ -85,6 +86,37 @@ test('parseCatalog: the entries of this platform; entries that are not right are
   assert.deepStrictEqual(R.parseCatalog(text, { allow: ALLOW, platform: 'linux-x64' }).packages.map((p) => p.id), ['linuxonly']);
   assert.throws(() => R.parseCatalog('{"format":2,"packages":[]}', { allow: ALLOW, platform: 'win-x64' }), /format 1/);
   assert.throws(() => R.parseCatalog('<html>', { allow: ALLOW, platform: 'win-x64' }), /읽지 못했습니다/);
+});
+
+test('ALLOW: accepts sofia-host and sofia-host-<name> releases under salesiopark, refuses lookalikes, traversal and other endpoints', () => {
+  const buf = Buffer.from('zip');
+  const accept = [
+    'https://github.com/salesiopark/sofia-host/releases/download/pixel-v0.1.0/pixel-0.1.0-win-x64.zip',
+    'https://github.com/salesiopark/sofia-host-pixel/releases/download/pixel-v0.1.0/pixel-0.1.0-win-x64.zip',
+    'https://github.com/salesiopark/sofia-host-arduino/releases/download/rp2040-v0.2.0/rp2040-0.2.0-win-x64.zip',
+    'https://github.com/salesiopark/sofia-host-web-2d/releases/download/web-v1.0.0/web-1.0.0-win-x64.zip',
+  ];
+  for (const url of accept) {
+    assert.strictEqual(R.checkEntry(entry('x', '1.0.0', buf, { url }), ALLOW), '', `should accept ${url}`);
+  }
+  const reject = [
+    'https://github.com/salesiopark/sofia-hostile/releases/download/v1/x.zip',
+    'https://github.com/salesiopark/sofia-host-/releases/download/v1/x.zip',
+    'https://github.com/salesiopark/sofia-host-Pixel/releases/download/v1/x.zip',
+    'https://github.com/salesiopark/sofia-host.pixel/releases/download/v1/x.zip',
+    'https://github.com/salesiopark/sofia-host-pixel/releases/latest/download/x.zip',
+    'https://github.com/salesiopark/sofia-host-pixel/archive/refs/tags/v1.zip',
+    'https://github.com/salesiopark/sofia-host-pixel/releases/download/../../../evil/x.zip',
+    'https://github.com/salesiopark/sofia-host-pixel/releases/download/v1/x.zip?x=1',
+    'https://github.com/salesiopark/sofia-host-pixel%2F..%2Fevil/releases/download/v1/x.zip',
+    'https://github.com.evil.org/salesiopark/sofia-host-pixel/releases/download/v1/x.zip',
+    'https://user@github.com/salesiopark/sofia-host-pixel/releases/download/v1/x.zip',
+    'https://github.com/someone/sofia-host-pixel/releases/download/v1/x.zip',
+    'http://github.com/salesiopark/sofia-host-pixel/releases/download/v1/x.zip',
+  ];
+  for (const url of reject) {
+    assert.match(R.checkEntry(entry('x', '1.0.0', buf, { url }), ALLOW), /허용한 곳/, `should reject ${url}`);
+  }
 });
 
 test('versions: compared as numbers; the runtime\'s from its sofia.py', () => {
