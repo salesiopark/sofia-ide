@@ -493,6 +493,9 @@
   }
 
   async function save(t) {
+    if (t && t._moving) {
+      return false;                     // BUG-16: do not write to old path while moveInTree is moving this tab
+    }
     const kind = kindOf(t);
     if (kind && kind.save) {
       return kind.save(t);              // a kind's own saving (the editors write what waits)
@@ -515,7 +518,9 @@
     for (const t of state.tabs) {
       const kind = kindOf(t);
       if (kind && kind.saveAlways) {
-        await save(t);                  // (an editor that writes by itself: this writes what waits)
+        if (!(await save(t))) {
+          return false;
+        }
       } else if (isDirty(t) && !(await save(t))) {
         return false;
       }
@@ -523,38 +528,60 @@
     return true;
   }
 
-  function closeTab(t) {
-    if (isDirty(t) && !window.confirm(`${t.path}\n\n저장하지 않은 변경이 있습니다. 저장하지 않고 닫을까요?`)) {
-      return;
+  async function closeTab(t, opts = {}) {
+    if (!t || t._closing || !state.tabs.includes(t)) {
+      return false;
     }
-    const kind = kindOf(t);
-    if (kind && kind.onClose) {
-      kind.onClose(t);                  // (an editor writes what waits, or drops what the user chose to drop)
+    const force = !!opts.force;
+    if (!force && t._moving) {
+      return false;                     // BUG-16: do not close a tab while moveInTree is relocating it
     }
-    const i = state.tabs.indexOf(t);
-    state.tabs.splice(i, 1);
-    if (state.active === t) {
-      state.active = null;
-      const next = state.tabs[i] || state.tabs[i - 1];
-      if (next) {
-        activate(next);
-      } else {
-        editor.setModel(null);
-        showMd(null);
-        showKinds(null);
+    t._closing = true;
+    try {
+      const kind = kindOf(t);
+      // BUG-06: auto-save editors (saveAlways) flush pending changes BEFORE checking isDirty
+      if (!force && kind && kind.saveAlways && kind.save) {
+        await kind.save(t);
       }
+      if (!state.tabs.includes(t)) {
+        return true;
+      }
+      if (!force && isDirty(t) && !window.confirm(`${t.path}\n\n저장하지 않은 변경이 있습니다. 저장하지 않고 닫을까요?`)) {
+        return false;
+      }
+      if (kind && kind.onClose) {
+        await kind.onClose(t);          // (an editor writes what waits, or drops what the user chose to drop)
+      }
+      const i = state.tabs.indexOf(t);
+      if (i >= 0) {
+        state.tabs.splice(i, 1);
+      }
+      if (state.active === t) {
+        state.active = null;
+        const next = state.tabs[i] || state.tabs[i - 1];
+        if (next) {
+          activate(next);
+        } else {
+          editor.setModel(null);
+          showMd(null);
+          showKinds(null);
+        }
+      }
+      if (mdShown.tab === t) {
+        mdShown.tab = null;
+      }
+      if (t.model) {
+        t.model.dispose();
+      }
+      if (kind && kind.afterClose) {
+        kind.afterClose(t);             // (a sound's blob URL is let go)
+      }
+      renderTabs();
+      updateStatus();
+      return true;
+    } finally {
+      t._closing = false;
     }
-    if (mdShown.tab === t) {
-      mdShown.tab = null;
-    }
-    if (t.model) {
-      t.model.dispose();
-    }
-    if (kind && kind.afterClose) {
-      kind.afterClose(t);               // (a sound's blob URL is let go)
-    }
-    renderTabs();
-    updateStatus();
   }
 
   // ---------------------------------------------------------------- folder tree
@@ -609,39 +636,145 @@
   // Moves `from` (a file or folder of the tree) into the folder `toDir`. Tabs of the moved files are saved, closed and
   // opened again at the new place (the active one last, so it stays the active one). → true when it was moved
   async function moveInTree(from, toDir) {
-    const low = (p) => p.toLowerCase();
-    const affected = state.tabs.filter((t) => low(t.path) === low(from) || low(t.path).startsWith(`${low(from)}\\`));
-    const activePath = state.active && affected.includes(state.active) ? state.active.path : null;
-    for (const t of affected) {
-      if (!(await save(t))) {
-        appendOutput(`옮기지 않았습니다: ${t.path}를 저장하지 못했습니다.\n`, 'stderr');
+    // BUG-16: serialize moves to prevent re-entrant path/tab races
+    if (state._moving) {
+      return false;
+    }
+    state._moving = true;
+    const locked = [];
+    const unlockTab = (t) => {
+      if (!t || !t._moving) {
+        return;
+      }
+      t._moving = false;
+      const kind = kindOf(t);
+      if (kind && kind.setMoving) {
+        kind.setMoving(t, false);
+      }
+    };
+    const editSeqOf = (t) => {
+      const kind = kindOf(t);
+      if (kind && kind.editSeq) {
+        return kind.editSeq(t);
+      }
+      return t && t.model ? t.model.getAlternativeVersionId() : 0;
+    };
+    try {
+      const low = (p) => p.toLowerCase();
+      const affected = state.tabs.filter((t) => low(t.path) === low(from) || low(t.path).startsWith(`${low(from)}\\`));
+      const activePath = state.active && affected.includes(state.active) ? state.active.path : null;
+      // BUG-17: only save tabs that actually have pending changes (saveAlways or dirty);
+      // never trigger format-conversion writes on unedited interlaced/oversized PNGs during move
+      for (const t of affected) {
+        if (!state.tabs.includes(t)) {
+          continue;
+        }
+        const kind = kindOf(t);
+        if ((kind && kind.saveAlways) || isDirty(t)) {
+          if (!(await save(t))) {
+            appendOutput(`옮기지 않았습니다: ${t.path}를 저장하지 못했습니다.\n`, 'stderr');
+            showPanel('output');
+            return false;
+          }
+        }
+      }
+      // BUG-14: check remaining dirty/incomplete tabs and handle user cancel BEFORE moving on disk
+      const stillOpen = affected.filter((t) => state.tabs.includes(t));
+      const confirmedDiscard = new Set();
+      for (const t of stillOpen) {
+        if (isDirty(t)) {
+          if (!window.confirm(`${t.path}\n\n저장하지 않은 변경이 있습니다. 저장하지 않고 옮길까요?`)) {
+            return false;
+          }
+          confirmedDiscard.add(t);
+        }
+      }
+      // BUG-16: lock affected tabs before S.movePath so auto-save/draft/close cannot race with the old path,
+      // and snapshot edit sequence so edits made during await S.movePath are preserved instead of discarded
+      const snapBefore = new Map();
+      for (const t of stillOpen) {
+        snapBefore.set(t, editSeqOf(t));
+        t._moving = true;
+        locked.push(t);
+        const kind = kindOf(t);
+        if (kind && kind.setMoving) {
+          kind.setMoving(t, true);
+        }
+      }
+      const r = await S.movePath(state.folder, from, toDir);
+      if (r.error) {
+        appendOutput(`옮기지 못했습니다: ${r.error}\n`, 'stderr');
         showPanel('output');
         return false;
       }
-    }
-    const r = await S.movePath(state.folder, from, toDir);
-    if (r.error) {
-      appendOutput(`옮기지 못했습니다: ${r.error}\n`, 'stderr');
-      showPanel('output');
-      return false;
-    }
-    const was = affected.map((t) => t.path);
-    for (const t of affected) {
-      closeTab(t);
-    }
-    await refreshTree();
-    const now = (p) => r.path + p.slice(from.length);
-    for (const p of was) {
-      if (p !== activePath) {
-        await openFile(now(p));
+      const now = (p) => r.path + p.slice(from.length);
+      const reopenPaths = [];
+      let keptActiveTab = null;
+      for (const t of stillOpen) {
+        if (!state.tabs.includes(t)) {
+          unlockTab(t);
+          continue;
+        }
+        const oldPath = t.path;
+        const newPath = now(oldPath);
+        const kind = kindOf(t);
+        const editedDuringMove = isDirty(t) && (!confirmedDiscard.has(t) || editSeqOf(t) !== snapBefore.get(t));
+        if (editedDuringMove) {
+          // BUG-16: preserve edits made during await S.movePath by rebinding the live tab to newPath
+          if (kind && kind.repath) {
+            kind.repath(t, newPath);
+            t.path = newPath;
+            unlockTab(t);
+            if (oldPath === activePath) {
+              keptActiveTab = t;
+            }
+          } else if (t.model) {
+            t.path = newPath;
+            unlockTab(t);
+            if (oldPath === activePath) {
+              keptActiveTab = t;
+            }
+          } else {
+            unlockTab(t);
+            if (window.confirm(`${newPath}\n\n이동 중 변경이 생겼습니다. 변경을 버리고 다시 열까요?`)) {
+              await closeTab(t, { force: true });
+              reopenPaths.push(oldPath);
+            } else {
+              t.path = newPath;
+              if (oldPath === activePath) {
+                keptActiveTab = t;
+              }
+            }
+          }
+        } else {
+          // Clean tab (or user already confirmed discarding prior state): close without re-saving at old path
+          unlockTab(t);
+          await closeTab(t, { force: true });
+          reopenPaths.push(oldPath);
+        }
       }
+      await refreshTree();
+      for (const p of reopenPaths) {
+        if (p !== activePath) {
+          await openFile(now(p));
+        }
+      }
+      if (keptActiveTab && state.tabs.includes(keptActiveTab)) {
+        activate(keptActiveTab);
+      } else if (activePath && reopenPaths.includes(activePath)) {
+        await openFile(now(activePath));
+      }
+      renderTabs();
+      updateStatus();
+      const note = /\.sf$/i.test(from) || !/\.[^\\/.]+$/.test(from) ? ' (import 경로를 확인하세요)' : '';
+      appendOutput(`옮겼습니다: ${rel(from)} → ${rel(r.path)}${note}\n`, 'info');
+      return true;
+    } finally {
+      for (const t of locked) {
+        unlockTab(t);
+      }
+      state._moving = false;
     }
-    if (activePath) {
-      await openFile(now(activePath));
-    }
-    const note = /\.sf$/i.test(from) || !/\.[^\\/.]+$/.test(from) ? ' (import 경로를 확인하세요)' : '';
-    appendOutput(`옮겼습니다: ${rel(from)} → ${rel(r.path)}${note}\n`, 'info');
-    return true;
   }
 
   function initTreeDrag() {
@@ -786,7 +919,16 @@
     }
   }
 
-  function closeAllTabs() {
+  async function closeAllTabs() {
+    if (state._moving) {
+      return;                           // BUG-16: do not close tabs while moveInTree is running
+    }
+    for (const t of [...state.tabs]) {
+      const kind = kindOf(t);
+      if (kind && kind.saveAlways && kind.save) {
+        await kind.save(t);
+      }
+    }
     for (const t of state.tabs) {          // (ask first: a cancel leaves every tab as it was)
       if (isDirty(t) && !window.confirm(`${t.path}\n\n저장하지 않은 변경이 있습니다. 저장하지 않고 닫을까요?`)) {
         return;
@@ -802,7 +944,7 @@
       }
       const kind = kindOf(t);
       if (kind && kind.onClose) {
-        kind.onClose(t);
+        await kind.onClose(t);
       }
       if (kind && kind.afterClose) {
         kind.afterClose(t);
@@ -3426,6 +3568,7 @@
   const ide = {
     S, $, state, activate, appendOutput, closeModal, dialogOf, isDirty, openFile, openModal, openPanelTab, refreshTree, rel,
     renderTabs, save, showPanel, updateStatus, copyLib, joinLang,
+    caps: { saveBeforeClose: true },
     hostApis, testHooks,
     registerTabKind: (k) => { tabKinds.push(k); },
     registerFileHandler: (h) => { fileHandlers.push(h); },
