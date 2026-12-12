@@ -7,7 +7,7 @@
 //   { "format": 1, "packages": [{ "id", "name", "version", "description", "platform": "win-x64",
 //       "requires": { "sofia-script": "1.0.0" }, "url", "sha256", "size" }] }
 // What is trusted is the catalog's address (CATALOG_URL, HTTPS: sofia-host) and the places of the zips (ALLOW: the releases of
-// sofia-host and the host repositories sofia-host-pixel, sofia-host-mcu, ... under salesiopark); a
+// sofia-host and the host repositories sofia-host-pixel, sofia-host-chaino, ... under salesiopark); a
 // package whose url lies elsewhere is not offered. A zip must have the size and the SHA-256 the catalog gives, and hold only the
 // folder named as the package's id: files and folders, no links, no path that leaves the folder, each file whole (CRC-32). It is
 // unpacked into a hidden folder beside the others (discover() passes over folders whose names start with a dot) and renamed into

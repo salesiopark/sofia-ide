@@ -93,7 +93,7 @@ test('ALLOW: accepts sofia-host and sofia-host-<name> releases under salesiopark
   const accept = [
     'https://github.com/salesiopark/sofia-host/releases/download/pixel-v0.1.0/pixel-0.1.0-win-x64.zip',
     'https://github.com/salesiopark/sofia-host-pixel/releases/download/pixel-v0.1.0/pixel-0.1.0-win-x64.zip',
-    'https://github.com/salesiopark/sofia-host-mcu/releases/download/rp2040-v0.2.0/rp2040-0.2.0-win-x64.zip',
+    'https://github.com/salesiopark/sofia-host-chaino/releases/download/rp2040-v0.2.0/rp2040-0.2.0-win-x64.zip',
     'https://github.com/salesiopark/sofia-host-web-2d/releases/download/web-v1.0.0/web-1.0.0-win-x64.zip',
   ];
   for (const url of accept) {
