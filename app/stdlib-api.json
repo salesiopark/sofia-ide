@@ -310,7 +310,7 @@
       }
      ],
      "rest": false,
-     "doc": "원소를 toStr로 바꿔 sep(기본 '')으로 잇는다",
+     "doc": "원소를 toStr로 바꿔 sep(기본 '')으로 잇는다. 이때 toStr가 l의 길이를 바꾸면 오류다",
      "returns": "str"
     },
     "sort": {
@@ -1271,7 +1271,7 @@
      }
     ],
     "rest": false,
-    "doc": "원소를 toStr로 바꿔 sep(기본 '')으로 잇는다",
+    "doc": "원소를 toStr로 바꿔 sep(기본 '')으로 잇는다. 이때 toStr가 l의 길이를 바꾸면 오류다",
     "returns": "str"
    },
    "sort": {
