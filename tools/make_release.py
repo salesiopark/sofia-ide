@@ -235,41 +235,7 @@ def main():
     if not sevenzip:
         sys.exit('no 7z (7-Zip or NanaZip) on PATH: install 7-Zip or NanaZip to build the .7z release')
 
-    # 1. the program folder (will become bin/ inside the release archive)
-    subprocess.run(['node', os.path.join(ROOT, 'tools', 'pack.js')], cwd=ROOT, check=True)
-    app = os.path.join(ROOT, 'out', f'{product}-win32-x64')
-    if not os.path.isfile(os.path.join(app, f'{product}.exe')):
-        sys.exit(f'pack.js made no {product}.exe in {app}')
-
-    # 2. the runtime beside app.asar (bin/resources/runtime)
-    unpack_runtime(args.runtime, os.path.join(app, 'resources', 'runtime'))
-
-    # 3. notes and licenses inside bin/ (so the release root holds only the launcher .exe + bin/)
-    libs = []
-    for dep in sorted(pkg.get('dependencies', {})):
-        src = os.path.join(ROOT, 'node_modules', dep)
-        found = [n for n in sorted(os.listdir(src)) if LICENSE_RE.match(n) and os.path.isfile(os.path.join(src, n))]
-        if not found:
-            sys.exit(f'node_modules/{dep} has no license file')
-        os.makedirs(os.path.join(app, 'licenses', dep), exist_ok=True)
-        for n in found:
-            shutil.copyfile(os.path.join(src, n), os.path.join(app, 'licenses', dep, n))
-        libs.append(dep)
-    shutil.copyfile(os.path.join(ROOT, 'LICENSE'), os.path.join(app, 'LICENSE-sofia-ide.txt'))
-    title = f'{product} {ver} (Windows x64)'
-    readme = README.format(product=product, ver=ver, line='=' * len(title), rtver=rtver, libs=', '.join(libs))
-    with open(os.path.join(app, 'README.txt'), 'w', encoding='utf-8', newline='\r\n') as f:
-        f.write(readme)
-
-    for d, dirs, files in os.walk(app):           # (Python's caches, if anything ran the runtime in place)
-        if '__pycache__' in dirs:
-            shutil.rmtree(os.path.join(d, '__pycache__'))
-            dirs.remove('__pycache__')
-        for n in files:
-            if n.endswith('.pyc'):
-                os.remove(os.path.join(d, n))
-
-    # 4. assemble release tree (<top>/<product>.exe + <top>/bin/...) and pack .7z only
+    # 1. build into an isolated temporary folder so a running IDE in out/ never locks the release build
     top = f'sofia-ide-{ver}-win-x64'
     os.makedirs(args.out, exist_ok=True)
     spath = os.path.join(args.out, top + '.7z')
@@ -278,23 +244,56 @@ def main():
         if os.path.exists(p):
             os.remove(p)
 
-    stage_top = os.path.join(os.path.dirname(app), top)
-    if os.path.exists(stage_top):
-        shutil.rmtree(stage_top)
-    os.makedirs(stage_top, exist_ok=True)
-    launcher_exe = os.path.join(stage_top, f'{product}.exe')
-    build_launcher(launcher_exe, product, ver, pkg_name, copyright_line, holder)
-
-    stage_bin = os.path.join(stage_top, 'bin')
-    os.rename(app, stage_bin)
+    work = tempfile.mkdtemp(prefix='sofia-release-')
     try:
+        pack_out = os.path.join(work, 'pack')
+        subprocess.run(['node', os.path.join(ROOT, 'tools', 'pack.js'), '--out', pack_out], cwd=ROOT, check=True)
+        app = os.path.join(pack_out, f'{product}-win32-x64')
+        if not os.path.isfile(os.path.join(app, f'{product}.exe')):
+            sys.exit(f'pack.js made no {product}.exe in {app}')
+
+        # 2. the runtime beside app.asar (bin/resources/runtime)
+        unpack_runtime(args.runtime, os.path.join(app, 'resources', 'runtime'))
+
+        # 3. notes and licenses inside bin/ (so the release root holds only the launcher .exe + bin/)
+        libs = []
+        for dep in sorted(pkg.get('dependencies', {})):
+            src = os.path.join(ROOT, 'node_modules', dep)
+            found = [n for n in sorted(os.listdir(src)) if LICENSE_RE.match(n) and os.path.isfile(os.path.join(src, n))]
+            if not found:
+                sys.exit(f'node_modules/{dep} has no license file')
+            os.makedirs(os.path.join(app, 'licenses', dep), exist_ok=True)
+            for n in found:
+                shutil.copyfile(os.path.join(src, n), os.path.join(app, 'licenses', dep, n))
+            libs.append(dep)
+        shutil.copyfile(os.path.join(ROOT, 'LICENSE'), os.path.join(app, 'LICENSE-sofia-ide.txt'))
+        title = f'{product} {ver} (Windows x64)'
+        readme = README.format(product=product, ver=ver, line='=' * len(title), rtver=rtver, libs=', '.join(libs))
+        with open(os.path.join(app, 'README.txt'), 'w', encoding='utf-8', newline='\r\n') as f:
+            f.write(readme)
+
+        for d, dirs, files in os.walk(app):           # (Python's caches, if anything ran the runtime in place)
+            if '__pycache__' in dirs:
+                shutil.rmtree(os.path.join(d, '__pycache__'))
+                dirs.remove('__pycache__')
+            for n in files:
+                if n.endswith('.pyc'):
+                    os.remove(os.path.join(d, n))
+
+        # 4. assemble release tree (<top>/<product>.exe + <top>/bin/...) and pack .7z only
+        stage_root = os.path.join(work, 'stage')
+        stage_top = os.path.join(stage_root, top)
+        os.makedirs(stage_top, exist_ok=True)
+        launcher_exe = os.path.join(stage_top, f'{product}.exe')
+        build_launcher(launcher_exe, product, ver, pkg_name, copyright_line, holder)
+
+        stage_bin = os.path.join(stage_top, 'bin')
+        os.rename(app, stage_bin)
         count = sum(len(files) for _, _, files in os.walk(stage_top))
         subprocess.run([sevenzip, 'a', '-t7z', '-mx=9', '-m0=lzma2', '-mmt=on', '-bd', '-bso0', '-bsp0',
-                        os.path.abspath(part), top], cwd=os.path.dirname(stage_top), check=True)
+                        os.path.abspath(part), top], cwd=stage_root, check=True)
     finally:
-        if os.path.exists(stage_bin) and not os.path.exists(app):
-            os.rename(stage_bin, app)
-        shutil.rmtree(stage_top, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
 
     os.replace(part, spath)
     digest = sha256(spath)
