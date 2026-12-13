@@ -134,8 +134,11 @@
     </div>
     <div id="ai-log" tabindex="0"></div>
     <div id="ai-input-row">
-      <textarea id="ai-input" rows="3" placeholder="요청을 쓰고 Enter (줄 바꿈은 Shift+Enter). 예: 점수가 10점 오를 때마다 공이 빨라지게 해 줘"></textarea>
+      <div id="ai-images" aria-label="첨부할 그림" aria-live="polite" hidden></div>
+      <textarea id="ai-input" rows="3" placeholder="요청을 쓰고 Enter · 줄 바꿈은 Shift+Enter&#10;그림은 Ctrl+V로 붙이거나 이곳에 끌어 놓으세요."></textarea>
       <div id="ai-actions">
+        <input id="ai-image-files" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple hidden>
+        <button id="btn-ai-image" class="tb-btn" title="그림 첨부 (PNG, JPG, WebP, GIF, BMP)" aria-label="그림 첨부">＋ 그림</button>
         <label id="ai-bash-label" title="켜면 AI가 명령(Bash)을 실행할 수 있다: 프로그램 실행, 파일 옮기기·지우기까지. 끄면 파일 읽기·고치기만"><input type="checkbox" id="ai-allow-bash"> 명령 실행 허용</label>
         <span class="image-gap"></span>
         <button id="btn-ai-stop" class="tb-btn tb-stop" title="AI의 일을 멈춘다" disabled>■ 멈춤</button>

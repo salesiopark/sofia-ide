@@ -454,7 +454,14 @@ body.dragging-row, body.dragging-row * { cursor: row-resize !important; user-sel
 #ai-input-row { border-top: 1px solid #333; padding: 6px; background: #252526; display: flex; flex-direction: column; gap: 4px; }
 #ai-input { resize: vertical; min-height: 44px; max-height: 40vh; box-sizing: border-box; width: 100%; background: #1e1e1e; color: #ddd; border: 1px solid #3c3c3c; border-radius: 4px; padding: 6px 8px; font: 13px/1.45 'Segoe UI', 'Malgun Gothic', sans-serif; outline: none; }
 #ai-input:focus { border-color: #007acc; }
-#ai-actions { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #aaa; }
+#ai-panel.image-drop #ai-input-row { outline: 2px dashed #4fc1ff; outline-offset: -2px; background: #203345; }
+#ai-images, .ai-sent-images { display: flex; gap: 6px; flex-wrap: wrap; }
+.ai-sent-images { margin-top: 4px; }
+.ai-image { position: relative; width: 64px; height: 52px; display: grid; place-items: center; border-radius: 5px; background: #191919; color: #aaa; }
+.ai-image img, .ai-sent-images img { width: 64px; height: 52px; border-radius: 5px; object-fit: contain; background: #191919; }
+.ai-image button { position: absolute; top: 1px; right: 1px; padding: 0; width: 19px; height: 19px; border-radius: 50%; border: 1px solid #777; background: #202020e0; color: white; cursor: pointer; }
+.ai-image button:hover { background: #952928; }
+#ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: #aaa; }
 #ai-actions .image-gap { flex: 1; }
 #ai-bash-label { display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
 

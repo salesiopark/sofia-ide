@@ -145,6 +145,56 @@ async function run(win, { SOFIA_ROOT, BUNDLED, python: idePython, core, installD
       return 'AST and C';
     });
 
+    await check('AI: paste, drop, choose, remove and send images through the CLI', async () => {
+      const fake = path.join(tmp, 'test-claude.cjs');
+      const previous = process.env.SOFIA_CLAUDE_EXE;
+      const png = PNG_1X1.toString('base64');
+      fs.writeFileSync(fake, `
+        const fs = require('fs');
+        fs.writeFileSync(__filename + '.json', JSON.stringify({ args: process.argv, input: fs.readFileSync(0, 'utf8') }));
+        console.log(JSON.stringify({ type: 'result', subtype: 'success' }));
+      `);
+      try {
+        process.env.SOFIA_CLAUDE_EXE = fake;
+        await js("ideTest.setAiProvider('claude', false, false)");
+        await js(`(() => {
+          const box = document.getElementById('ai-input');
+          const choose = document.getElementById('ai-image-files');
+          const dt = new DataTransfer();
+          const bytes = Uint8Array.from(atob('${png}'), c => c.charCodeAt(0));
+          dt.items.add(new File([bytes], '그림.png', {type:'image/png'}));
+          box.dispatchEvent(new ClipboardEvent('paste', {clipboardData:dt, bubbles:true, cancelable:true}));
+          box.dispatchEvent(new DragEvent('drop', {dataTransfer:dt, bubbles:true, cancelable:true}));
+          const fileList = new DataTransfer();
+          fileList.items.add(new File([bytes], '사진.PNG'));
+          choose.files = fileList.files;
+          choose.dispatchEvent(new Event('change'));
+        })()`);
+        await until("document.querySelectorAll('#ai-images img').length === 3", 5000);
+        await js("document.querySelector('#ai-images button').click()");
+        expect(await js("document.getElementById('ai-input').dispatchEvent(new ClipboardEvent('paste', {clipboardData:new DataTransfer(), bubbles:true, cancelable:true}))"), 'text paste intercepted');
+        process.env.SOFIA_CLAUDE_EXE = fake + '.missing';
+        expect(!(await js('ideTest.aiSend()')), 'started a missing CLI');
+        expect(await js("document.querySelectorAll('#ai-images img').length === 2"), 'lost draft images');
+        process.env.SOFIA_CLAUDE_EXE = fake;
+        expect(await js('ideTest.aiSend()'), 'image-only request did not start');
+        await until('!ideTest.ai().running');
+        const { args, input } = JSON.parse(fs.readFileSync(fake + '.json', 'utf8'));
+        const content = JSON.parse(input).message.content;
+        expect(args[args.indexOf('--input-format') + 1] === 'stream-json', 'wrong CLI input format');
+        expect(content.length === 3 && content.slice(0, 2).every((b) => b.type === 'image' && b.source.data === png && b.source.media_type === 'image/png'), 'wrong image blocks');
+        expect(content[2].text.includes('첨부한 그림'), 'no image-only prompt');
+        expect(await js("document.getElementById('ai-images').hidden && document.querySelectorAll('.ai-sent-images img').length === 2"), 'wrong sent thumbnails');
+      } finally {
+        if (previous === undefined) {
+          delete process.env.SOFIA_CLAUDE_EXE;
+        } else {
+          process.env.SOFIA_CLAUDE_EXE = previous;
+        }
+        await js('ideTest.aiNew()');
+      }
+    });
+
     await check('core: input() gets a line typed in the input box, then the end of input', async () => {
       const file = path.join(proj, 'ask.sf');
       fs.writeFileSync(file, "let a = input('이름? ')\nprint('안녕', a)\nprint('다음', input())\n");
@@ -218,6 +268,20 @@ async function run(win, { SOFIA_ROOT, BUNDLED, python: idePython, core, installD
       await js("[...document.querySelectorAll('#tree .row')].find((r) => r.dataset.path.endsWith('pic.png')).click()");
       await sleep(500);
       expect(await js("ideTest.state.tabs.every((t) => !t.path.endsWith('pic.png'))"), 'a tab was opened for the PNG');
+    });
+
+    await check('AI: dropping a tree image attaches a copy and a new chat clears it', async () => {
+      await js(`(() => {
+        const row = [...document.querySelectorAll('#tree .row')].find(r => r.dataset.path.endsWith('pic.png'));
+        const drag = { dataTransfer: new DataTransfer(), bubbles: true, cancelable: true };
+        row.dispatchEvent(new DragEvent('dragstart', drag));
+        document.getElementById('ai-panel').dispatchEvent(new DragEvent('drop', drag));
+        row.dispatchEvent(new DragEvent('dragend', drag));
+      })()`);
+      await until(`document.querySelector('#ai-images img')?.alt === 'pic.png'`, 5000);
+      expect(fs.readFileSync(path.join(proj, 'pic.png')).equals(PNG_1X1), 'source image changed');
+      await js('ideTest.aiNew()');
+      expect(await js("document.getElementById('ai-images').hidden"), 'image left in new chat');
     });
 
     // ---- the activity bar and the plugin packages. The checks run with the test packages of core/test/fixtures/plugins:

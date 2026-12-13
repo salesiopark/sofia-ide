@@ -473,6 +473,31 @@ function normalizeTool(rawName, rawInput, folder) {
   return { name, input };
 }
 
+const AI_IMAGE_LIMITS = { count: 4, bytes: 5 * 1024 * 1024 };
+
+// Only accept image bytes from the page, never paths or file names for the CLI.
+function parseImages(images = []) {
+  if (!Array.isArray(images) || images.length > AI_IMAGE_LIMITS.count) {
+    throw new Error('첨부할 그림이 너무 많습니다.');
+  }
+  return images.map((url) => {
+    const match = typeof url === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.exec(url);
+    if (!match || url.length - match[0].length > Math.ceil(AI_IMAGE_LIMITS.bytes / 3) * 4) {
+      throw new Error('그림의 형식이나 크기를 확인해 주세요.');
+    }
+    const bytes = Buffer.from(url.slice(match[0].length), 'base64');
+    const type = match[1];
+    const valid = type === 'png' ? bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+      : type === 'jpeg' ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+        : type === 'gif' ? /^GIF8[79]a/.test(bytes.toString('latin1', 0, 6))
+          : bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
+    if (!valid || bytes.length > AI_IMAGE_LIMITS.bytes) {
+      throw new Error('첨부한 그림을 읽을 수 없습니다.');
+    }
+    return { type, bytes };
+  });
+}
+
 class AiRunner {
   constructor(send) {
     this.send = send;
@@ -484,7 +509,7 @@ class AiRunner {
     return !!this.child;
   }
 
-  // req: { provider, folder, text, session, allowBash, docsRoot, extra, claudePath, geminiPath, model }.
+  // req.images: optional list of data URLs in the order shown in the composer.
   // Returns { started: true } or { error }.
   start(req) {
     if (this.child) {
@@ -532,10 +557,6 @@ class AiRunner {
       if (req.effort && /^[a-z]+$/.test(req.effort)) {
         args.push('-c', `model_reasoning_effort=${req.effort}`);
       }
-      if (req.session) {
-        args.push(req.session);
-      }
-      args.push('-');
       if (!req.session) {
         stdinText = `[시스템 안내]\n${systemPrompt(folder, docsRoot, req.extra)}\n[/시스템 안내]\n\n${req.text}`;
       }
@@ -571,14 +592,6 @@ class AiRunner {
       if (!req.session) {
         stdinText = `[시스템 안내]\n${systemPrompt(folder, docsRoot, req.extra)}\n[/시스템 안내]\n\n${req.text}`;
       }
-      if (kind === 'agy') {
-        // CreateProcess allows ~32K characters for the whole command line
-        if (process.platform === 'win32' && stdinText.length > 24000) {
-          return { error: 'Antigravity(agy)에는 요청을 명령줄로 보내서 너무 깁니다(약 24000자까지). 요청을 줄여 주세요.' };
-        }
-        args.push(`--print=${stdinText}`);
-        stdinText = '';
-      }
     } else {
       exe = findClaude(req.claudePath);
       if (!exe) {
@@ -602,14 +615,65 @@ class AiRunner {
       }
     }
 
+    // Claude accepts inline image blocks. File-based CLIs get a private directory
+    // for this turn only, separate from the user's project and other temp files.
+    let imageDir;
+    const files = [];
+    const cleanup = () => {
+      if (!imageDir) {
+        return;
+      }
+      for (const file of files) {
+        try { fs.unlinkSync(file); } catch (e) { /* already removed or in use */ }
+      }
+      try { fs.rmdirSync(imageDir); } catch (e) { /* never remove other files */ }
+    };
     const env = Object.assign({}, process.env);
     if (exe.node) {
       env.ELECTRON_RUN_AS_NODE = '1';
     }
     let child;
     try {
+      const images = parseImages(req.images);
+      if (images.length && kind === 'claude') {
+        const content = images.map(({ type, bytes }) => ({
+          type: 'image', source: { type: 'base64', media_type: 'image/' + type, data: bytes.toString('base64') },
+        }));
+        content.push({ type: 'text', text: stdinText });
+        args.push('--input-format', 'stream-json');
+        stdinText = JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
+      } else if (images.length) {
+        imageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sofia-ai-'));
+        for (const { type, bytes } of images) {
+          const file = path.join(imageDir, 'image-' + (files.length + 1) + '.' + type);
+          files.push(file);
+          fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
+          if (kind === 'codex') {
+            args.push('--image', file);
+          }
+        }
+        if (provider === 'gemini') {
+          args.push(kind === 'agy' ? '--add-dir' : '--include-directories', imageDir);
+          const tool = kind === 'agy' ? 'view_file' : 'read_file';
+          stdinText += '\n\n[IDE 첨부 그림] ' + tool + ' 도구로 다음 그림을 순서대로 열어 확인하세요. 열 수 없으면 알려 주세요.\n' + files.join('\n');
+        }
+      }
+      if (kind === 'codex') {
+        if (req.session) {
+          args.push(req.session);
+        }
+        args.push('-');
+      } else if (kind === 'agy') {
+        if (process.platform === 'win32' && stdinText.length > 24000) {
+          cleanup();
+          return { error: 'Antigravity(agy)에는 요청을 명령줄로 보내서 너무 깁니다(약 24000자까지). 요청을 줄여 주세요.' };
+        }
+        args.push('--print=' + stdinText);
+        stdinText = '';
+      }
       child = cp.spawn(exe.cmd, args, { cwd: folder, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) {
+      cleanup();
       return { error: `${label}을(를) 시작하지 못했습니다: ${e.message}` };
     }
     this.child = child;
@@ -639,6 +703,7 @@ class AiRunner {
         return;
       }
       ended = true;
+      cleanup();
       if (buf.trim()) {
         this.line(buf, tools, st);
       }
@@ -984,6 +1049,7 @@ class AiRunner {
 }
 
 module.exports = {
+  AI_IMAGE_LIMITS,
   AiRunner, findClaude, findGemini, findCodex, normalizeTool, readRule, systemPrompt, codexCommandText,
   DEFAULT_CLAUDE_MODELS, DEFAULT_GEMINI_MODELS, DEFAULT_AGY_MODELS, DEFAULT_CODEX_MODELS,
   parseClaudeHelpModels, parseAgyModels, parseCodexModels,

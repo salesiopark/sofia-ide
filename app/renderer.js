@@ -806,11 +806,32 @@
       }
       dragPath = row.dataset.path;
       ev.dataTransfer.setData('text/plain', dragPath);
-      ev.dataTransfer.effectAllowed = 'move';
+      ev.dataTransfer.effectAllowed = 'copyMove';
     });
     tree.addEventListener('dragend', () => {
       dragPath = null;
       clear();
+    });
+    // Only trust a path from our own tree drag, never plain text from another app.
+    const panel = $('ai-panel');
+    panel.addEventListener('dragover', (e) => {
+      if (dragPath || e.dataTransfer.types.includes('Files')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        panel.classList.add('image-drop');
+      }
+    });
+    panel.addEventListener('dragleave', (e) => {
+      if (!panel.contains(e.relatedTarget)) {
+        panel.classList.remove('image-drop');
+      }
+    });
+    panel.addEventListener('drop', (e) => {
+      panel.classList.remove('image-drop');
+      if (dragPath || e.dataTransfer.files.length) {
+        e.preventDefault();
+        addAiImages(dragPath ? [dragPath] : e.dataTransfer.files);
+      }
     });
     tree.addEventListener('dragover', (ev) => {
       if (!dragPath) {
@@ -859,6 +880,9 @@
     if (entries.error) {
       appendOutput(`${dir}: ${entries.error}\n`, 'stderr');
       return false;
+    }
+    if (state.folder && state.folder !== dir) {
+      clearAiImages();
     }
     state.folder = dir;
     state.project = entries.some((e) => !e.dir && e.name === 'main.sf') ? `${dir}\\main.sf` : null;
@@ -1941,6 +1965,7 @@
     selectedModels: { claude: 'sonnet', gemini: '', codex: '' },
     resolvedModels: { claude: '', gemini: '', codex: '' },
     codexEffort: '',                              // '' = the model's own default (Codex's config)
+    images: [],
     refreshingModels: false,
     sessions: { claude: null, gemini: null, codex: null },
     running: false, session: null, folder: null, bubbles: new Map(), raw: new Map(), tools: new Map(),
@@ -2331,8 +2356,116 @@
     aiTreeTimer = setTimeout(refreshTree, 300);
   }
 
+  function aiThumbnail(item) {
+    const img = new Image();
+    img.src = item.thumb;
+    img.alt = img.title = item.name;
+    return img;
+  }
+
+  function renderAiImages() {
+    const tray = $('ai-images');
+    tray.replaceChildren();
+    tray.hidden = !ai.images.length;
+    for (const item of ai.images) {
+      const tile = document.createElement('div');
+      tile.className = 'ai-image';
+      const remove = document.createElement('button');
+      remove.textContent = '×';
+      remove.title = `${item.name} 삭제`;
+      remove.setAttribute('aria-label', remove.title);
+      remove.onclick = () => {
+        ai.images = ai.images.filter((x) => x !== item);
+        renderAiImages();
+        $('ai-input').focus();
+      };
+      tile.append(item.thumb ? aiThumbnail(item) : '…', remove);
+      tray.append(tile);
+    }
+    $('btn-ai-send').disabled = ai.running || ai.images.some((x) => !x.url);
+  }
+
+  function clearAiImages() {
+    ai.images = [];
+    renderAiImages();
+  }
+
+  async function loadAiImage(file, item) {
+    const limit = ai.imageLimits.bytes;
+    const tooLarge = `그림 한 장은 ${limit / 1048576} MB까지 첨부할 수 있습니다.`;
+    let url;
+    if (typeof file === 'string') {
+      const result = await S.readImage(file);
+      if (result.error) {
+        throw new Error(result.error);
+      }
+      if (result.bytes > limit) {
+        throw new Error(tooLarge);
+      }
+      url = result.dataUrl;
+    } else {
+      if (file.size > limit) {
+        throw new Error(tooLarge);
+      }
+      url = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        // Windows may not have a registered MIME type for a file extension.
+        const ext = file.name.split('.').pop().toLowerCase();
+        const type = /^(png|jpe?g|gif|webp|bmp)$/.test(ext) ? 'image/' + (ext === 'jpg' ? 'jpeg' : ext) : '';
+        reader.readAsDataURL(type && (!file.type || file.type === 'application/octet-stream')
+          ? file.slice(0, file.size, type) : file);
+      });
+    }
+    if (!/^data:image\/(png|jpeg|webp|gif|bmp);base64,/.test(url)) {
+      throw new Error('PNG, JPG, WebP, GIF, BMP 그림을 선택해 주세요.');
+    }
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    if (!ai.images.includes(item)) {
+      return;
+    }
+    // Keep only the small preview in the transcript. BMP is sent as PNG.
+    const canvas = document.createElement('canvas');
+    const draw = (scale) => {
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/png');
+    };
+    if (url.startsWith('data:image/bmp;')) {
+      url = draw(1);
+      if (url === 'data:,' || url.length > 'data:image/png;base64,'.length + Math.ceil(limit / 3) * 4) {
+        throw new Error(tooLarge);
+      }
+    }
+    item.thumb = draw(Math.min(1, 128 / img.naturalWidth, 104 / img.naturalHeight));
+    item.url = url;
+  }
+
+  function addAiImages(files) {
+    for (const file of files) {
+      if (ai.images.length >= ai.imageLimits.count) {
+        aiNote(`그림은 한 번에 ${ai.imageLimits.count}장까지 첨부할 수 있습니다.`, 'warn');
+        break;
+      }
+      const item = { name: typeof file === 'string' ? file.split(/[\\/]/).pop() : file.name };
+      ai.images.push(item);
+      loadAiImage(file, item).catch((err) => {
+        if (ai.images.includes(item)) {
+          ai.images = ai.images.filter((x) => x !== item);
+          aiNote(`${item.name} 첨부 실패 · ${err.message}`, 'warn');
+        }
+      }).finally(renderAiImages);
+    }
+    renderAiImages();
+    $('ai-input').focus();
+  }
+
   function aiButtons() {
-    $('btn-ai-send').disabled = ai.running;
+    $('btn-ai-send').disabled = ai.running || ai.images.some((x) => !x.url);
     $('btn-ai-stop').disabled = !ai.running;
     $('btn-ai-new').disabled = ai.running;
     $('ai-provider').disabled = ai.running;
@@ -2374,8 +2507,10 @@
 
   async function aiSend(given) {
     const box = $('ai-input');
-    const text = (given !== undefined ? given : box.value).trim();
-    if (!text || ai.running) {
+    const draft = given !== undefined ? given : box.value;
+    const images = given === undefined ? ai.images.slice() : [];
+    const text = draft.trim();
+    if ((!text && !images.length) || ai.running || images.some((x) => !x.url)) {
       return false;
     }
     if (!state.showAi) {
@@ -2396,37 +2531,55 @@
       ai.folder = state.folder;
     }
     ai.running = true;                           // (no second request while this one is being prepared)
-    const dirty = state.tabs.filter(isDirty);
-    if (dirty.length) {
-      await saveAll();
-      aiNote(`저장하지 않은 파일 ${dirty.length}개를 먼저 저장했습니다(AI는 디스크의 파일을 읽습니다).`);
+    ai.started = Date.now();
+    aiButtons();
+    let r;
+    try {
+      const dirty = state.tabs.filter(isDirty);
+      if (dirty.length) {
+        await saveAll();
+        aiNote(`저장하지 않은 파일 ${dirty.length}개를 먼저 저장했습니다(AI는 디스크의 파일을 읽습니다).`);
+      }
+      if (state.folder !== ai.folder || images.some((item) => !ai.images.includes(item))) {
+        throw new Error('프로젝트나 첨부 그림이 바뀌었습니다. 확인 후 다시 보내 주세요.');
+      }
+      r = await S.aiSend({
+        provider: ai.provider,
+        model: ai.selectedModels[ai.provider] || '',
+        folder: state.folder,
+        text: aiContext() + (text || '첨부한 그림을 설명해 주세요.'),
+        images: images.map((item) => item.url),
+        effort: ai.provider === 'codex' ? ai.codexEffort : '',
+        session: ai.session,
+        allowBash: $('ai-allow-bash').checked,
+      });
+    } catch (err) {
+      r = { error: err.message };
     }
-    const u = document.createElement('div');
-    u.className = 'ai-msg ai-user';
-    u.textContent = text;
-    aiAdd(u);
-    $('ai-log').scrollTop = $('ai-log').scrollHeight;
-    if (given === undefined) {
-      box.value = '';
-    }
-    const r = await S.aiSend({
-      provider: ai.provider,
-      model: ai.selectedModels[ai.provider] || '',
-      folder: state.folder,
-      text: aiContext() + text,
-      effort: ai.provider === 'codex' ? ai.codexEffort : '',
-      session: ai.session,
-      allowBash: $('ai-allow-bash').checked,
-    });
     if (!r || r.error) {
       ai.running = false;
       aiNote(r ? r.error : 'AI를 시작하지 못했습니다.', 'error');
       aiButtons();
       return false;
     }
+    const u = document.createElement('div');
+    u.className = 'ai-msg ai-user';
+    u.textContent = text;
+    if (images.length) {
+      const previews = document.createElement('div');
+      previews.className = 'ai-sent-images';
+      previews.append(...images.map(aiThumbnail));
+      u.append(previews);
+      ai.images = ai.images.filter((item) => !images.includes(item));
+      renderAiImages();
+    }
+    aiAdd(u);
+    $('ai-log').scrollTop = $('ai-log').scrollHeight;
+    if (given === undefined && box.value === draft) {
+      box.value = '';
+    }
     ai.gotResult = false;
     ai.changed.clear();
-    ai.started = Date.now();
     aiButtons();
     return true;
   }
@@ -2511,6 +2664,7 @@
     }
     ai.session = null;
     ai.bubbles.clear();
+    clearAiImages();
     ai.raw.clear();
     ai.tools.clear();
     $('ai-log').textContent = '';
@@ -3345,6 +3499,7 @@
     initMenuBar();
     const [start] = await Promise.all([S.start(), loadExamples()]);
     state.versions = start.versions || {};
+    ai.imageLimits = start.aiImageLimits;
     if (state.versions.ide) {
       $('menubar-right').textContent = `Sofia IDE v${state.versions.ide}`;
     }
@@ -3455,6 +3610,20 @@
     $('ai-effort-select').addEventListener('change', (e) => setAiEffort(e.target.value, true, true));
     $('btn-ai-models-refresh').addEventListener('click', () => refreshAiModels(true));
     $('btn-ai-send').addEventListener('click', () => aiSend());
+    const imageFiles = $('ai-image-files');
+    $('btn-ai-image').addEventListener('click', () => imageFiles.click());
+    imageFiles.addEventListener('change', () => {
+      addAiImages(imageFiles.files);
+      imageFiles.value = '';
+    });
+    $('ai-panel').addEventListener('paste', (e) => {
+      const data = e.clipboardData;
+      const files = data.files.length ? data.files : [...data.items].filter((x) => x.kind === 'file').map((x) => x.getAsFile()).filter(Boolean);
+      if (files.length) {
+        e.preventDefault();
+        addAiImages(files);
+      }
+    });
     $('btn-ai-stop').addEventListener('click', () => S.aiStop());
     $('ai-input').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {

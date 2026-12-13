@@ -21,7 +21,7 @@ const { webOf, pageHtml, pluginFile, insideRoot } = require('./plugin-web.js');
 const catalog = require('./plugin-catalog.js');
 const remote = require('./plugin-remote.js');
 const {
-  AiRunner, findClaude, findGemini, findCodex, listAllModels,
+  AiRunner, AI_IMAGE_LIMITS, findClaude, findGemini, findCodex, listAllModels,
   DEFAULT_CLAUDE_MODELS, DEFAULT_GEMINI_MODELS, DEFAULT_AGY_MODELS, DEFAULT_CODEX_MODELS,
 } = require('./ai.js');
 
@@ -951,6 +951,7 @@ function registerIpc() {
       provider,
       folder: req && req.folder,
       text: String((req && req.text) || ''),
+      images: req && req.images,
       session: req && req.session,
       allowBash: !!(req && req.allowBash),
       docsRoot: DOCS_ROOT,
@@ -1051,6 +1052,7 @@ function registerIpc() {
       codexModel: typeof settings.codexModel === 'string' && !SELFTEST ? settings.codexModel : '',
       codexEffort: typeof settings.codexEffort === 'string' && !SELFTEST ? settings.codexEffort : '',
       aiModels: initialModels,
+      aiImageLimits: AI_IMAGE_LIMITS,
       aiProviders: { claude: !!findClaude(settings.claudePath), gemini: !!gem, codex: !!findCodex(settings.codexPath), geminiKind },
       platform: process.platform,
       versions: { ide: IDE_VERSION, sofiaScript: runtimeVersion(), electron: process.versions.electron, chrome: process.versions.chrome },

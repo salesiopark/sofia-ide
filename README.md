@@ -22,6 +22,7 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 - 서명하지 않은 프로그램이라 처음 실행할 때 Windows가 "PC 보호" 경고를 띄울 수 있다("추가 정보 → 실행").
 - 받은 파일은 같은 릴리스의 `SHA256SUMS.txt`로 확인할 수 있다: `certutil -hashfile sofia-ide-<버전>-win-x64.7z SHA256`.
 - AI 창은 이 PC에 설치하고 로그인한 Claude Code, Gemini CLI 또는 Codex CLI를 부른다. 이 프로그램들은 들어 있지 않다.
+- AI 입력칸에 클립보드 그림을 **Ctrl+V**로 붙여 넣거나, **＋ 그림**을 눌러 파일을 고른다. 탐색기나 IDE의 파일 목록에서 AI 창으로 끌어 놓아도 된다. PNG, JPG, WebP, GIF, BMP를 한 번에 4장까지 첨부할 수 있다(한 장당 5 MB, BMP는 PNG로 변환). 미리보기의 **×**로 뺄 수 있다. 그림만 보내면 설명을 요청한다. Gemini와 agy는 임시 파일을 읽는 도구가 필요하며, 선택한 모델이 그림 입력을 지원해야 한다.
 - 호스트(pixel, rp2040 등)는 왼쪽 활동 막대의 호스트 보기에서 고른다. [sofia-host](https://github.com/salesiopark/sofia-host) 목록에서 받을 수 있는 호스트가 보이고, **내려받아 설치**를 누른 뒤 다시 시작하면 된다. (손으로 하려면 각 호스트 저장소 [sofia-host-pixel](https://github.com/salesiopark/sofia-host-pixel/releases), [sofia-host-chaino](https://github.com/salesiopark/sofia-host-chaino/releases)의 릴리스 zip을 `%APPDATA%\Sofia Core IDE\plugins\`에 풀고 호스트 보기에서 설치한다.)
 
 ## 받아서 실행하기 (소스)
