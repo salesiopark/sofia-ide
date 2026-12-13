@@ -111,6 +111,10 @@ const LAYOUT = core.resolveLayout(SOFIA_ROOT);
 const BUNDLED = fs.existsSync(LAYOUT.astRunPy)
   ? SOFIA_ROOT : path.join(process.resourcesPath || IDE_ROOT, 'runtime');
 
+function runtimeVersion() {
+  return remote.runtimeVersion(core.resolveLayout(BUNDLED).coreRoot);
+}
+
 // ---------------------------------------------------------------- settings (the user's folder)
 
 function SETTINGS_FILE() {              // (a function declaration: the plugins are taken above, and ask for the installed ones)
@@ -519,7 +523,7 @@ async function remoteView({ refresh = false } = {}) {
     source: remoteCache.source.url,
     entries: remote.remoteEntries({
       packages: remoteCache.packages, local: FOUND.packages, builtin: BUILTIN, installDir: INSTALL_DIR,
-      runtime: remote.runtimeVersion(core.resolveLayout(BUNDLED).coreRoot),
+      runtime: runtimeVersion(),
     }),
     problems: remoteCache.problems,
     error: '',
@@ -1049,7 +1053,7 @@ function registerIpc() {
       aiModels: initialModels,
       aiProviders: { claude: !!findClaude(settings.claudePath), gemini: !!gem, codex: !!findCodex(settings.codexPath), geminiKind },
       platform: process.platform,
-      versions: { ide: IDE_VERSION, electron: process.versions.electron, chrome: process.versions.chrome },
+      versions: { ide: IDE_VERSION, sofiaScript: runtimeVersion(), electron: process.versions.electron, chrome: process.versions.chrome },
       grammar: process.env.SOFIA_IDE_GRAMMAR || settings.grammar || 'textmate',   // or 'monarch'
       // Monaco's input: Chromium's EditContext (true) or a hidden text area (false); SOFIA_IDE_EDITCONTEXT=0|1
       editContext: process.env.SOFIA_IDE_EDITCONTEXT ? process.env.SOFIA_IDE_EDITCONTEXT === '1'

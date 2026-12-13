@@ -113,6 +113,17 @@ async function run(win, { SOFIA_ROOT, BUNDLED, python: idePython, core, installD
       expect(/not open/.test(refused), `a pixel channel was not refused: ${refused}`);
     });
 
+    await check('core: Help > About shows the SofiaScript runtime version', async () => {
+      const version = require('./plugin-remote.js').runtimeVersion(LAY.coreRoot);
+      expect(version, 'the runtime version is missing');
+      await js(`document.querySelector('[data-menu="help"]').click()`);
+      await js(`document.querySelector('[data-menu-item="help.about"]').click()`);
+      const lines = await js("[...document.querySelectorAll('#modal-body > div > div')].map((el) => el.textContent)");
+      await js('ideTest.closeModal()');
+      expect(lines.includes(`SofiaScript v${version}`), `About: ${lines}`);
+      return version;
+    });
+
     await check('core: a new console project; F5 (AST) and Ctrl+F5 (C) print what the command line prints', async () => {
       const r = await js(`ideTest.createNewProject(${JSON.stringify(tmp)}, '코어 프로젝트')`);
       expect(r && !r.error, `the project was not made: ${JSON.stringify(r)}`);

@@ -2748,6 +2748,7 @@
     const box = document.createElement('div');
     const lines = [
       `Sofia IDE v${state.versions.ide || '0.1.0'}`,
+      state.versions.sofiaScript ? `SofiaScript v${state.versions.sofiaScript}` : 'SofiaScript 버전 확인 불가',
       `Electron ${state.versions.electron || '-'} · Chromium ${state.versions.chrome || '-'}`,
       `문법 색칠: ${state.grammar || '-'}`,
       `입력 방식: ${editor && editor.getOption(monaco.editor.EditorOption.editContext) ? 'EditContext' : 'textarea'}`,
