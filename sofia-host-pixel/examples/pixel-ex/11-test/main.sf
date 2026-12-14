@@ -1,0 +1,230 @@
+import pixel as px
+import rock
+
+const PAL = {
+    ['0'] = '#000000', ['1'] = '#1b2340', ['2'] = '#5a2148', ['3'] = '#1e6b3a',
+    ['4'] = '#8a5530', ['5'] = '#4b4f58', ['6'] = '#a8adb6', ['7'] = '#ffffff',
+    ['8'] = '#e53b3b', ['9'] = '#f28c28', a = '#f7d84a', b = '#7fd650',
+    c = '#4fb3f0', d = '#8064d8', e = '#f07ab4', f = '#f5c9a0',
+}
+
+func parseRows(text)
+    let rows = {}
+    for raw in text:split('\n') do
+        let line = raw:trim()
+        if len(line) > 0 then
+            let row = {}
+            for ch in line do
+                if ch == '.' then
+                    row:push(nil)
+                else
+                    row:push(PAL[ch])
+                end
+            end
+            rows:push(row)
+        end
+    end
+    return rows
+end
+
+let PLAYER_ROWS = parseRows([[
+    ......7......
+    .....7b7.....
+    .....bbb.....
+    .b..bbbbb..b.
+    bbbbbbcbabbbb
+    bbbbbbbbbbbbb
+    bb3bbbbbbb3bb
+    bb.........bb
+]])
+
+let PLAYER_BOOM_ROWS = parseRows([[
+    ..a...8...a..
+    ....9.a.9....
+    .a.8.aaa.8.a.
+    ..9.aaaaa.9..
+    .8.a97779a.8.
+    ..9.a888a.9..
+    .a..9.8.9..a.
+    ..8.......8..
+]])
+
+let INV_A = {
+    parseRows([[
+        ....aaa....
+        ...aaaaa...
+        ..aaaaaaa..
+        .aaea.aeaa.
+        .aaaaaaaaa.
+        ...a...a...
+        ..a.a.a.a..
+        .a.a...a.a.
+    ]]),
+    parseRows([[
+        ..c.....c..
+        ...c...c...
+        ..ccccccc..
+        .cc7ccc7cc.
+        ccccccccccc
+        c.ccccccc.c
+        c.c.....c.c
+        ...cc.cc...
+    ]]),
+    parseRows([[
+        ...ddddd...
+        .ddddddddd.
+        ddddddddddd
+        dddeeddeedd
+        ddddddddddd
+        ..ddd.ddd..
+        .dd..d..dd.
+        ..dd...dd..
+    ]]),
+}
+
+let INV_B = {
+    parseRows([[
+        ....aaa....
+        ...aaaaa...
+        ..aaaaaaa..
+        .aaea.aeaa.
+        .aaaaaaaaa.
+        ...a.a.a...
+        ..a.....a..
+        ...a...a...
+    ]]),
+    parseRows([[
+        ..c.....c..
+        .c.c...c.c.
+        .c.ccccc.c.
+        .cc7ccc7cc.
+        .ccccccccc.
+        ..ccccccc..
+        ...c...c...
+        ..c.....c..
+    ]]),
+    parseRows([[
+        ...ddddd...
+        .ddddddddd.
+        dddddddddd.
+        ddeeddeedd.
+        dddddddddd.
+        ...dd.dd...
+        ..dd...dd..
+        .dd.....dd.
+    ]]),
+}
+
+let UFO_ROWS = parseRows([[
+    .....888888.....
+    ...8888888888...
+    ..888888888888..
+    .88a878a878a888.
+    8888888888888888
+    ..888..88..888..
+    ...8........8...
+]])
+
+let ENEMY_BOOM_ROWS = parseRows([[
+    .a...9...a.
+    ..9..a..9..
+    ...8.a.8...
+    9a..a7a..a9
+    ...8.a.8...
+    ..9..a..9..
+    .a...9...a.
+    .....8.....
+]])
+
+let BUNKER_ROWS = parseRows([[
+    ...bbbbbbbbbbbb...
+    ..bbbbbbbbbbbbbb..
+    .bbbbbbbbbbbbbbbb.
+    bbbbbbbbbbbbbbbbbb
+    bbbbbbbbbbbbbbbbbb
+    bbbbbbbbbbbbbbbbbb
+    bbbbbbbbbbbbbbbbbb
+    bbbbbbb3333bbbbbbb
+    bbbbbb3....3bbbbbb
+    bbbbb3......3bbbbb
+    bbbbb........bbbbb
+    bbbbb........bbbbb
+]])
+
+let PSHOT_ROWS = parseRows([[
+    77
+    77
+    aa
+    aa
+    99
+]])
+
+let ESHOT_ROWS = parseRows([[
+    .9.
+    9..
+    .a.
+    ..8
+    .9.
+    9..
+]])
+
+let LIFE_ROWS = parseRows([[
+    ....7....
+    ...bbb...
+    .bbbbbbb.
+    bbbbbbbbb
+    bb.....bb
+]])
+
+func makePlayer() return px.DotMap(PLAYER_ROWS) end
+func makePlayerBoom() return px.DotMap(PLAYER_BOOM_ROWS) end
+func makeUfo() return px.DotMap(UFO_ROWS) end
+func makeEnemyBoom() return px.DotMap(ENEMY_BOOM_ROWS) end
+func makeBunker() return px.DotMap(BUNKER_ROWS) end
+func makePlayerShot() return px.DotMap(PSHOT_ROWS) end
+func makeEnemyShot() return px.DotMap(ESHOT_ROWS) end
+func makeLifeIcon() return px.DotMap(LIFE_ROWS) end
+
+
+
+-- ---- rock.sf(Shape 편집기가 내보낸 운석 모듈)로 물리 시험 ----
+-- 바닥과 양쪽 벽(static)에 운석이 떨어져 쌓인다. 마우스 왼쪽 단추를 누르면 그 자리 위에서 운석이 하나 더 떨어진다.
+const W = 160
+const H = 160
+const MAX_ROCKS = 12
+
+px.setGravity(0, 600)
+
+let WALL = '#4b4f58'
+px.Rect(W, 10, WALL).setXY(W / 2, H).setBody('static')      -- 바닥(위쪽 가장자리가 y = 155)
+px.Rect(10, H * 2, WALL).setXY(-5, H / 2).setBody('static')     -- 왼쪽 벽
+px.Rect(10, H * 2, WALL).setXY(W + 5, H / 2).setBody('static')  -- 오른쪽 벽
+
+let rocks = {}
+
+-- 운석 하나를 (x, y)에서 떨어뜨린다. 처음 속도와 도는 빠르기는 조금씩 다르게
+func dropRock(x, y)
+    let r = rock.spawn()
+    r.setXY(x, y)
+    r.setRot(math.random(0, 359))
+    r.setDx(math.random(-30, 30))
+    r.setDrot(math.random(-120, 120))
+    rocks:push(r)
+    if len(rocks) > MAX_ROCKS then
+        rocks:remove(0).remove()
+    end
+end
+
+for i = 0, 4 do
+    dropRock(20 + i * 30, -20 - i * 30)
+end
+
+px.Text('CLICK: DROP ROCK', '#ffffff').setXY(W / 2, 8)
+
+func update()
+    if px.mousePressed('left') and px.mouseX() >= 0 then
+        dropRock(px.mouseX(), -15)
+    end
+end
+
+px.run(update)

@@ -1,0 +1,6 @@
+-- 03-dotmap: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '03 점 그림'
+const BACKGROUND = '#4fb3f0'     -- 배경색

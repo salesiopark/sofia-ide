@@ -1,0 +1,1948 @@
+{
+ "version": 1,
+ "name": "sentinel",
+ "fps": 60,
+ "parts": [
+  {
+   "id": "root",
+   "type": "group",
+   "parent": null,
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "cape",
+   "type": "shape",
+   "parent": "root",
+   "x": -6,
+   "y": -29,
+   "rot": 4,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.8,
+    0.1
+   ],
+   "file": "cape.shape.json",
+   "points": [
+    [
+     6,
+     -12
+    ],
+    [
+     11,
+     -10
+    ],
+    [
+     8,
+     14
+    ],
+    [
+     -5,
+     16
+    ],
+    [
+     -12,
+     11
+    ],
+    [
+     -3,
+     -9
+    ]
+   ],
+   "color": "#9c2d3b"
+  },
+  {
+   "id": "leg_back",
+   "type": "group",
+   "parent": "root",
+   "x": 3,
+   "y": -13,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "boot_back",
+   "type": "image",
+   "parent": "leg_back",
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.12
+   ],
+   "file": "boot_back.png"
+  },
+  {
+   "id": "body_piv",
+   "type": "group",
+   "parent": "root",
+   "x": 0,
+   "y": -22,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "arm_back",
+   "type": "group",
+   "parent": "body_piv",
+   "x": 7,
+   "y": -4,
+   "rot": -26,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "lantern_arm",
+   "type": "image",
+   "parent": "arm_back",
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.2
+   ],
+   "file": "arm.png"
+  },
+  {
+   "id": "lantern",
+   "type": "sprite",
+   "parent": "arm_back",
+   "x": 1,
+   "y": 12,
+   "rot": 26,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.2
+   ],
+   "file": "lantern.png",
+   "fw": 10,
+   "fh": 12,
+   "n": 4,
+   "cols": 4,
+   "anims": [
+    {
+     "name": "flicker",
+     "frames": [
+      0,
+      1,
+      0,
+      1
+     ],
+     "time": 0.56,
+     "loops": 0
+    },
+    {
+     "name": "flare",
+     "frames": [
+      1,
+      2,
+      1,
+      2
+     ],
+     "time": 0.22,
+     "loops": 0
+    },
+    {
+     "name": "nova",
+     "frames": [
+      2,
+      3,
+      2,
+      3
+     ],
+     "time": 0.18,
+     "loops": 0
+    }
+   ],
+   "seq": "flicker"
+  },
+  {
+   "id": "torso",
+   "type": "image",
+   "parent": "body_piv",
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "torso.png"
+  },
+  {
+   "id": "furnace_core",
+   "type": "sprite",
+   "parent": "body_piv",
+   "x": 1,
+   "y": -2,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "furnace_core.png",
+   "fw": 8,
+   "fh": 8,
+   "n": 4,
+   "cols": 4,
+   "anims": [
+    {
+     "name": "smolder",
+     "frames": [
+      0,
+      1,
+      0,
+      1
+     ],
+     "time": 0.72,
+     "loops": 0
+    },
+    {
+     "name": "blaze",
+     "frames": [
+      1,
+      2,
+      1,
+      2
+     ],
+     "time": 0.24,
+     "loops": 0
+    },
+    {
+     "name": "overdrive",
+     "frames": [
+      2,
+      3,
+      2,
+      3
+     ],
+     "time": 0.2,
+     "loops": 0
+    }
+   ],
+   "seq": "smolder"
+  },
+  {
+   "id": "head_piv",
+   "type": "group",
+   "parent": "body_piv",
+   "x": 0,
+   "y": -10,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "crest",
+   "type": "shape",
+   "parent": "head_piv",
+   "x": -5,
+   "y": -11,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.85,
+    0.75
+   ],
+   "file": "crest.shape.json",
+   "points": [
+    [
+     5,
+     4
+    ],
+    [
+     2,
+     -3
+    ],
+    [
+     -5,
+     -7
+    ],
+    [
+     -12,
+     -3
+    ],
+    [
+     -14,
+     4
+    ],
+    [
+     -7,
+     2
+    ],
+    [
+     -2,
+     4
+    ],
+    [
+     2,
+     6
+    ]
+   ],
+   "color": "#f0b840"
+  },
+  {
+   "id": "helm",
+   "type": "image",
+   "parent": "head_piv",
+   "x": 1,
+   "y": -5,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.65
+   ],
+   "file": "helm.png"
+  },
+  {
+   "id": "leg_front",
+   "type": "group",
+   "parent": "root",
+   "x": -3,
+   "y": -13,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "boot_front",
+   "type": "image",
+   "parent": "leg_front",
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.12
+   ],
+   "file": "boot_front.png"
+  },
+  {
+   "id": "arm_front",
+   "type": "group",
+   "parent": "body_piv",
+   "x": -7,
+   "y": -5,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "pauldron",
+   "type": "image",
+   "parent": "arm_front",
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.2
+   ],
+   "file": "arm.png"
+  },
+  {
+   "id": "wrist",
+   "type": "group",
+   "parent": "arm_front",
+   "x": 1,
+   "y": 9,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "hammer_shaft",
+   "type": "image",
+   "parent": "wrist",
+   "x": 0,
+   "y": 0,
+   "rot": 46,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.85
+   ],
+   "file": "hammer_shaft.png"
+  },
+  {
+   "id": "hammer_head",
+   "type": "image",
+   "parent": "wrist",
+   "x": 14,
+   "y": -14,
+   "rot": 46,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "hammer_head.png"
+  },
+  {
+   "id": "hammer_arc",
+   "type": "shape",
+   "parent": "wrist",
+   "x": 11,
+   "y": -11,
+   "rot": 46,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 0.9,
+   "visible": false,
+   "anchor": [
+    0.15,
+    0.5
+   ],
+   "file": "hammer_arc.shape.json",
+   "points": [
+    [
+     -4,
+     -22
+    ],
+    [
+     11,
+     -18
+    ],
+    [
+     21,
+     -5
+    ],
+    [
+     22,
+     11
+    ],
+    [
+     12,
+     23
+    ],
+    [
+     -2,
+     26
+    ],
+    [
+     8,
+     14
+    ],
+    [
+     12,
+     2
+    ],
+    [
+     9,
+     -11
+    ]
+   ],
+   "color": "#ffb84d"
+  },
+  {
+   "id": "hammer_fx",
+   "type": "sprite",
+   "parent": "wrist",
+   "x": 15,
+   "y": -15,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": false,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "hammer_fx.png",
+   "fw": 14,
+   "fh": 14,
+   "n": 4,
+   "cols": 4,
+   "anims": [
+    {
+     "name": "ember",
+     "frames": [
+      0,
+      1,
+      3,
+      1
+     ],
+     "time": 0.28,
+     "loops": 0
+    },
+    {
+     "name": "nova",
+     "frames": [
+      0,
+      2,
+      1,
+      2
+     ],
+     "time": 0.2,
+     "loops": 0
+    }
+   ],
+   "seq": "ember"
+  }
+ ],
+ "clips": [
+  {
+   "name": "idle",
+   "length": 60,
+   "loop": true,
+   "markers": [],
+   "tracks": [
+    {
+     "part": "root",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": 0.96,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "root",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": 1.03,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "body_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -22,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": -21,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "head_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -2,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": 3,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "crest",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -4,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": 8,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "cape",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 4,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": 12,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "arm_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -34,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": -16,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "lantern",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 34,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": 16,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "arm_front",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -8,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": 4,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "wrist",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 4,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": -6,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "furnace_core",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "smolder"
+      }
+     ]
+    },
+    {
+     "part": "lantern",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "flicker"
+      }
+     ]
+    },
+    {
+     "part": "hammer_arc",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hammer_fx",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "walk",
+   "length": 32,
+   "loop": true,
+   "markers": [
+    {
+     "f": 8,
+     "name": "step_l"
+    },
+    {
+     "f": 24,
+     "name": "step_r"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "root",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 8,
+       "v": -3,
+       "ease": "in"
+      },
+      {
+       "f": 16,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 24,
+       "v": -3,
+       "ease": "in"
+      }
+     ]
+    },
+    {
+     "part": "body_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 8,
+       "ease": "inout"
+      },
+      {
+       "f": 8,
+       "v": 12,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": 8,
+       "ease": "inout"
+      },
+      {
+       "f": 24,
+       "v": 12,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "leg_front",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -32,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": 32,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "leg_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 32,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": -32,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "arm_front",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 22,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": -26,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "arm_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -48,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": -18,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "lantern",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 42,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": 12,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "cape",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 16,
+       "ease": "inout"
+      },
+      {
+       "f": 8,
+       "v": 28,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": 16,
+       "ease": "inout"
+      },
+      {
+       "f": 24,
+       "v": 28,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "furnace_core",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "smolder"
+      }
+     ]
+    },
+    {
+     "part": "lantern",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "flicker"
+      }
+     ]
+    },
+    {
+     "part": "hammer_arc",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hammer_fx",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "forge_slam",
+   "length": 38,
+   "loop": false,
+   "markers": [
+    {
+     "f": 12,
+     "name": "windup"
+    },
+    {
+     "f": 19,
+     "name": "slam_hit"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "root",
+     "prop": "x",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": -5,
+       "ease": "out"
+      },
+      {
+       "f": 19,
+       "v": 10,
+       "ease": "inout"
+      },
+      {
+       "f": 38,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "root",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": 0.92,
+       "ease": "out"
+      },
+      {
+       "f": 19,
+       "v": 1.18,
+       "ease": "inout"
+      },
+      {
+       "f": 38,
+       "v": 1
+      }
+     ]
+    },
+    {
+     "part": "root",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": 1.09,
+       "ease": "out"
+      },
+      {
+       "f": 19,
+       "v": 0.86,
+       "ease": "inout"
+      },
+      {
+       "f": 38,
+       "v": 1
+      }
+     ]
+    },
+    {
+     "part": "body_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": -24,
+       "ease": "out"
+      },
+      {
+       "f": 19,
+       "v": 24,
+       "ease": "inout"
+      },
+      {
+       "f": 27,
+       "v": 16,
+       "ease": "inout"
+      },
+      {
+       "f": 38,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "arm_front",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -8,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": -218,
+       "ease": "out"
+      },
+      {
+       "f": 19,
+       "v": -56,
+       "ease": "inout"
+      },
+      {
+       "f": 27,
+       "v": -46,
+       "ease": "inout"
+      },
+      {
+       "f": 38,
+       "v": -8
+      }
+     ]
+    },
+    {
+     "part": "wrist",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": 118,
+       "ease": "out"
+      },
+      {
+       "f": 19,
+       "v": 118,
+       "ease": "inout"
+      },
+      {
+       "f": 27,
+       "v": 110,
+       "ease": "inout"
+      },
+      {
+       "f": 38,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "arm_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -26,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": -68,
+       "ease": "out"
+      },
+      {
+       "f": 19,
+       "v": 12,
+       "ease": "inout"
+      },
+      {
+       "f": 38,
+       "v": -26
+      }
+     ]
+    },
+    {
+     "part": "lantern",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 26,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": 68,
+       "ease": "out"
+      },
+      {
+       "f": 19,
+       "v": -12,
+       "ease": "inout"
+      },
+      {
+       "f": 38,
+       "v": 26
+      }
+     ]
+    },
+    {
+     "part": "cape",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 4,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": -12,
+       "ease": "out"
+      },
+      {
+       "f": 21,
+       "v": 46,
+       "ease": "inout"
+      },
+      {
+       "f": 38,
+       "v": 4
+      }
+     ]
+    },
+    {
+     "part": "hammer_arc",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      },
+      {
+       "f": 14,
+       "v": true
+      },
+      {
+       "f": 24,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hammer_arc",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 14,
+       "v": 0.95,
+       "ease": "out"
+      },
+      {
+       "f": 19,
+       "v": 0.9,
+       "ease": "in"
+      },
+      {
+       "f": 23,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "hammer_fx",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      },
+      {
+       "f": 12,
+       "v": true
+      },
+      {
+       "f": 28,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hammer_fx",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 12,
+       "v": "ember"
+      },
+      {
+       "f": 18,
+       "v": "nova"
+      }
+     ]
+    },
+    {
+     "part": "furnace_core",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "blaze"
+      },
+      {
+       "f": 28,
+       "v": "smolder"
+      }
+     ]
+    },
+    {
+     "part": "lantern",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "flare"
+      },
+      {
+       "f": 28,
+       "v": "flicker"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "uppercut",
+   "length": 34,
+   "loop": false,
+   "markers": [
+    {
+     "f": 9,
+     "name": "scoop"
+    },
+    {
+     "f": 16,
+     "name": "launch_hit"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "root",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "in"
+      },
+      {
+       "f": 9,
+       "v": 1.16,
+       "ease": "out"
+      },
+      {
+       "f": 16,
+       "v": 0.88,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": 1
+      }
+     ]
+    },
+    {
+     "part": "root",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "in"
+      },
+      {
+       "f": 9,
+       "v": 0.84,
+       "ease": "out"
+      },
+      {
+       "f": 16,
+       "v": 1.16,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": 1
+      }
+     ]
+    },
+    {
+     "part": "root",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "linear"
+      },
+      {
+       "f": 10,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 17,
+       "v": -14,
+       "ease": "in"
+      },
+      {
+       "f": 27,
+       "v": 0,
+       "ease": "linear"
+      },
+      {
+       "f": 34,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "body_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "in"
+      },
+      {
+       "f": 9,
+       "v": 24,
+       "ease": "out"
+      },
+      {
+       "f": 16,
+       "v": -20,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "arm_front",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 10,
+       "ease": "in"
+      },
+      {
+       "f": 9,
+       "v": 28,
+       "ease": "out"
+      },
+      {
+       "f": 16,
+       "v": -158,
+       "ease": "inout"
+      },
+      {
+       "f": 25,
+       "v": -135,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": -8
+      }
+     ]
+    },
+    {
+     "part": "wrist",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 20,
+       "ease": "in"
+      },
+      {
+       "f": 9,
+       "v": 75,
+       "ease": "out"
+      },
+      {
+       "f": 16,
+       "v": 112,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "cape",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 6,
+       "ease": "out"
+      },
+      {
+       "f": 17,
+       "v": 44,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": 4
+      }
+     ]
+    },
+    {
+     "part": "hammer_arc",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      },
+      {
+       "f": 11,
+       "v": true
+      },
+      {
+       "f": 21,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hammer_arc",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 11,
+       "v": 0.9,
+       "ease": "out"
+      },
+      {
+       "f": 20,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "hammer_fx",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      },
+      {
+       "f": 10,
+       "v": true
+      },
+      {
+       "f": 24,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hammer_fx",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 10,
+       "v": "ember"
+      }
+     ]
+    },
+    {
+     "part": "furnace_core",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "blaze"
+      },
+      {
+       "f": 24,
+       "v": "smolder"
+      }
+     ]
+    },
+    {
+     "part": "lantern",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "flare"
+      },
+      {
+       "f": 24,
+       "v": "flicker"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "overcharge",
+   "length": 46,
+   "loop": false,
+   "markers": [
+    {
+     "f": 14,
+     "name": "charge_up"
+    },
+    {
+     "f": 22,
+     "name": "forge_burst"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "root",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "in"
+      },
+      {
+       "f": 14,
+       "v": 1.15,
+       "ease": "step"
+      },
+      {
+       "f": 22,
+       "v": 0.92,
+       "ease": "out"
+      },
+      {
+       "f": 34,
+       "v": 1.06,
+       "ease": "inout"
+      },
+      {
+       "f": 46,
+       "v": 1
+      }
+     ]
+    },
+    {
+     "part": "root",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "in"
+      },
+      {
+       "f": 14,
+       "v": 0.85,
+       "ease": "step"
+      },
+      {
+       "f": 22,
+       "v": 1.16,
+       "ease": "out"
+      },
+      {
+       "f": 34,
+       "v": 0.96,
+       "ease": "inout"
+      },
+      {
+       "f": 46,
+       "v": 1
+      }
+     ]
+    },
+    {
+     "part": "root",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "linear"
+      },
+      {
+       "f": 16,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 23,
+       "v": -16,
+       "ease": "in"
+      },
+      {
+       "f": 34,
+       "v": 0,
+       "ease": "linear"
+      },
+      {
+       "f": 46,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "body_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "in"
+      },
+      {
+       "f": 14,
+       "v": 14,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": -14,
+       "ease": "inout"
+      },
+      {
+       "f": 46,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "arm_front",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -8,
+       "ease": "in"
+      },
+      {
+       "f": 14,
+       "v": 18,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": -164,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": -152,
+       "ease": "inout"
+      },
+      {
+       "f": 46,
+       "v": -8
+      }
+     ]
+    },
+    {
+     "part": "wrist",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "in"
+      },
+      {
+       "f": 22,
+       "v": 118,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": 108,
+       "ease": "inout"
+      },
+      {
+       "f": 46,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "arm_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -26,
+       "ease": "in"
+      },
+      {
+       "f": 14,
+       "v": 12,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": -142,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": -130,
+       "ease": "inout"
+      },
+      {
+       "f": 46,
+       "v": -26
+      }
+     ]
+    },
+    {
+     "part": "lantern",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 26,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": 142,
+       "ease": "inout"
+      },
+      {
+       "f": 46,
+       "v": 26
+      }
+     ]
+    },
+    {
+     "part": "cape",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 4,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": 52,
+       "ease": "inout"
+      },
+      {
+       "f": 46,
+       "v": 4
+      }
+     ]
+    },
+    {
+     "part": "furnace_core",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "blaze"
+      },
+      {
+       "f": 18,
+       "v": "overdrive"
+      },
+      {
+       "f": 38,
+       "v": "smolder"
+      }
+     ]
+    },
+    {
+     "part": "lantern",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "flare"
+      },
+      {
+       "f": 18,
+       "v": "nova"
+      },
+      {
+       "f": 38,
+       "v": "flicker"
+      }
+     ]
+    },
+    {
+     "part": "hammer_arc",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hammer_fx",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      },
+      {
+       "f": 14,
+       "v": true
+      },
+      {
+       "f": 38,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hammer_fx",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 14,
+       "v": "nova"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,892 @@
+-- 19-neon-carnival: Display.wave(), flash(), blink()를 극대화한 네온 카니발 슈팅 게임 (480x320)
+-- 이 예제가 집중적으로 활용하는 기능 (규격 5.4):
+--   * wave(dict, loops):
+--       - 12개 매달린 네온 등불의 진자 흔들림(rot + y) + 내부 광채(alpha + scale)
+--       - 24개 바닥 이퀄라이저 막대의 엇갈린 박자 출렁임(addTimer + scaleY)
+--       - 해파리 떼: setDy(하강) + 그룹 wave(좌우 S자 x, rot) + 내부 몸통 wave(scaleX/scaleY 스쿼시)
+--       - getGlobalXY()로 wave가 얹힌 실제 화면 좌표 기준 정밀 충돌 판정!
+--       - 포신 발사 반동 1회 wave(y, scaleX, scaleY), 점수/하트 톡 튀기, 보스 3중 출렁임 + onEnd 연쇄 폭발
+--   * flash(color, secs, count):
+--       - 피격 시 그룹 전체 흰색 실루엣 번쩍임, 보너스 황금별 지속 번쩍임
+--       - 피버/쇼크웨이브 시 무대 등불·이퀄라이저·타이틀 40여 개 객체 일제 플래시!
+--       - 저체력 적의 붉은 경고 번쩍임, 콤보 점수 강조 번쩍임
+--   * blink(secs, count):
+--       - 플레이어 피격 무적 깜박임(blink + flash 동시 결합!)
+--       - 유령 미믹(GhostMimic)의 은신·출현 반복 깜박임
+--       - 쇼크웨이브 준비 완료 배지, 보스 격파 직전 급속 점멸, 배경 별 반짝임
+-- 조작:
+--   좌·우 / WASD 또는 마우스 : 네온 캐논 이동
+--   Z (a) 또는 왼쪽 클릭     : 네온 플라즈마 연사
+--   X (b) 또는 오른쪽 클릭   : 프리즘 쇼크웨이브 (적탄 소거 + 전체 플래시)
+--   C (x)                    : 디스코 프리즘 보스 즉시 소환!
+--   Enter (start)            : 시작 / 재시작, Esc 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- ---------------------------------------------------------------- 팔레트 & 효과음
+
+const C_CYAN = '#38bdf8'
+const C_PINK = '#f472b6'
+const C_GOLD = '#fde047'
+const C_MINT = '#4ade80'
+const C_VIOLET = '#c084fc'
+const C_RED = '#fb7185'
+const C_WHITE = '#ffffff'
+
+let NEON_COLS = {C_CYAN, C_PINK, C_GOLD, C_MINT, C_VIOLET}
+
+let sfxShoot = px.Sound('shoot.wav').setVolume(0.4)
+let sfxHit = px.Sound('hit.wav').setVolume(0.45)
+let sfxBoom = px.Sound('boom.wav').setVolume(0.55)
+let sfxFever = px.Sound('fever.wav').setVolume(0.55)
+let sfxShock = px.Sound('shock.wav').setVolume(0.55)
+
+-- ---------------------------------------------------------------- 배경 무대 ('bg' 층: 등불 12 + 이퀄라이저 24 + 별 28)
+
+let bgLanterns = {}
+let bgEqBars = {}
+
+func buildCarnivalStage()
+    -- 배경 별 28개: 절반은 blink, 절반은 wave(alpha)로 반짝임
+    for i = 0, 27 do
+        let sx = math.random(8, WIDTH - 8)
+        let sy = math.random(36, HEIGHT - 48)
+        let col = NEON_COLS[i % len(NEON_COLS)]
+        let star = px.Rect(if i % 4 == 0 then 2 else 1, if i % 4 == 0 then 2 else 1, col)
+            .setXY(sx, sy).setAlpha(0.75).setLayer('bg')
+        if i % 2 == 0 then
+            star.addTimer(0.07 * i + 0.01, func(n)
+                star.blink(0.5 + (i % 5) * 0.22, math.HUGE)
+            end)
+        else
+            star.addTimer(0.09 * i + 0.01, func(n)
+                star.wave({time = 1.1 + (i % 4) * 0.35, alpha = 0.15, scale = 1.6}, math.HUGE)
+            end)
+        end
+    end
+
+    -- 상단 전깃줄 + 매달린 12개 네온 카니발 등불 (진자 wave + 내부 광채 wave!)
+    px.Rect(WIDTH, 2, '#312e81').setXY(WIDTH / 2, 34).setLayer('bg')
+    for i = 0, 11 do
+        let lx = 22 + i * 40
+        let col = NEON_COLS[i % len(NEON_COLS)]
+        let lamp = px.Group().setXY(lx, 36).setRot(-14).setLayer('bg')
+        let cord = px.Rect(2, 10, '#4c1d95')
+        let halo = px.Circle(10, col).setAlpha(0.28)
+        let bulb = px.Circle(5, col).setLineColor(C_WHITE).setLineWidth(1)
+        lamp.add(cord, halo, bulb)
+        cord.setXY(0, 4)
+        halo.setXY(0, 12)
+        bulb.setXY(0, 12)
+
+        -- 엇갈린 진자 흔들림 (-14도 ~ +14도) + 살짝 위아래 출렁임
+        lamp.addTimer(0.11 * i + 0.01, func(n)
+            lamp.wave({time = 1.7, rot = 28, y = -3}, math.HUGE)
+        end)
+        -- 안쪽 광채는 별도 주기로 부풀고 흐려짐!
+        halo.addTimer(0.08 * i + 0.01, func(n)
+            halo.wave({time = 0.95, scale = 1.45, alpha = 0.18}, math.HUGE)
+        end)
+        bgLanterns:push(lamp)
+    end
+
+    -- 하단 무대 바닥 + 24개 네온 이퀄라이저 막대 (wave scaleY 박자 출렁임!)
+    px.Rect(WIDTH, 18, '#140c30').setXY(WIDTH / 2, HEIGHT - 9).setLayer('bg')
+    px.Rect(WIDTH, 2, '#4c1d95').setXY(WIDTH / 2, HEIGHT - 18).setLayer('bg')
+    for i = 0, 23 do
+        let bx = 10 + i * 20
+        let col = NEON_COLS[i % len(NEON_COLS)]
+        let bar = px.Rect(14, 10, col).setXY(bx, HEIGHT - 12).setAlpha(0.42).setLayer('bg')
+        bar.addTimer(0.06 * i + 0.01, func(n)
+            bar.wave({time = 0.62 + (i % 4) * 0.14, scaleY = 2.9, y = -8}, math.HUGE)
+        end)
+        bgEqBars:push(bar)
+    end
+end
+
+func flashAllStage(col, secs, cnt)
+    for l in bgLanterns do
+        l.flash(col, secs, cnt)
+    end
+    for b in bgEqBars do
+        b.flash(col, secs, cnt)
+    end
+end
+
+-- ---------------------------------------------------------------- 픽셀 도트 아트 (하트, 플레이어, 보스 눈)
+
+const H_P = '#fb7185'
+const H_L = '#fecdd3'
+let HEART_ART = {
+    {nil, H_P, H_P, nil, H_P, H_P, nil},
+    {H_P, H_L, H_P, H_P, H_P, H_P, H_P},
+    {H_P, H_P, H_P, H_P, H_P, H_P, H_P},
+    {nil, H_P, H_P, H_P, H_P, H_P, nil},
+    {nil, nil, H_P, H_P, H_P, nil, nil},
+    {nil, nil, nil, H_P, nil, nil, nil},
+}
+
+-- ---------------------------------------------------------------- 게임 상태
+
+let state = 'title' -- 'title' | 'play' | 'gameover'
+let score = 0
+let highScore = 0
+let combo = 0
+let comboTimer = 0
+let hp = 4
+let maxHp = 4
+let shockCharge = 100
+let invulnTimer = 0
+let fireCd = 0
+let spawnTimer = 0
+let starTimer = 5.0
+let bossSummoned = false
+let bossDefeatedCount = 0
+let lastMx = -1
+
+-- 플레이어 그룹
+let playerGroup = nil
+let playerBarrel = nil
+let playerCore = nil
+let playerX = WIDTH / 2
+const PLAYER_Y = HEIGHT - 34
+
+-- 동적 엔티티 목록
+let shots = {}
+let enemies = {}
+let enemyBullets = {}
+let boss = nil
+
+-- HUD ('ui' 층)
+let scoreTxt = nil
+let comboTxt = nil
+let shockTxt = nil
+let shockReadyBlinking = false
+let heartIcons = {}
+let bossBarGroup = nil
+let bossBarFill = nil
+let bannerTxt = nil
+let titleGroup = nil
+let titleLetters = {}
+let overGroup = nil
+let overScoreTxt = nil
+
+-- ---------------------------------------------------------------- 이펙트 유틸
+
+func showBanner(msg, col)
+    bannerTxt.setText(msg).setColor(col).setAlpha(1)
+    bannerTxt.stopShift()
+    bannerTxt.wave({time = 0.28, scale = 1.35}, 2).flash(C_WHITE, 0.1, 2)
+    bannerTxt.shift({{time = 1.3, alpha = 1}, {time = 0.4, alpha = 0}})
+end
+
+func popupScore(x, y, txt, col)
+    let t = px.Text(txt, col).setXY(x, y).setScale(1.4)
+    t.flash(C_WHITE, 0.08, 2).wave({time = 0.2, scale = 1.4})
+    t.shift({time = 0.55, y = y - 28, alpha = 0, onEnd = func(o, n) o.remove() end})
+end
+
+func spawnNeonBurst(x, y, col, big)
+    let r0 = if big then 8 else 5
+    let ring = px.Circle(r0, nil).setXY(x, y).setLineColor(col).setLineWidth(2)
+    ring.flash(C_WHITE, 0.07, 2)
+    ring.shift({time = if big then 0.36 else 0.24, scale = if big then 5.2 else 3.4, alpha = 0,
+                onEnd = func(o, n) o.remove() end})
+
+    let cnt = if big then 14 else 7
+    for _ = 1, cnt do
+        let ang = math.random(0, 359)
+        let spd = math.random(45, if big then 190 else 125)
+        let p = px.Rect(3, 3, col).setXY(x, y)
+            .setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd)
+            .setDrot(math.random(-360, 360)).setDalpha(-2.6)
+        p.flash(C_WHITE, 0.06, 2).removeAfter(0.38)
+    end
+end
+
+-- ---------------------------------------------------------------- HUD 갱신
+
+func updateHud()
+    scoreTxt.setText('SCORE {score}')
+    if combo >= 2 then
+        comboTxt.setText('{combo}x COMBO!').show()
+    else
+        comboTxt.hide()
+    end
+
+    for i = 0, maxHp - 1 do
+        let h = heartIcons[i]
+        if i < hp then
+            h.show()
+            h.stopBlink()
+            if hp == 1 then
+                -- 체력 1일 때 위험 경고: 빠른 두근거림 + 깜박임!
+                h.wave({time = 0.32, scale = 1.45}, math.HUGE).blink(0.28, math.HUGE)
+            else
+                h.wave({time = 0.85, scale = 1.22}, math.HUGE)
+            end
+        else
+            h.stopWave().stopBlink().hide()
+        end
+    end
+
+    if shockCharge >= 100 then
+        shockTxt.setText('[X] SHOCK READY!').setColor(C_CYAN)
+        if not shockReadyBlinking then
+            shockReadyBlinking = true
+            shockTxt.blink(0.36, math.HUGE).wave({time = 0.5, scale = 1.15}, math.HUGE)
+        end
+    else
+        let pct = math.floor(shockCharge)
+        shockTxt.setText('SHOCK {pct}%').setColor('#94a3b8')
+        if shockReadyBlinking then
+            shockReadyBlinking = false
+            shockTxt.stopBlink().stopWave()
+        end
+    end
+
+    if boss ~= nil and boss.alive then
+        bossBarGroup.show()
+        let r = math.clamp(boss.hp / boss.maxHp, 0, 1)
+        bossBarFill.setScaleX(math.max(0.001, r)).setX(-86 + 86 * r)
+    else
+        bossBarGroup.hide()
+    end
+end
+
+func addScore(pts, x, y, col)
+    combo += 1
+    comboTimer = 2.4
+    let mult = math.min(5, 1 + math.floor(combo / 4))
+    let gain = pts * mult
+    score += gain
+    if score > highScore then highScore = score end
+    shockCharge = math.min(100, shockCharge + 6)
+    popupScore(x, y, '+{gain}', col)
+    scoreTxt.flash(C_GOLD, 0.08, 2).wave({time = 0.16, scale = 1.25})
+    if combo >= 2 then
+        comboTxt.flash(C_WHITE, 0.08, 2).wave({time = 0.18, scale = 1.35})
+    end
+    updateHud()
+end
+
+-- ---------------------------------------------------------------- 적 생성 (모두 wave + flash + blink 적극 활용!)
+
+-- 1) 네온 해파리: setDy 하강 + 그룹 S자 wave + 내부 몸통 스쿼시 wave!
+func spawnJelly()
+    let col = NEON_COLS[math.random(0, len(NEON_COLS) - 1)]
+    let x = math.random(58, WIDTH - 102)
+    let g = px.Group().setXY(x, 42).setDy(28 + bossDefeatedCount * 6)
+
+    let bell = px.Group()
+    let dome = px.Circle(11, col).setLineColor(C_WHITE).setLineWidth(1)
+    let eyeL = px.Rect(3, 3, '#09061a')
+    let eyeR = px.Rect(3, 3, '#09061a')
+    bell.add(dome, eyeL, eyeR)
+    eyeL.setXY(-4, -1)
+    eyeR.setXY(4, -1)
+
+    let t1 = px.Rect(2, 10, col)
+    let t2 = px.Rect(2, 12, col)
+    let t3 = px.Rect(2, 10, col)
+    g.add(t1, t2, t3, bell)
+    t1.setXY(-6, 12)
+    t2.setXY(0, 14)
+    t3.setXY(6, 12)
+
+    -- 그룹 전체가 좌우 S자 + 살짝 기울기 출렁임
+    g.setRot(-10).wave({time = 1.5, x = 44, rot = 20}, math.HUGE)
+    -- 내부 갓은 별도 주기로 스쿼시/스트레치 (서로 다른 주기 결합!)
+    bell.wave({time = 0.55, scaleX = 1.24, scaleY = 0.82}, math.HUGE)
+    -- 촉수 3개도 엇갈려 흔들림!
+    t1.wave({time = 0.45, rot = 24}, math.HUGE)
+    t2.addTimer(0.12, func(n) t2.wave({time = 0.45, rot = -24}, math.HUGE) end)
+    t3.addTimer(0.24, func(n) t3.wave({time = 0.45, rot = 24}, math.HUGE) end)
+
+    enemies:push({
+        kind = 'jelly', g = g, col = col, hp = 2, rad = 14,
+        pts = 60, fireT = math.random(12, 24) / 10, lowWarn = false, alive = true,
+    })
+end
+
+-- 2) 프리즘 스피너: shift 대각선 경로 + wave 맥동 동시 결합!
+func spawnPrism()
+    let col = C_VIOLET
+    let fromLeft = math.random(0, 1) == 0
+    let sx = if fromLeft then 24 else WIDTH - 24
+    let ex = if fromLeft then WIDTH - 24 else 24
+    let sy = math.random(66, 130)
+
+    let g = px.Group().setXY(sx, sy).setDrot(140)
+    let sq1 = px.Rect(18, 18, nil).setLineColor(col).setLineWidth(2)
+    let sq2 = px.Rect(12, 12, C_PINK).setLineColor(C_WHITE).setLineWidth(1)
+    g.add(sq1, sq2)
+    sq2.setRot(45)
+
+    -- shift 이동 경로 위에 wave(y, scale)를 얹는다!
+    g.shift({{time = 3.6, x = ex, y = sy + 55}, {time = 3.6, x = sx, y = sy + 110}}, math.HUGE)
+    g.wave({time = 0.65, y = -12, scale = 1.28}, math.HUGE)
+
+    enemies:push({
+        kind = 'prism', g = g, col = col, hp = 3, rad = 14,
+        pts = 100, fireT = 1.3, lowWarn = false, alive = true,
+    })
+end
+
+-- 3) 유령 미믹: blink로 은신/출현 + wave로 둥둥 떠다님!
+func spawnMimic()
+    let x = math.random(54, WIDTH - 54)
+    let g = px.Group().setXY(x, 48).setDy(22)
+    let body = px.Circle(10, C_CYAN).setAlpha(0.85)
+    let skirt = px.Rect(20, 10, C_CYAN).setAlpha(0.85)
+    let e1 = px.Circle(2, C_WHITE)
+    let e2 = px.Circle(2, C_WHITE)
+    g.add(body, skirt, e1, e2)
+    skirt.setXY(0, 6)
+    e1.setXY(-4, -1)
+    e2.setXY(4, -1)
+
+    g.wave({time = 1.1, y = -10, scaleX = 1.18, scaleY = 0.88}, math.HUGE)
+    g.blink(0.75, math.HUGE) -- 깜박이며 다가오는 카니발 유령!
+
+    enemies:push({
+        kind = 'mimic', g = g, col = C_CYAN, hp = 2, rad = 13,
+        pts = 90, fireT = 1.8, lowWarn = false, alive = true,
+    })
+end
+
+-- 4) 황금 피버 별: 고속 횡단 + wave(y, scale) + 지속 flash! (맞히면 무대 전체 피버 플래시!)
+func spawnGoldenStar()
+    let fromLeft = math.random(0, 1) == 0
+    let sx = if fromLeft then -14 else WIDTH + 14
+    let g = px.Group().setXY(sx, 78).setDx(if fromLeft then 92 else -92).setDrot(180)
+    let a = px.Rect(14, 14, C_GOLD)
+    let b = px.Rect(14, 14, C_GOLD)
+    g.add(a, b)
+    b.setRot(45)
+
+    g.wave({time = 0.45, y = -16, scale = 1.3}, math.HUGE)
+    g.flash(C_WHITE, 0.22, math.HUGE)
+
+    enemies:push({
+        kind = 'star', g = g, col = C_GOLD, hp = 1, rad = 14,
+        pts = 250, fireT = 99, lowWarn = false, alive = true,
+    })
+end
+
+-- ---------------------------------------------------------------- 디스코 프리즘 보스 (다중 계층 wave + 그룹 flash + onEnd 연쇄폭발!)
+
+func spawnBoss()
+    if boss ~= nil then return end
+    bossSummoned = true
+    let g = px.Group().setXY(110, 96)
+
+    -- 외곽 회전 오라
+    let aura = px.Circle(34, nil).setLineColor(C_VIOLET).setLineWidth(2).setAlpha(0.75)
+    -- 좌우 날개 터렛 (진자 wave!)
+    let wingL = px.Rect(22, 14, C_PINK).setLineColor(C_WHITE).setLineWidth(1)
+    let wingR = px.Rect(22, 14, C_PINK).setLineColor(C_WHITE).setLineWidth(1)
+    -- 본체 다이아몬드
+    let body1 = px.Rect(38, 38, '#3b0764').setLineColor(C_CYAN).setLineWidth(2)
+    let body2 = px.Rect(30, 30, '#4c1d95').setLineColor(C_GOLD).setLineWidth(2)
+    -- 중앙 맥동 코어
+    let core = px.Circle(10, C_GOLD).setLineColor(C_WHITE).setLineWidth(1)
+
+    g.add(aura, wingL, wingR, body1, body2, core)
+    wingL.setXY(-34, 0).setRot(-20)
+    wingR.setXY(34, 0).setRot(20)
+    body2.setRot(45)
+
+    -- 본체 전체가 화면 좌우(110..370)로 넓게 출렁이며 유영!
+    g.wave({time = 3.2, x = 260, y = -14}, math.HUGE)
+    -- 각 부위가 제각각 다른 주기의 wave를 가짐!
+    aura.wave({time = 0.9, scale = 1.25, alpha = 0.3}, math.HUGE)
+    wingL.wave({time = 0.85, rot = 40}, math.HUGE)
+    wingR.wave({time = 0.85, rot = -40}, math.HUGE)
+    core.wave({time = 0.45, scale = 1.38}, math.HUGE)
+
+    let maxH = 36 + bossDefeatedCount * 14
+    boss = {
+        g = g, core = core, hp = maxH, maxHp = maxH,
+        atkT = 1.2, pattern = 0, alive = true, dying = false,
+    }
+
+    sfxFever.play()
+    flashAllStage(C_PINK, 0.14, 4)
+    showBanner('WARNING: DISCO PRISM BOSS!', C_PINK)
+    updateHud()
+end
+
+func defeatBoss()
+    if boss == nil or boss.dying then return end
+    boss.alive = false
+    boss.dying = true
+    bossDefeatedCount += 1
+
+    -- 격파 연출: 격렬한 flash + blink + 흔들림 wave, 끝날 때 onEnd로 대폭발!
+    let bg = boss.g
+    let pos = bg.getGlobalXY()
+    bg.setXY(pos.x, pos.y)
+    bg.flash(C_GOLD, 0.08, 12).blink(0.11, 9)
+        .wave({
+            time = 0.09, x = 8, scale = 1.35,
+            onEnd = func(o)
+                let p = o.getGlobalXY()
+                spawnNeonBurst(p.x, p.y, C_GOLD, true)
+                spawnNeonBurst(p.x - 18, p.y - 10, C_PINK, true)
+                spawnNeonBurst(p.x + 18, p.y + 10, C_CYAN, true)
+                sfxBoom.play()
+                sfxFever.play()
+                flashAllStage(C_GOLD, 0.12, 5)
+                addScore(1000, p.x, p.y, C_GOLD)
+                showBanner('BOSS CLEAR! FEVER +1000!', C_GOLD)
+                o.remove()
+                boss = nil
+                bossSummoned = false
+                updateHud()
+            end,
+        }, 9)
+
+    for eb in enemyBullets do eb.o.remove() end
+    enemyBullets = {}
+    sfxBoom.play()
+    updateHud()
+end
+
+-- ---------------------------------------------------------------- 무기 & 쇼크웨이브 & 피해
+
+func firePlayerShot()
+    -- 포신 발사 반동: 1회성 wave(y, scaleX, scaleY)로 튕겼다 제자리 복귀!
+    playerBarrel.wave({time = 0.13, y = 5, scaleX = 1.32, scaleY = 0.72})
+    playerCore.flash(C_WHITE, 0.08)
+
+    let muzzle = px.Circle(5, C_CYAN).setXY(playerX, PLAYER_Y - 18)
+    muzzle.flash(C_WHITE, 0.07).wave({time = 0.12, scale = 2.0, alpha = 0.1, onEnd = func(o) o.remove() end})
+
+    let col = if combo >= 8 then C_GOLD else C_CYAN
+    let b = px.Rect(4, 12, col).setXY(playerX, PLAYER_Y - 18).setDy(-370)
+    b.setLineColor(C_WHITE).setLineWidth(1).wave({time = 0.14, scaleX = 1.45}, math.HUGE)
+    shots:push({o = b, alive = true})
+    sfxShoot.play()
+end
+
+func triggerShockwave()
+    if shockCharge < 100 then return end
+    shockCharge = 0
+    sfxShock.play()
+
+    -- 플레이어 & 무대 40개 객체 일제 시안 플래시!
+    playerGroup.flash(C_CYAN, 0.1, 4).wave({time = 0.22, scale = 1.4})
+    flashAllStage(C_CYAN, 0.12, 3)
+    showBanner('PRISM SHOCKWAVE!', C_CYAN)
+
+    let ring = px.Circle(16, nil).setXY(playerX, PLAYER_Y).setLineColor(C_CYAN).setLineWidth(3)
+    ring.flash(C_WHITE, 0.08, 3)
+    ring.shift({time = 0.45, scale = 18, alpha = 0, onEnd = func(o, n) o.remove() end})
+
+    -- 적탄 전부 소거
+    for eb in enemyBullets do
+        let p = eb.o.getGlobalXY()
+        spawnNeonBurst(p.x, p.y, C_CYAN, false)
+        eb.o.remove()
+    end
+    enemyBullets = {}
+
+    -- 모든 적에게 광역 1 데미지 + 흰색 플래시 + 흔들림 wave!
+    for e in enemies do
+        if e.alive then
+            e.hp -= 1
+            e.g.flash(C_WHITE, 0.09, 3)
+            if e.hp <= 0 then
+                let p = e.g.getGlobalXY()
+                e.alive = false
+                e.g.remove()
+                spawnNeonBurst(p.x, p.y, e.col, false)
+                addScore(e.pts, p.x, p.y, e.col)
+            end
+        end
+    end
+
+    if boss ~= nil and boss.alive then
+        boss.hp -= 4
+        boss.g.flash(C_CYAN, 0.09, 4)
+        if boss.hp <= 0 then
+            defeatBoss()
+        end
+    end
+    updateHud()
+end
+
+func damagePlayer()
+    if invulnTimer > 0 or state ~= 'play' then return end
+    hp -= 1
+    combo = 0
+    invulnTimer = 1.4
+    sfxBoom.play()
+    flashAllStage(C_RED, 0.12, 3)
+
+    -- 무적 깜박임(blink) + 피격 붉은 번쩍임(flash) + 흔들림(wave) 3종 동시 적용!
+    playerGroup.blink(0.11, 12).flash(C_RED, 0.1, 3).wave({time = 0.07, x = 6}, 4)
+    spawnNeonBurst(playerX, PLAYER_Y, C_RED, true)
+    updateHud()
+
+    if hp <= 0 then
+        state = 'gameover'
+        playerGroup.stopBlink().stopFlash().stopWave().hide()
+        overScoreTxt.setText('FINAL SCORE: {score}  (HI {highScore})')
+        overGroup.show()
+        overGroup.wave({time = 0.25, scale = 1.12})
+    end
+end
+
+func fireEnemyBullet(x, y, vx, vy, col)
+    let b = px.Circle(4, col).setXY(x, y).setDx(vx).setDy(vy)
+        .setLineColor(C_WHITE).setLineWidth(1)
+    b.flash(C_WHITE, 0.22, math.HUGE).wave({time = 0.3, scale = 1.25}, math.HUGE)
+    enemyBullets:push({o = b, alive = true})
+end
+
+-- ---------------------------------------------------------------- 시작 / 초기화
+
+func clearEntities()
+    for s in shots do s.o.remove() end
+    shots = {}
+    for e in enemies do e.g.remove() end
+    enemies = {}
+    for b in enemyBullets do b.o.remove() end
+    enemyBullets = {}
+    if boss ~= nil then
+        boss.g.remove()
+        boss = nil
+    end
+end
+
+func startGame()
+    clearEntities()
+    state = 'play'
+    score = 0
+    combo = 0
+    comboTimer = 0
+    hp = maxHp
+    shockCharge = 100
+    invulnTimer = 0
+    fireCd = 0
+    spawnTimer = 0.4
+    starTimer = 6.0
+    bossSummoned = false
+    bossDefeatedCount = 0
+
+    playerX = WIDTH / 2
+    playerGroup.setXY(playerX, PLAYER_Y).stopBlink().stopFlash().stopWave().show()
+    titleGroup.hide()
+    overGroup.hide()
+
+    sfxFever.play()
+    flashAllStage(C_GOLD, 0.12, 2)
+    showBanner('SHOWTIME! WAVE / FLASH / BLINK!', C_GOLD)
+    updateHud()
+end
+
+-- ---------------------------------------------------------------- 매 프레임 업데이트
+
+func update(dt)
+    if dt > 0.05 then dt = 0.05 end
+
+    if state == 'title' then
+        if px.pressed('a') or px.pressed('start') or px.mousePressed('left') then
+            startGame()
+        end
+        return
+    end
+
+    if state == 'gameover' then
+        if px.pressed('a') or px.pressed('start') or px.mousePressed('left') then
+            startGame()
+        end
+        return
+    end
+
+    -- 타이머 갱신
+    if invulnTimer > 0 then invulnTimer = math.max(0, invulnTimer - dt) end
+    if fireCd > 0 then fireCd = math.max(0, fireCd - dt) end
+    if comboTimer > 0 then
+        comboTimer -= dt
+        if comboTimer <= 0 then
+            combo = 0
+            updateHud()
+        end
+    end
+
+    -- 플레이어 이동 (키보드 + 마우스)
+    let move = 0
+    if px.down('left') then move -= 1 end
+    if px.down('right') then move += 1 end
+    if move ~= 0 then
+        playerX += move * 220 * dt
+    end
+    let mx = px.mouseX()
+    if mx >= 0 and mx ~= lastMx then
+        lastMx = mx
+        playerX = mx
+    end
+    playerX = math.clamp(playerX, 24, WIDTH - 24)
+    playerGroup.setX(playerX)
+
+    -- 발사 / 쇼크웨이브 / 보스 소환(C)
+    if (px.down('a') or px.mouseDown('left')) and fireCd <= 0 then
+        firePlayerShot()
+        fireCd = 0.14
+    end
+    if px.pressed('b') or px.mousePressed('right') then
+        triggerShockwave()
+    end
+    if px.pressed('x') and boss == nil then
+        spawnBoss()
+    end
+
+    -- 웨이브 적 & 보너스 별 스폰
+    spawnTimer -= dt
+    if spawnTimer <= 0 and len(enemies) < 12 then
+        spawnTimer = math.max(0.55, 1.15 - bossDefeatedCount * 0.1)
+        let r = math.random(0, 9)
+        if r <= 4 then
+            spawnJelly()
+        elseif r <= 7 then
+            spawnPrism()
+        else
+            spawnMimic()
+        end
+    end
+
+    starTimer -= dt
+    if starTimer <= 0 then
+        starTimer = 9.0
+        spawnGoldenStar()
+    end
+
+    if not bossSummoned and boss == nil and score >= 600 + bossDefeatedCount * 1400 then
+        spawnBoss()
+    end
+
+    -- 플레이어 탄환 + getGlobalXY() 기반 정밀 충돌!
+    let curShots = shots
+    shots = {}
+    for s in curShots do
+        let sp = s.o.getGlobalXY()
+        if sp.y < 24 then
+            s.alive = false
+        end
+
+        if s.alive then
+            for e in enemies do
+                if e.alive then
+                    -- 핵심: wave()가 얹힌 실제 화면 좌표(getGlobalXY)로 판정!
+                    let ep = e.g.getGlobalXY()
+                    if math.abs(sp.x - ep.x) < e.rad + 4 and math.abs(sp.y - ep.y) < e.rad + 6 then
+                        s.alive = false
+                        e.hp -= 1
+                        sfxHit.play()
+                        if e.hp <= 0 then
+                            e.alive = false
+                            e.g.remove()
+                            sfxBoom.play()
+                            spawnNeonBurst(ep.x, ep.y, e.col, e.kind == 'star')
+                            addScore(e.pts, ep.x, ep.y, e.col)
+                            if e.kind == 'star' then
+                                sfxFever.play()
+                                shockCharge = 100
+                                flashAllStage(C_GOLD, 0.11, 4)
+                                showBanner('GOLDEN FEVER! SHOCK FULL!', C_GOLD)
+                                updateHud()
+                            end
+                        else
+                            -- 피격 시 흰색 실루엣 flash + 흔들림!
+                            e.g.flash(C_WHITE, 0.08, 2)
+                            if e.hp == 1 and not e.lowWarn then
+                                e.lowWarn = true
+                                e.g.flash(C_RED, 0.18, math.HUGE)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        if s.alive and boss ~= nil and boss.alive then
+            let bp = boss.g.getGlobalXY()
+            if math.abs(sp.x - bp.x) < 36 and math.abs(sp.y - bp.y) < 32 then
+                s.alive = false
+                boss.hp -= 1
+                sfxHit.play()
+                -- 그룹 전체 flash (안의 모든 부품이 일제히 흰색 실루엣으로!)
+                boss.g.flash(C_WHITE, 0.07, 2)
+                boss.core.wave({time = 0.14, scale = 1.65})
+                spawnNeonBurst(sp.x, sp.y, C_GOLD, false)
+                if boss.hp <= 0 then
+                    defeatBoss()
+                else
+                    updateHud()
+                end
+            end
+        end
+
+        if s.alive then
+            shots:push(s)
+        else
+            s.o.remove()
+        end
+    end
+
+    -- 적 행동 & 사격
+    let curEnemies = enemies
+    enemies = {}
+    for e in curEnemies do
+        if e.alive then
+            let ep = e.g.getGlobalXY()
+            if ep.y > HEIGHT + 24 or ep.x < -40 or ep.x > WIDTH + 40 then
+                e.alive = false
+                e.g.remove()
+            else
+                if e.kind ~= 'star' then
+                    e.fireT -= dt
+                    if e.fireT <= 0 then
+                        e.fireT = 2.0 + math.random(0, 10) / 10
+                        let ang = math.atan(PLAYER_Y - ep.y, playerX - ep.x)
+                        fireEnemyBullet(ep.x, ep.y + 8, math.cos(ang) * 125, math.sin(ang) * 125, e.col)
+                    end
+                end
+                if math.abs(ep.x - playerX) < e.rad + 10 and math.abs(ep.y - PLAYER_Y) < e.rad + 10 then
+                    damagePlayer()
+                end
+                enemies:push(e)
+            end
+        end
+    end
+
+    -- 보스 패턴 공격
+    if boss ~= nil and boss.alive then
+        boss.atkT -= dt
+        if boss.atkT <= 0 then
+            let bp = boss.g.getGlobalXY()
+            boss.atkT = 1.35
+            boss.pattern = (boss.pattern + 1) % 2
+            boss.core.flash(C_PINK, 0.1, 2)
+            if boss.pattern == 0 then
+                -- 5발 부채꼴
+                for off = -2, 2 do
+                    let a = 90 + off * 18
+                    fireEnemyBullet(bp.x, bp.y + 16, math.cos(a) * 135, math.sin(a) * 135, C_PINK)
+                end
+            else
+                -- 좌우 날개 조준탄
+                let a1 = math.atan(PLAYER_Y - bp.y, playerX - (bp.x - 32))
+                let a2 = math.atan(PLAYER_Y - bp.y, playerX - (bp.x + 32))
+                fireEnemyBullet(bp.x - 32, bp.y + 8, math.cos(a1) * 155, math.sin(a1) * 155, C_GOLD)
+                fireEnemyBullet(bp.x + 32, bp.y + 8, math.cos(a2) * 155, math.sin(a2) * 155, C_GOLD)
+            end
+        end
+    end
+
+    -- 적탄 업데이트
+    let curEb = enemyBullets
+    enemyBullets = {}
+    for eb in curEb do
+        let p = eb.o.getGlobalXY()
+        if p.y > HEIGHT + 10 or p.y < 10 or p.x < -10 or p.x > WIDTH + 10 then
+            eb.alive = false
+        elseif math.abs(p.x - playerX) < 11 and math.abs(p.y - PLAYER_Y) < 11 then
+            eb.alive = false
+            damagePlayer()
+        end
+        if eb.alive then
+            enemyBullets:push(eb)
+        else
+            eb.o.remove()
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 초기화
+
+func main()
+    buildCarnivalStage()
+
+    -- 플레이어 네온 캐논 (그룹 + 반동 포신 + 맥동 코어)
+    playerGroup = px.Group().setXY(WIDTH / 2, PLAYER_Y).hide()
+    let base = px.Rect(28, 10, '#1e1b4b').setLineColor(C_CYAN).setLineWidth(2)
+    let wingL = px.Rect(8, 8, C_PINK)
+    let wingR = px.Rect(8, 8, C_PINK)
+    playerBarrel = px.Rect(8, 16, C_CYAN).setLineColor(C_WHITE).setLineWidth(1)
+    playerCore = px.Circle(4, C_GOLD)
+    playerGroup.add(playerBarrel, base, wingL, wingR, playerCore)
+    playerBarrel.setXY(0, -10)
+    wingL.setXY(-14, 2)
+    wingR.setXY(14, 2)
+    playerCore.wave({time = 0.6, scale = 1.35}, math.HUGE)
+
+    -- 상단 HUD ('ui' 층)
+    px.Rect(WIDTH, 26, '#0b0820').setXY(WIDTH / 2, 13).setAlpha(0.88).setLayer('ui')
+    px.Rect(WIDTH, 1, '#4c1d95').setXY(WIDTH / 2, 26).setLayer('ui')
+
+    scoreTxt = px.Text('SCORE 0', C_WHITE).setXY(62, 13).setScale(1.3).setLayer('ui')
+    comboTxt = px.Text('', C_GOLD).setXY(174, 13).setScale(1.2).setLayer('ui').hide()
+    shockTxt = px.Text('[X] SHOCK READY!', C_CYAN).setXY(292, 13).setLayer('ui')
+
+    -- 하트 4개 (각자 약간 엇갈린 두근거림 wave!)
+    for i = 0, maxHp - 1 do
+        let h = px.DotMap(HEART_ART).setScale(2).setXY(404 + i * 18, 13).setLayer('ui')
+        h.addTimer(0.14 * i + 0.01, func(n) h.wave({time = 0.85, scale = 1.22}, math.HUGE) end)
+        heartIcons:push(h)
+    end
+
+    -- 보스 체력바 ('ui' 층: 상단 등불 아래 깔끔한 위치)
+    bossBarGroup = px.Group().setXY(WIDTH / 2, 72).setLayer('ui').hide()
+    let bTxt = px.Text('DISCO PRISM BOSS', C_PINK)
+    let bBg = px.Rect(176, 8, '#1f1038').setLineColor(C_PINK).setLineWidth(1)
+    bossBarFill = px.Rect(172, 6, C_PINK)
+    bossBarGroup.add(bTxt, bBg, bossBarFill)
+    bTxt.setXY(0, -10)
+    bBg.setXY(0, 2)
+    bossBarFill.setXY(0, 2)
+
+    bannerTxt = px.Text('', C_GOLD).setXY(WIDTH / 2, 94).setScale(1.4).setAlpha(0).setLayer('ui')
+
+    -- 타이틀 오버레이 (물결치는 네온 글자 + 깜박이는 시작 안내!)
+    titleGroup = px.Group().setXY(WIDTH / 2, HEIGHT / 2 + 6).setLayer('ui')
+    let tCard = px.Rect(384, 186, '#0d0924').setLineColor(C_PINK).setLineWidth(2).setAlpha(0.92)
+    titleGroup.add(tCard)
+
+    let titleStr = 'NEON  CARNIVAL'
+    for i = 0, len(titleStr) - 1 do
+        let ch = px.Text(titleStr:slice(i, i + 1), NEON_COLS[i % len(NEON_COLS)]).setScale(3)
+        titleGroup.add(ch)
+        ch.setXY(-len(titleStr) * 6 + i * 12 + 6, -54)
+        ch.addTimer(0.07 * i + 0.01, func(n)
+            ch.wave({time = 1.0, y = -8, scale = 1.18}, math.HUGE)
+        end)
+        titleLetters:push(ch)
+    end
+
+    let tSub = px.Text('WAVE()  +  FLASH()  +  BLINK()  ARCADE', C_GOLD)
+    let tC1 = px.Text('ARROWS / MOUSE : MOVE    Z / CLICK : FIRE', '#e2e8f0')
+    let tC2 = px.Text('X / R-CLICK : SHOCKWAVE    C : SUMMON BOSS', C_CYAN)
+    let tGo = px.Text('PRESS Z OR CLICK TO PLAY!', C_MINT).setScale(1.4)
+    titleGroup.add(tSub, tC1, tC2, tGo)
+    tSub.setXY(0, -18).setScale(1.2)
+    tC1.setXY(0, 14)
+    tC2.setXY(0, 34)
+    tGo.setXY(0, 66).blink(0.55, math.HUGE).wave({time = 0.9, scale = 1.12}, math.HUGE)
+
+    -- 게임 오버 오버레이
+    overGroup = px.Group().setXY(WIDTH / 2, HEIGHT / 2).setLayer('ui').hide()
+    let oCard = px.Rect(320, 124, '#14081c').setLineColor(C_RED).setLineWidth(2).setAlpha(0.94)
+    let oTitle = px.Text('GAME OVER', C_RED).setScale(2.8)
+    overScoreTxt = px.Text('', C_GOLD).setScale(1.25)
+    let oRetry = px.Text('PRESS Z OR CLICK TO RETRY', C_MINT).setScale(1.2)
+    overGroup.add(oCard, oTitle, overScoreTxt, oRetry)
+    oTitle.setXY(0, -30).flash(C_WHITE, 0.35, math.HUGE)
+    overScoreTxt.setXY(0, 8)
+    oRetry.setXY(0, 38).blink(0.5, math.HUGE)
+
+    px.run(update)
+end

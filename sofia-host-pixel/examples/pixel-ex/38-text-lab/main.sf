@@ -1,0 +1,148 @@
+-- 38-text-lab: 글자의 글꼴·크기·줄 간격 (규격 6.5)
+-- 조작: -/+ 버튼으로 크기와 줄 간격 바꾸기, 대화 상자를 누르면 다음 말, Esc 끝내기
+-- 보여 주는 것:
+--   1. 글꼴: 내장 'basic'(ASCII 3×5점), 내장 'galmuri'(현대 한글 11,172자, Galmuri11), 글꼴 파일
+--   2. 크기: 내장 글꼴은 제 크기의 배수(basic 6, galmuri 12), 글꼴 파일은 아무 크기
+--   3. 대화 상자: setWidth의 너비에서 빈칸에 맞춰 줄을 바꾸고, setLineSpacing으로 줄 사이를 바꾼다. 한 글자씩 써 나간다
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const PANEL = '#1b2345'
+const EDGE = '#334073'
+const SUB = '#8a93b8'
+const WHITE = '#ffffff'
+const GOLD = '#f7d84a'
+const BLUE = '#3f6fd8'
+const MINT = '#7fd6c0'
+const PINK = '#ff9db0'
+const FILE = 'fonts/galmuri9-sub.ttf'          -- Galmuri9에서 이 예제가 쓰는 글자만 담은 글꼴 파일(OFL, fonts/OFL.txt)
+
+func label(s, color, x, y)
+    return px.Text(s, color).setFont('galmuri').setAnchor(0, 0).setXY(x, y)
+end
+
+func panel(x, y, w, h, title)
+    px.Rect(w, h, PANEL).setLineColor(EDGE).setAnchor(0, 0).setXY(x, y)
+    label(title, GOLD, x + 6, y + 4)
+end
+
+-- 1. 글꼴 ----------------------------------------------------------------------------------
+panel(8, 8, 228, 148, '1 글꼴')
+label('basic', SUB, 16, 28)
+px.Text('PIXEL SCORE 120', WHITE).setAnchor(0, 0).setXY(84, 33)
+label('basic 12', SUB, 16, 46)
+px.Text('HI 9', WHITE).setFontSize(12).setAnchor(0, 0).setXY(84, 48)
+label('galmuri', SUB, 16, 66)
+label('한글 글꼴 갈무리', MINT, 84, 66)
+label('파일 10', SUB, 16, 86)
+px.Text('Galmuri9 글꼴 파일', PINK).setFont(FILE, 10).setAnchor(0, 0).setXY(84, 88)
+label('파일 20', SUB, 16, 106)
+px.Text('큰 글자', PINK).setFont(FILE, 20).setAnchor(0, 0).setXY(84, 103)
+label('없는 글자', SUB, 16, 130)
+label('漢字는 상자로', MINT, 84, 130)
+
+-- 2. 크기 ----------------------------------------------------------------------------------
+panel(244, 8, 228, 148, '2 크기')
+let big = label('가A', WHITE, 0, 0).setFontSize(24).setAnchor(0.5, 0.5).setXY(300, 72)   -- galmuri: 12의 배수
+let small = px.Text('가A', PINK).setFont(FILE, 16).setXY(415, 72)                       -- 글꼴 파일: 아무 크기
+let bigSize = label('', SUB, 256, 112)
+let smallSize = label('', SUB, 370, 112)
+
+-- 3. 대화 상자 -----------------------------------------------------------------------------
+const LINES = {
+    '안녕하세요! 여기는 pixel 호스트의 글자 실험실입니다. 이 상자를 누르면 다음 말로 넘어갑니다.',
+    'setWidth로 너비를 정하면 빈칸에서 줄을 바꿉니다. 아래의 버튼으로 줄 사이를 넓히거나 좁혀 보세요.',
+    '내장 글꼴 galmuri는 현대 한글 11,172자를 모두 담았습니다. 똠방각하, 뷁, 쀍, 햏도 됩니다.',
+}
+
+let talk = nil                                  -- (아래에서 만든다: 상자와 버튼이 쓴다)
+let pageNo = label('1 / {len(LINES)}', SUB, 20, 290)
+let spacing = label('', SUB, 300, 290)
+
+class TalkBox(px.Rect)                          -- 상자의 바탕이 누르기를 받는다(위의 글자는 막지 않는다)
+    func onTap(e)
+        talk.next()
+    end
+end
+
+class Talk(px.Text)
+    let page = 0
+    let shown = 0                               -- 지금까지 쓴 글자 수
+    let t = 0
+    func init()
+        super.init('', WHITE)
+        self.setFont('galmuri').setWidth(440).setLineSpacing(4).setAnchor(0, 0).setXY(20, 186)
+    end
+    func update(dt)                             -- 한 글자에 0.03초
+        let s = LINES[self.page]
+        if self.shown < len(s) then
+            self.t += dt
+            while self.t >= 0.03 and self.shown < len(s) do
+                self.t -= 0.03
+                self.shown += 1
+            end
+            self.setText(s:slice(0, self.shown))
+        end
+    end
+    func next()
+        let s = LINES[self.page]
+        if self.shown < len(s) then             -- 다 쓰기 전이면 한 번에 다 쓴다
+            self.shown = len(s)
+            self.setText(s)
+        else
+            self.page = (self.page + 1) % len(LINES)
+            self.shown = 0
+            self.t = 0
+            self.setText('')
+        end
+        pageNo.setText('{self.page + 1} / {len(LINES)}')
+    end
+end
+
+TalkBox(464, 148, PANEL).setLineColor(EDGE).setAnchor(0, 0).setXY(8, 164)
+label('3 대화 상자', GOLD, 14, 168)
+talk = Talk()
+pageNo.toFront()
+spacing.toFront()
+
+-- 버튼 -------------------------------------------------------------------------------------
+func show()
+    bigSize.setText('galmuri {big.getFontSize()}')
+    smallSize.setText('파일 {small.getFontSize()}')
+    spacing.setText('줄 간격 {talk.getLineSpacing()}')
+end
+
+func press(what)
+    if what == 'big-' then big.setFontSize(math.clamp(big.getFontSize() - 12, 12, 48))
+    elseif what == 'big+' then big.setFontSize(math.clamp(big.getFontSize() + 12, 12, 48))
+    elseif what == 'small-' then small.setFontSize(math.clamp(small.getFontSize() - 1, 6, 40))
+    elseif what == 'small+' then small.setFontSize(math.clamp(small.getFontSize() + 1, 6, 40))
+    elseif what == 'line-' then talk.setLineSpacing(math.clamp(talk.getLineSpacing() - 1, -2, 12))
+    elseif what == 'line+' then talk.setLineSpacing(math.clamp(talk.getLineSpacing() + 1, -2, 12))
+    end
+    show()
+end
+
+class Button(px.RoundRect)
+    let what = ''
+    func init(text, what, x, y)
+        super.init(30, 18, BLUE)
+        self.what = what
+        self.setXY(x, y)
+        label(text, WHITE, 0, 0).setAnchor(0.5, 0.5).setXY(x, y)
+    end
+    func onTap(e)
+        press(self.what)
+        self.flash(WHITE, 0.1)
+    end
+end
+
+Button('-', 'big-', 268, 138)
+Button('+', 'big+', 302, 138)
+Button('-', 'small-', 384, 138)
+Button('+', 'small+', 418, 138)
+Button('-', 'line-', 400, 296)
+Button('+', 'line+', 434, 296)
+show()
+
+px.run(func(dt) end)

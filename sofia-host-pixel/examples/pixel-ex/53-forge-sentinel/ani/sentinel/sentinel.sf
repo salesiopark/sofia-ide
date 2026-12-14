@@ -1,0 +1,766 @@
+-- 복합개체 편집기가 만든 모듈입니다. 고치지 말고 편집기에서 다시 내보내세요.
+-- 쓰기: import ani.sentinel.sentinel   let h = sentinel.spawn(x, y)   h.play('idle')
+-- 부품 22개, 클립 5개, 원본 ani-sentinel.json (60 FPS로 만들었습니다)
+import pixel as px
+
+let SHEET_LANTERN = px.ImageSheet(here('lantern.png'), 10, 12, 4)
+let SHEET_FURNACE_CORE = px.ImageSheet(here('furnace_core.png'), 8, 8, 4)
+let SHEET_HAMMER_FX = px.ImageSheet(here('hammer_fx.png'), 14, 14, 4)
+
+class Sentinel(px.Group)
+    let parts = nil
+    let clock = nil
+    let clipName = nil
+    let onEvent = nil
+    let gen = 0
+    func init()
+        super.init()
+        self.parts = {=}
+        let p_root = px.Group()
+        self.add(p_root)
+        self.parts['root'] = p_root
+        let p_cape = px.Shape({{6, -12}, {11, -10}, {8, 14}, {-5, 16}, {-12, 11}, {-3, -9}}, '#9c2d3b')
+        p_root.add(p_cape)
+        self.parts['cape'] = p_cape
+        let p_leg_back = px.Group()
+        p_root.add(p_leg_back)
+        self.parts['leg_back'] = p_leg_back
+        let p_boot_back = px.Image(here('boot_back.png'))
+        p_leg_back.add(p_boot_back)
+        self.parts['boot_back'] = p_boot_back
+        let p_body_piv = px.Group()
+        p_root.add(p_body_piv)
+        self.parts['body_piv'] = p_body_piv
+        let p_arm_back = px.Group()
+        p_body_piv.add(p_arm_back)
+        self.parts['arm_back'] = p_arm_back
+        let p_lantern_arm = px.Image(here('arm.png'))
+        p_arm_back.add(p_lantern_arm)
+        self.parts['lantern_arm'] = p_lantern_arm
+        let p_lantern = px.Sprite(SHEET_LANTERN)
+        p_arm_back.add(p_lantern)
+        self.parts['lantern'] = p_lantern
+        let p_torso = px.Image(here('torso.png'))
+        p_body_piv.add(p_torso)
+        self.parts['torso'] = p_torso
+        let p_furnace_core = px.Sprite(SHEET_FURNACE_CORE)
+        p_body_piv.add(p_furnace_core)
+        self.parts['furnace_core'] = p_furnace_core
+        let p_head_piv = px.Group()
+        p_body_piv.add(p_head_piv)
+        self.parts['head_piv'] = p_head_piv
+        let p_crest = px.Shape({{5, 4}, {2, -3}, {-5, -7}, {-12, -3}, {-14, 4}, {-7, 2}, {-2, 4}, {2, 6}}, '#f0b840')
+        p_head_piv.add(p_crest)
+        self.parts['crest'] = p_crest
+        let p_helm = px.Image(here('helm.png'))
+        p_head_piv.add(p_helm)
+        self.parts['helm'] = p_helm
+        let p_arm_front = px.Group()
+        p_body_piv.add(p_arm_front)
+        self.parts['arm_front'] = p_arm_front
+        let p_pauldron = px.Image(here('arm.png'))
+        p_arm_front.add(p_pauldron)
+        self.parts['pauldron'] = p_pauldron
+        let p_wrist = px.Group()
+        p_arm_front.add(p_wrist)
+        self.parts['wrist'] = p_wrist
+        let p_hammer_shaft = px.Image(here('hammer_shaft.png'))
+        p_wrist.add(p_hammer_shaft)
+        self.parts['hammer_shaft'] = p_hammer_shaft
+        let p_hammer_head = px.Image(here('hammer_head.png'))
+        p_wrist.add(p_hammer_head)
+        self.parts['hammer_head'] = p_hammer_head
+        let p_hammer_arc = px.Shape({{-4, -22}, {11, -18}, {21, -5}, {22, 11}, {12, 23}, {-2, 26}, {8, 14}, {12, 2}, {9, -11}}, '#ffb84d')
+        p_wrist.add(p_hammer_arc)
+        self.parts['hammer_arc'] = p_hammer_arc
+        let p_hammer_fx = px.Sprite(SHEET_HAMMER_FX)
+        p_wrist.add(p_hammer_fx)
+        self.parts['hammer_fx'] = p_hammer_fx
+        let p_leg_front = px.Group()
+        p_root.add(p_leg_front)
+        self.parts['leg_front'] = p_leg_front
+        let p_boot_front = px.Image(here('boot_front.png'))
+        p_leg_front.add(p_boot_front)
+        self.parts['boot_front'] = p_boot_front
+        self.clock = px.Group()
+        self.add(self.clock)
+        self.reset()
+    end
+
+    -- 부품 하나(이름은 편집기의 부품 이름)
+    func part(id)
+        return self.parts[id]
+    end
+
+    -- 움직임을 멈추고 모든 부품을 처음 자세로 되돌린다
+    func reset()
+        self.stop()
+        let p_root = self.parts['root']
+        p_root.setXY(0, 0)
+        p_root.setRot(0)
+        p_root.setScaleX(1)
+        p_root.setScaleY(1)
+        p_root.setAlpha(1)
+        p_root.show()
+        p_root.stopMove()
+        let p_cape = self.parts['cape']
+        p_cape.setAnchor(0.8, 0.1)
+        p_cape.setXY(-6, -29)
+        p_cape.setRot(4)
+        p_cape.setScaleX(1)
+        p_cape.setScaleY(1)
+        p_cape.setAlpha(1)
+        p_cape.show()
+        p_cape.stopMove()
+        let p_leg_back = self.parts['leg_back']
+        p_leg_back.setXY(3, -13)
+        p_leg_back.setRot(0)
+        p_leg_back.setScaleX(1)
+        p_leg_back.setScaleY(1)
+        p_leg_back.setAlpha(1)
+        p_leg_back.show()
+        p_leg_back.stopMove()
+        let p_boot_back = self.parts['boot_back']
+        p_boot_back.setAnchor(0.5, 0.12)
+        p_boot_back.setXY(0, 0)
+        p_boot_back.setRot(0)
+        p_boot_back.setScaleX(1)
+        p_boot_back.setScaleY(1)
+        p_boot_back.setAlpha(1)
+        p_boot_back.show()
+        p_boot_back.stopMove()
+        let p_body_piv = self.parts['body_piv']
+        p_body_piv.setXY(0, -22)
+        p_body_piv.setRot(0)
+        p_body_piv.setScaleX(1)
+        p_body_piv.setScaleY(1)
+        p_body_piv.setAlpha(1)
+        p_body_piv.show()
+        p_body_piv.stopMove()
+        let p_arm_back = self.parts['arm_back']
+        p_arm_back.setXY(7, -4)
+        p_arm_back.setRot(-26)
+        p_arm_back.setScaleX(1)
+        p_arm_back.setScaleY(1)
+        p_arm_back.setAlpha(1)
+        p_arm_back.show()
+        p_arm_back.stopMove()
+        let p_lantern_arm = self.parts['lantern_arm']
+        p_lantern_arm.setAnchor(0.5, 0.2)
+        p_lantern_arm.setXY(0, 0)
+        p_lantern_arm.setRot(0)
+        p_lantern_arm.setScaleX(1)
+        p_lantern_arm.setScaleY(1)
+        p_lantern_arm.setAlpha(1)
+        p_lantern_arm.show()
+        p_lantern_arm.stopMove()
+        let p_lantern = self.parts['lantern']
+        p_lantern.setAnchor(0.5, 0.2)
+        p_lantern.setXY(1, 12)
+        p_lantern.setRot(26)
+        p_lantern.setScaleX(1)
+        p_lantern.setScaleY(1)
+        p_lantern.setAlpha(1)
+        p_lantern.show()
+        p_lantern.stopMove()
+        p_lantern.play({time = 0.56, frames = {0, 1, 0, 1}}, px.INF)
+        let p_torso = self.parts['torso']
+        p_torso.setXY(0, 0)
+        p_torso.setRot(0)
+        p_torso.setScaleX(1)
+        p_torso.setScaleY(1)
+        p_torso.setAlpha(1)
+        p_torso.show()
+        p_torso.stopMove()
+        let p_furnace_core = self.parts['furnace_core']
+        p_furnace_core.setXY(1, -2)
+        p_furnace_core.setRot(0)
+        p_furnace_core.setScaleX(1)
+        p_furnace_core.setScaleY(1)
+        p_furnace_core.setAlpha(1)
+        p_furnace_core.show()
+        p_furnace_core.stopMove()
+        p_furnace_core.play({time = 0.72, frames = {0, 1, 0, 1}}, px.INF)
+        let p_head_piv = self.parts['head_piv']
+        p_head_piv.setXY(0, -10)
+        p_head_piv.setRot(0)
+        p_head_piv.setScaleX(1)
+        p_head_piv.setScaleY(1)
+        p_head_piv.setAlpha(1)
+        p_head_piv.show()
+        p_head_piv.stopMove()
+        let p_crest = self.parts['crest']
+        p_crest.setAnchor(0.85, 0.75)
+        p_crest.setXY(-5, -11)
+        p_crest.setRot(0)
+        p_crest.setScaleX(1)
+        p_crest.setScaleY(1)
+        p_crest.setAlpha(1)
+        p_crest.show()
+        p_crest.stopMove()
+        let p_helm = self.parts['helm']
+        p_helm.setAnchor(0.5, 0.65)
+        p_helm.setXY(1, -5)
+        p_helm.setRot(0)
+        p_helm.setScaleX(1)
+        p_helm.setScaleY(1)
+        p_helm.setAlpha(1)
+        p_helm.show()
+        p_helm.stopMove()
+        let p_leg_front = self.parts['leg_front']
+        p_leg_front.setXY(-3, -13)
+        p_leg_front.setRot(0)
+        p_leg_front.setScaleX(1)
+        p_leg_front.setScaleY(1)
+        p_leg_front.setAlpha(1)
+        p_leg_front.show()
+        p_leg_front.stopMove()
+        let p_boot_front = self.parts['boot_front']
+        p_boot_front.setAnchor(0.5, 0.12)
+        p_boot_front.setXY(0, 0)
+        p_boot_front.setRot(0)
+        p_boot_front.setScaleX(1)
+        p_boot_front.setScaleY(1)
+        p_boot_front.setAlpha(1)
+        p_boot_front.show()
+        p_boot_front.stopMove()
+        let p_arm_front = self.parts['arm_front']
+        p_arm_front.setXY(-7, -5)
+        p_arm_front.setRot(0)
+        p_arm_front.setScaleX(1)
+        p_arm_front.setScaleY(1)
+        p_arm_front.setAlpha(1)
+        p_arm_front.show()
+        p_arm_front.stopMove()
+        let p_pauldron = self.parts['pauldron']
+        p_pauldron.setAnchor(0.5, 0.2)
+        p_pauldron.setXY(0, 0)
+        p_pauldron.setRot(0)
+        p_pauldron.setScaleX(1)
+        p_pauldron.setScaleY(1)
+        p_pauldron.setAlpha(1)
+        p_pauldron.show()
+        p_pauldron.stopMove()
+        let p_wrist = self.parts['wrist']
+        p_wrist.setXY(1, 9)
+        p_wrist.setRot(0)
+        p_wrist.setScaleX(1)
+        p_wrist.setScaleY(1)
+        p_wrist.setAlpha(1)
+        p_wrist.show()
+        p_wrist.stopMove()
+        let p_hammer_shaft = self.parts['hammer_shaft']
+        p_hammer_shaft.setAnchor(0.5, 0.85)
+        p_hammer_shaft.setXY(0, 0)
+        p_hammer_shaft.setRot(46)
+        p_hammer_shaft.setScaleX(1)
+        p_hammer_shaft.setScaleY(1)
+        p_hammer_shaft.setAlpha(1)
+        p_hammer_shaft.show()
+        p_hammer_shaft.stopMove()
+        let p_hammer_head = self.parts['hammer_head']
+        p_hammer_head.setXY(14, -14)
+        p_hammer_head.setRot(46)
+        p_hammer_head.setScaleX(1)
+        p_hammer_head.setScaleY(1)
+        p_hammer_head.setAlpha(1)
+        p_hammer_head.show()
+        p_hammer_head.stopMove()
+        let p_hammer_arc = self.parts['hammer_arc']
+        p_hammer_arc.setAnchor(0.15, 0.5)
+        p_hammer_arc.setXY(11, -11)
+        p_hammer_arc.setRot(46)
+        p_hammer_arc.setScaleX(1)
+        p_hammer_arc.setScaleY(1)
+        p_hammer_arc.setAlpha(0.9)
+        p_hammer_arc.hide()
+        p_hammer_arc.stopMove()
+        let p_hammer_fx = self.parts['hammer_fx']
+        p_hammer_fx.setXY(15, -15)
+        p_hammer_fx.setRot(0)
+        p_hammer_fx.setScaleX(1)
+        p_hammer_fx.setScaleY(1)
+        p_hammer_fx.setAlpha(1)
+        p_hammer_fx.hide()
+        p_hammer_fx.stopMove()
+        p_hammer_fx.play({time = 0.28, frames = {0, 1, 3, 1}}, px.INF)
+    end
+
+    -- 모든 부품의 움직임을 멈춘다(자세는 그대로)
+    func stop()
+        self.gen = self.gen + 1
+        self.clock.stopShift()
+        self.clipName = nil
+        for _, p in self.parts do
+            p.stopShift()
+        end
+        self.parts['lantern'].stop()
+        self.parts['furnace_core'].stop()
+        self.parts['hammer_fx'].stop()
+    end
+
+    -- 일시 정지와 이어가기(클립, 부품의 움직임, 스프라이트)
+    func pause()
+        self.clock.pauseShift()
+        for _, p in self.parts do
+            p.pauseShift()
+        end
+        self.parts['lantern'].pause()
+        self.parts['furnace_core'].pause()
+        self.parts['hammer_fx'].pause()
+    end
+
+    func resume()
+        self.clock.resumeShift()
+        for _, p in self.parts do
+            p.resumeShift()
+        end
+        self.parts['lantern'].resume()
+        self.parts['furnace_core'].resume()
+        self.parts['hammer_fx'].resume()
+    end
+
+    -- 지금 돌고 있는 클립의 이름(없으면 nil)
+    func playing()
+        return self.clipName
+    end
+
+    -- 클립을 처음 자세에서 시작한다. loops: 되풀이 횟수(없으면 편집기에서 정한 대로), onEnd(h): 끝났을 때
+    func play(name, loops = nil, onEnd = nil)
+        self.reset()
+        self.clipName = name
+        if name == 'idle' then
+            self.play_idle(loops, onEnd)
+        elseif name == 'walk' then
+            self.play_walk(loops, onEnd)
+        elseif name == 'forge_slam' then
+            self.play_forge_slam(loops, onEnd)
+        elseif name == 'uppercut' then
+            self.play_uppercut(loops, onEnd)
+        elseif name == 'overcharge' then
+            self.play_overcharge(loops, onEnd)
+        else
+            self.clipName = nil
+            error('모르는 클립: {name}', 2)
+        end
+    end
+
+    func play_idle(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then math.HUGE else loops
+        let p_root = self.parts['root']
+        let p_cape = self.parts['cape']
+        let p_body_piv = self.parts['body_piv']
+        let p_arm_back = self.parts['arm_back']
+        let p_lantern = self.parts['lantern']
+        let p_furnace_core = self.parts['furnace_core']
+        let p_head_piv = self.parts['head_piv']
+        let p_crest = self.parts['crest']
+        let p_arm_front = self.parts['arm_front']
+        let p_wrist = self.parts['wrist']
+        let p_hammer_arc = self.parts['hammer_arc']
+        let p_hammer_fx = self.parts['hammer_fx']
+        p_root.setScaleX(1)
+        p_root.setScaleY(1)
+        p_cape.setRot(4)
+        p_body_piv.setY(-22)
+        p_arm_back.setRot(-34)
+        p_lantern.setRot(34)
+        p_head_piv.setRot(-2)
+        p_crest.setRot(-4)
+        p_arm_front.setRot(-8)
+        p_wrist.setRot(4)
+        p_furnace_core.play({time = 0.72, frames = {0, 1, 0, 1}}, px.INF)
+        p_lantern.play({time = 0.56, frames = {0, 1, 0, 1}}, px.INF)
+        p_hammer_arc.hide()
+        p_hammer_fx.hide()
+        p_root.shift({{time = 4 / 60, scaleX = 1.0015, scaleY = 0.9981}, {time = 4 / 60, scaleX = 1.0053, scaleY = 0.993}, {time = 0.05, scaleX = 1.0091, scaleY = 0.9878}, {time = 4 / 60, scaleX = 1.015, scaleY = 0.98}, {time = 4 / 60, scaleX = 1.0209, scaleY = 0.9722}, {time = 4 / 60, scaleX = 1.0259, scaleY = 0.9655}, {time = 0.05, scaleX = 1.0285, scaleY = 0.9619}, {time = 4 / 60, scaleX = 1.03, scaleY = 0.96}, {time = 4 / 60, scaleX = 1.0285, scaleY = 0.9619}, {time = 4 / 60, scaleX = 1.0247, scaleY = 0.967}, {time = 0.05, scaleX = 1.0209, scaleY = 0.9722}, {time = 4 / 60, scaleX = 1.015, scaleY = 0.98}, {time = 4 / 60, scaleX = 1.0091, scaleY = 0.9878}, {time = 4 / 60, scaleX = 1.0041, scaleY = 0.9945}, {time = 0.05, scaleX = 1.0015, scaleY = 0.9981}, {time = 4 / 60, scaleX = 1, scaleY = 1}}, laps)
+        p_cape.shift({{time = 4 / 60, rot = 4.3887}, {time = 4 / 60, rot = 5.4033}, {time = 0.05, rot = 6.4379}, {time = 4 / 60, rot = 8}, {time = 4 / 60, rot = 9.5621}, {time = 4 / 60, rot = 10.8966}, {time = 0.05, rot = 11.6113}, {time = 4 / 60, rot = 12}, {time = 4 / 60, rot = 11.6113}, {time = 4 / 60, rot = 10.5967}, {time = 0.05, rot = 9.5621}, {time = 4 / 60, rot = 8}, {time = 4 / 60, rot = 6.4379}, {time = 4 / 60, rot = 5.1034}, {time = 0.05, rot = 4.3887}, {time = 4 / 60, rot = 4}}, laps)
+        p_body_piv.shift({{time = 4 / 60, y = -21.9514}, {time = 4 / 60, y = -21.8246}, {time = 0.05, y = -21.6953}, {time = 4 / 60, y = -21.5}, {time = 4 / 60, y = -21.3047}, {time = 4 / 60, y = -21.1379}, {time = 0.05, y = -21.0486}, {time = 4 / 60, y = -21}, {time = 4 / 60, y = -21.0486}, {time = 4 / 60, y = -21.1754}, {time = 0.05, y = -21.3047}, {time = 4 / 60, y = -21.5}, {time = 4 / 60, y = -21.6953}, {time = 4 / 60, y = -21.8621}, {time = 0.05, y = -21.9514}, {time = 4 / 60, y = -22}}, laps)
+        p_arm_back.shift({{time = 4 / 60, rot = -33.1253}, {time = 4 / 60, rot = -30.8427}, {time = 0.05, rot = -28.5147}, {time = 4 / 60, rot = -25}, {time = 4 / 60, rot = -21.4853}, {time = 4 / 60, rot = -18.4827}, {time = 0.05, rot = -16.8747}, {time = 4 / 60, rot = -16}, {time = 4 / 60, rot = -16.8747}, {time = 4 / 60, rot = -19.1573}, {time = 0.05, rot = -21.4853}, {time = 4 / 60, rot = -25}, {time = 4 / 60, rot = -28.5147}, {time = 4 / 60, rot = -31.5173}, {time = 0.05, rot = -33.1253}, {time = 4 / 60, rot = -34}}, laps)
+        p_lantern.shift({{time = 4 / 60, rot = 33.1253}, {time = 4 / 60, rot = 30.8427}, {time = 0.05, rot = 28.5147}, {time = 4 / 60, rot = 25}, {time = 4 / 60, rot = 21.4853}, {time = 4 / 60, rot = 18.4827}, {time = 0.05, rot = 16.8747}, {time = 4 / 60, rot = 16}, {time = 4 / 60, rot = 16.8747}, {time = 4 / 60, rot = 19.1573}, {time = 0.05, rot = 21.4853}, {time = 4 / 60, rot = 25}, {time = 4 / 60, rot = 28.5147}, {time = 4 / 60, rot = 31.5173}, {time = 0.05, rot = 33.1253}, {time = 4 / 60, rot = 34}}, laps)
+        p_head_piv.shift({{time = 4 / 60, rot = -1.757}, {time = 4 / 60, rot = -1.123}, {time = 0.05, rot = -0.4763}, {time = 4 / 60, rot = 0.5}, {time = 4 / 60, rot = 1.4763}, {time = 4 / 60, rot = 2.3104}, {time = 0.05, rot = 2.757}, {time = 4 / 60, rot = 3}, {time = 4 / 60, rot = 2.757}, {time = 4 / 60, rot = 2.123}, {time = 0.05, rot = 1.4763}, {time = 4 / 60, rot = 0.5}, {time = 4 / 60, rot = -0.4763}, {time = 4 / 60, rot = -1.3104}, {time = 0.05, rot = -1.757}, {time = 4 / 60, rot = -2}}, laps)
+        p_crest.shift({{time = 4 / 60, rot = -3.5408}, {time = 5 / 60, rot = -1.9227}, {time = 4 / 60, rot = -0.0786}, {time = 4 / 60, rot = 2}, {time = 4 / 60, rot = 4.0786}, {time = 5 / 60, rot = 6.3196}, {time = 4 / 60, rot = 7.5408}, {time = 4 / 60, rot = 8}, {time = 0.05, rot = 7.5576}, {time = 4 / 60, rot = 5.8589}, {time = 0.05, rot = 4.0401}, {time = 0.05, rot = 2}, {time = 0.05, rot = -0.0401}, {time = 4 / 60, rot = -2.3778}, {time = 0.05, rot = -3.5576}, {time = 0.05, rot = -4}}, laps)
+        p_arm_front.shift({{time = 4 / 60, rot = -7.4169}, {time = 4 / 60, rot = -5.8951}, {time = 0.05, rot = -4.3431}, {time = 4 / 60, rot = -2}, {time = 4 / 60, rot = 0.3431}, {time = 4 / 60, rot = 2.3449}, {time = 0.05, rot = 3.4169}, {time = 4 / 60, rot = 4}, {time = 4 / 60, rot = 3.4169}, {time = 4 / 60, rot = 1.8951}, {time = 0.05, rot = 0.3431}, {time = 4 / 60, rot = -2}, {time = 4 / 60, rot = -4.3431}, {time = 4 / 60, rot = -6.3449}, {time = 0.05, rot = -7.4169}, {time = 4 / 60, rot = -8}}, laps)
+        p_wrist.shift({{time = 4 / 60, rot = 3.5141}, {time = 4 / 60, rot = 2.2459}, {time = 0.05, rot = 0.9526}, {time = 4 / 60, rot = -1}, {time = 4 / 60, rot = -2.9526}, {time = 4 / 60, rot = -4.6207}, {time = 0.05, rot = -5.5141}, {time = 4 / 60, rot = -6}, {time = 4 / 60, rot = -5.5141}, {time = 4 / 60, rot = -4.2459}, {time = 0.05, rot = -2.9526}, {time = 4 / 60, rot = -1}, {time = 4 / 60, rot = 0.9526}, {time = 4 / 60, rot = 2.6207}, {time = 0.05, rot = 3.5141}, {time = 4 / 60, rot = 4}}, laps)
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                p_furnace_core.play({time = 0.72, frames = {0, 1, 0, 1}}, px.INF)
+                p_lantern.play({time = 0.56, frames = {0, 1, 0, 1}}, px.INF)
+                p_hammer_arc.hide()
+                p_hammer_fx.hide()
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 1, onEnd = lapEnd}}, laps)
+    end
+
+    func play_walk(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then math.HUGE else loops
+        let p_root = self.parts['root']
+        let p_cape = self.parts['cape']
+        let p_leg_back = self.parts['leg_back']
+        let p_body_piv = self.parts['body_piv']
+        let p_arm_back = self.parts['arm_back']
+        let p_lantern = self.parts['lantern']
+        let p_furnace_core = self.parts['furnace_core']
+        let p_leg_front = self.parts['leg_front']
+        let p_arm_front = self.parts['arm_front']
+        let p_hammer_arc = self.parts['hammer_arc']
+        let p_hammer_fx = self.parts['hammer_fx']
+        p_root.setY(0)
+        p_cape.setRot(16)
+        p_leg_back.setRot(32)
+        p_body_piv.setRot(8)
+        p_arm_back.setRot(-48)
+        p_lantern.setRot(42)
+        p_leg_front.setRot(-32)
+        p_arm_front.setRot(22)
+        p_furnace_core.play({time = 0.72, frames = {0, 1, 0, 1}}, px.INF)
+        p_lantern.play({time = 0.56, frames = {0, 1, 0, 1}}, px.INF)
+        p_hammer_arc.hide()
+        p_hammer_fx.hide()
+        p_root.shift({{time = 1 / 60, y = -0.7031}, {time = 1 / 60, y = -1.3125}, {time = 1 / 60, y = -1.8281}, {time = 1 / 60, y = -2.25}, {time = 1 / 60, y = -2.5781}, {time = 1 / 60, y = -2.8125}, {time = 1 / 60, y = -2.9531}, {time = 1 / 60, y = -3}, {time = 1 / 60, y = -2.9531}, {time = 1 / 60, y = -2.8125}, {time = 1 / 60, y = -2.5781}, {time = 1 / 60, y = -2.25}, {time = 1 / 60, y = -1.8281}, {time = 1 / 60, y = -1.3125}, {time = 1 / 60, y = -0.7031}, {time = 1 / 60, y = 0}, {time = 1 / 60, y = -0.7031}, {time = 1 / 60, y = -1.3125}, {time = 1 / 60, y = -1.8281}, {time = 1 / 60, y = -2.25}, {time = 1 / 60, y = -2.5781}, {time = 1 / 60, y = -2.8125}, {time = 1 / 60, y = -2.9531}, {time = 1 / 60, y = -3}, {time = 1 / 60, y = -2.9531}, {time = 1 / 60, y = -2.8125}, {time = 1 / 60, y = -2.5781}, {time = 1 / 60, y = -2.25}, {time = 1 / 60, y = -1.8281}, {time = 1 / 60, y = -1.3125}, {time = 1 / 60, y = -0.7031}, {time = 1 / 60, y = 0}}, laps)
+        p_cape.shift({{time = 1 / 60, rot = 16.5156}, {time = 1 / 60, rot = 17.875}, {time = 1 / 60, rot = 19.7969}, {time = 1 / 60, rot = 22}, {time = 1 / 60, rot = 24.2031}, {time = 1 / 60, rot = 26.125}, {time = 1 / 60, rot = 27.4844}, {time = 1 / 60, rot = 28}, {time = 1 / 60, rot = 27.4844}, {time = 1 / 60, rot = 26.125}, {time = 1 / 60, rot = 24.2031}, {time = 1 / 60, rot = 22}, {time = 1 / 60, rot = 19.7969}, {time = 1 / 60, rot = 17.875}, {time = 1 / 60, rot = 16.5156}, {time = 1 / 60, rot = 16}, {time = 1 / 60, rot = 16.5156}, {time = 1 / 60, rot = 17.875}, {time = 1 / 60, rot = 19.7969}, {time = 1 / 60, rot = 22}, {time = 1 / 60, rot = 24.2031}, {time = 1 / 60, rot = 26.125}, {time = 1 / 60, rot = 27.4844}, {time = 1 / 60, rot = 28}, {time = 1 / 60, rot = 27.4844}, {time = 1 / 60, rot = 26.125}, {time = 1 / 60, rot = 24.2031}, {time = 1 / 60, rot = 22}, {time = 1 / 60, rot = 19.7969}, {time = 1 / 60, rot = 17.875}, {time = 1 / 60, rot = 16.5156}, {time = 1 / 60, rot = 16}}, laps)
+        p_leg_back.shift({{time = 2 / 60, rot = 29.25}, {time = 2 / 60, rot = 22}, {time = 2 / 60, rot = 11.75}, {time = 2 / 60, rot = 0}, {time = 2 / 60, rot = -11.75}, {time = 2 / 60, rot = -22}, {time = 2 / 60, rot = -29.25}, {time = 2 / 60, rot = -32}, {time = 2 / 60, rot = -29.25}, {time = 2 / 60, rot = -22}, {time = 2 / 60, rot = -11.75}, {time = 2 / 60, rot = 0}, {time = 2 / 60, rot = 11.75}, {time = 2 / 60, rot = 22}, {time = 2 / 60, rot = 29.25}, {time = 2 / 60, rot = 32}}, laps)
+        p_body_piv.shift({{time = 1 / 60, rot = 8.1719}, {time = 1 / 60, rot = 8.625}, {time = 1 / 60, rot = 9.2656}, {time = 1 / 60, rot = 10}, {time = 1 / 60, rot = 10.7344}, {time = 1 / 60, rot = 11.375}, {time = 1 / 60, rot = 11.8281}, {time = 1 / 60, rot = 12}, {time = 1 / 60, rot = 11.8281}, {time = 1 / 60, rot = 11.375}, {time = 1 / 60, rot = 10.7344}, {time = 1 / 60, rot = 10}, {time = 1 / 60, rot = 9.2656}, {time = 1 / 60, rot = 8.625}, {time = 1 / 60, rot = 8.1719}, {time = 1 / 60, rot = 8}, {time = 1 / 60, rot = 8.1719}, {time = 1 / 60, rot = 8.625}, {time = 1 / 60, rot = 9.2656}, {time = 1 / 60, rot = 10}, {time = 1 / 60, rot = 10.7344}, {time = 1 / 60, rot = 11.375}, {time = 1 / 60, rot = 11.8281}, {time = 1 / 60, rot = 12}, {time = 1 / 60, rot = 11.8281}, {time = 1 / 60, rot = 11.375}, {time = 1 / 60, rot = 10.7344}, {time = 1 / 60, rot = 10}, {time = 1 / 60, rot = 9.2656}, {time = 1 / 60, rot = 8.625}, {time = 1 / 60, rot = 8.1719}, {time = 1 / 60, rot = 8}}, laps)
+        p_arm_back.shift({{time = 2 / 60, rot = -46.7109}, {time = 2 / 60, rot = -43.3125}, {time = 2 / 60, rot = -38.5078}, {time = 2 / 60, rot = -33}, {time = 2 / 60, rot = -27.4922}, {time = 2 / 60, rot = -22.6875}, {time = 2 / 60, rot = -19.2891}, {time = 2 / 60, rot = -18}, {time = 2 / 60, rot = -19.2891}, {time = 2 / 60, rot = -22.6875}, {time = 2 / 60, rot = -27.4922}, {time = 2 / 60, rot = -33}, {time = 2 / 60, rot = -38.5078}, {time = 2 / 60, rot = -43.3125}, {time = 2 / 60, rot = -46.7109}, {time = 2 / 60, rot = -48}}, laps)
+        p_lantern.shift({{time = 2 / 60, rot = 40.7109}, {time = 2 / 60, rot = 37.3125}, {time = 2 / 60, rot = 32.5078}, {time = 2 / 60, rot = 27}, {time = 2 / 60, rot = 21.4922}, {time = 2 / 60, rot = 16.6875}, {time = 2 / 60, rot = 13.2891}, {time = 2 / 60, rot = 12}, {time = 2 / 60, rot = 13.2891}, {time = 2 / 60, rot = 16.6875}, {time = 2 / 60, rot = 21.4922}, {time = 2 / 60, rot = 27}, {time = 2 / 60, rot = 32.5078}, {time = 2 / 60, rot = 37.3125}, {time = 2 / 60, rot = 40.7109}, {time = 2 / 60, rot = 42}}, laps)
+        p_leg_front.shift({{time = 2 / 60, rot = -29.25}, {time = 2 / 60, rot = -22}, {time = 2 / 60, rot = -11.75}, {time = 2 / 60, rot = 0}, {time = 2 / 60, rot = 11.75}, {time = 2 / 60, rot = 22}, {time = 2 / 60, rot = 29.25}, {time = 2 / 60, rot = 32}, {time = 2 / 60, rot = 29.25}, {time = 2 / 60, rot = 22}, {time = 2 / 60, rot = 11.75}, {time = 2 / 60, rot = 0}, {time = 2 / 60, rot = -11.75}, {time = 2 / 60, rot = -22}, {time = 2 / 60, rot = -29.25}, {time = 2 / 60, rot = -32}}, laps)
+        p_arm_front.shift({{time = 2 / 60, rot = 19.9375}, {time = 2 / 60, rot = 14.5}, {time = 2 / 60, rot = 6.8125}, {time = 2 / 60, rot = -2}, {time = 2 / 60, rot = -10.8125}, {time = 2 / 60, rot = -18.5}, {time = 2 / 60, rot = -23.9375}, {time = 2 / 60, rot = -26}, {time = 2 / 60, rot = -23.9375}, {time = 2 / 60, rot = -18.5}, {time = 2 / 60, rot = -10.8125}, {time = 2 / 60, rot = -2}, {time = 2 / 60, rot = 6.8125}, {time = 2 / 60, rot = 14.5}, {time = 2 / 60, rot = 19.9375}, {time = 2 / 60, rot = 22}}, laps)
+        func ev0(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('step_l')
+            end
+        end
+        func ev1(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('step_r')
+            end
+        end
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                p_furnace_core.play({time = 0.72, frames = {0, 1, 0, 1}}, px.INF)
+                p_lantern.play({time = 0.56, frames = {0, 1, 0, 1}}, px.INF)
+                p_hammer_arc.hide()
+                p_hammer_fx.hide()
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 8 / 60, onEnd = ev0}, {time = 16 / 60, onEnd = ev1}, {time = 8 / 60, onEnd = lapEnd}}, laps)
+    end
+
+    func play_forge_slam(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then 1 else loops
+        let p_root = self.parts['root']
+        let p_cape = self.parts['cape']
+        let p_body_piv = self.parts['body_piv']
+        let p_arm_back = self.parts['arm_back']
+        let p_lantern = self.parts['lantern']
+        let p_furnace_core = self.parts['furnace_core']
+        let p_arm_front = self.parts['arm_front']
+        let p_wrist = self.parts['wrist']
+        let p_hammer_arc = self.parts['hammer_arc']
+        let p_hammer_fx = self.parts['hammer_fx']
+        p_root.setX(0)
+        p_root.setScaleX(1)
+        p_root.setScaleY(1)
+        p_cape.setRot(4)
+        p_body_piv.setRot(0)
+        p_arm_back.setRot(-26)
+        p_lantern.setRot(26)
+        p_arm_front.setRot(-8)
+        p_wrist.setRot(0)
+        p_hammer_arc.setAlpha(0.95)
+        p_hammer_arc.hide()
+        p_hammer_fx.hide()
+        p_hammer_fx.play({time = 0.28, frames = {0, 1, 3, 1}}, px.INF)
+        p_furnace_core.play({time = 0.24, frames = {1, 2, 1, 2}}, px.INF)
+        p_lantern.play({time = 0.22, frames = {1, 2, 1, 2}}, px.INF)
+        p_root.shift({{time = 2 / 60, x = -0.1183, scaleX = 0.9981, scaleY = 1.0021}, {time = 1 / 60, x = -0.2663, scaleX = 0.9957, scaleY = 1.0048}, {time = 2 / 60, x = -0.7396, scaleX = 0.9882, scaleY = 1.0133}, {time = 2 / 60, x = -1.4497, scaleX = 0.9768, scaleY = 1.0261}, {time = 1 / 60, x = -1.8935, scaleX = 0.9697, scaleY = 1.0341}, {time = 2 / 60, x = -2.9586, scaleX = 0.9527, scaleY = 1.0533}, {time = 1 / 60, x = -3.5799, scaleX = 0.9427, scaleY = 1.0644}, {time = 2 / 60, x = -5, scaleX = 0.92, scaleY = 1.09}, {time = 1 / 60, x = -0.4167, scaleX = 0.9994, scaleY = 1.0197}, {time = 1 / 60, x = 3.3333, scaleX = 1.0644, scaleY = 0.9622}, {time = 1 / 60, x = 6.25, scaleX = 1.115, scaleY = 0.9175}, {time = 1 / 60, x = 8.3333, scaleX = 1.1511, scaleY = 0.8856}, {time = 1 / 60, x = 9.5833, scaleX = 1.1728, scaleY = 0.8664}, {time = 1 / 60, x = 10, scaleX = 1.18, scaleY = 0.86}, {time = 2 / 60, x = 9.6909, scaleX = 1.1744, scaleY = 0.8643}, {time = 0.05, x = 8.2869, scaleX = 1.1492, scaleY = 0.884}, {time = 2 / 60, x = 6.9281, scaleX = 1.1247, scaleY = 0.903}, {time = 0.05, x = 4.6056, scaleX = 1.0829, scaleY = 0.9355}, {time = 2 / 60, x = 3.0719, scaleX = 1.0553, scaleY = 0.957}, {time = 2 / 60, x = 1.7131, scaleX = 1.0308, scaleY = 0.976}, {time = 0.05, x = 0.3091, scaleX = 1.0056, scaleY = 0.9957}, {time = 2 / 60, x = 0, scaleX = 1, scaleY = 1}}, laps)
+        p_cape.shift({{time = 2 / 60, rot = 3.6213}, {time = 1 / 60, rot = 3.1479}, {time = 2 / 60, rot = 1.6331}, {time = 2 / 60, rot = -0.6391}, {time = 1 / 60, rot = -2.0592}, {time = 2 / 60, rot = -5.4675}, {time = 1 / 60, rot = -7.4556}, {time = 2 / 60, rot = -12}, {time = 1 / 60, rot = 1.5938}, {time = 1 / 60, rot = 13.375}, {time = 1 / 60, rot = 23.3438}, {time = 1 / 60, rot = 31.5}, {time = 1 / 60, rot = 37.8438}, {time = 1 / 60, rot = 42.375}, {time = 1 / 60, rot = 45.0938}, {time = 1 / 60, rot = 46}, {time = 2 / 60, rot = 44.3928}, {time = 2 / 60, rot = 40.1185}, {time = 2 / 60, rot = 33.9976}, {time = 0.05, rot = 23.1492}, {time = 2 / 60, rot = 16.0024}, {time = 2 / 60, rot = 9.8815}, {time = 2 / 60, rot = 5.6072}, {time = 2 / 60, rot = 4}}, laps)
+        p_body_piv.shift({{time = 2 / 60, rot = -0.568}, {time = 1 / 60, rot = -1.2781}, {time = 2 / 60, rot = -3.5503}, {time = 2 / 60, rot = -6.9586}, {time = 1 / 60, rot = -9.0888}, {time = 2 / 60, rot = -14.2012}, {time = 1 / 60, rot = -17.1834}, {time = 2 / 60, rot = -24}, {time = 1 / 60, rot = -9.3333}, {time = 1 / 60, rot = 2.6667}, {time = 1 / 60, rot = 12}, {time = 1 / 60, rot = 18.6667}, {time = 1 / 60, rot = 22.6667}, {time = 1 / 60, rot = 24}, {time = 1 / 60, rot = 23.6563}, {time = 1 / 60, rot = 22.75}, {time = 1 / 60, rot = 21.4688}, {time = 1 / 60, rot = 20}, {time = 1 / 60, rot = 18.5313}, {time = 1 / 60, rot = 17.25}, {time = 1 / 60, rot = 16.3438}, {time = 1 / 60, rot = 16}, {time = 1 / 60, rot = 15.6273}, {time = 2 / 60, rot = 13.0789}, {time = 1 / 60, rot = 11.1916}, {time = 2 / 60, rot = 6.9121}, {time = 1 / 60, rot = 4.8084}, {time = 1 / 60, rot = 2.9211}, {time = 2 / 60, rot = 0.3727}, {time = 1 / 60, rot = 0}}, laps)
+        p_arm_back.shift({{time = 2 / 60, rot = -26.9941}, {time = 1 / 60, rot = -28.2367}, {time = 2 / 60, rot = -32.213}, {time = 2 / 60, rot = -38.1775}, {time = 1 / 60, rot = -41.9053}, {time = 2 / 60, rot = -50.8521}, {time = 1 / 60, rot = -56.071}, {time = 2 / 60, rot = -68}, {time = 1 / 60, rot = -43.5556}, {time = 1 / 60, rot = -23.5556}, {time = 1 / 60, rot = -8}, {time = 1 / 60, rot = 3.1111}, {time = 1 / 60, rot = 9.7778}, {time = 1 / 60, rot = 12}, {time = 2 / 60, rot = 10.8255}, {time = 0.05, rot = 5.4903}, {time = 2 / 60, rot = 0.3269}, {time = 0.05, rot = -8.4986}, {time = 2 / 60, rot = -14.3269}, {time = 2 / 60, rot = -19.4903}, {time = 0.05, rot = -24.8255}, {time = 2 / 60, rot = -26}}, laps)
+        p_lantern.shift({{time = 2 / 60, rot = 26.9941}, {time = 1 / 60, rot = 28.2367}, {time = 2 / 60, rot = 32.213}, {time = 2 / 60, rot = 38.1775}, {time = 1 / 60, rot = 41.9053}, {time = 2 / 60, rot = 50.8521}, {time = 1 / 60, rot = 56.071}, {time = 2 / 60, rot = 68}, {time = 1 / 60, rot = 43.5556}, {time = 1 / 60, rot = 23.5556}, {time = 1 / 60, rot = 8}, {time = 1 / 60, rot = -3.1111}, {time = 1 / 60, rot = -9.7778}, {time = 1 / 60, rot = -12}, {time = 2 / 60, rot = -10.8255}, {time = 0.05, rot = -5.4903}, {time = 2 / 60, rot = -0.3269}, {time = 0.05, rot = 8.4986}, {time = 2 / 60, rot = 14.3269}, {time = 2 / 60, rot = 19.4903}, {time = 0.05, rot = 24.8255}, {time = 2 / 60, rot = 26}}, laps)
+        p_arm_front.shift({{time = 2 / 60, rot = -12.9704}, {time = 1 / 60, rot = -19.1834}, {time = 2 / 60, rot = -39.0651}, {time = 2 / 60, rot = -68.8876}, {time = 1 / 60, rot = -87.5266}, {time = 2 / 60, rot = -132.2604}, {time = 1 / 60, rot = -158.355}, {time = 2 / 60, rot = -218}, {time = 1 / 60, rot = -168.5}, {time = 1 / 60, rot = -128}, {time = 1 / 60, rot = -96.5}, {time = 1 / 60, rot = -74}, {time = 1 / 60, rot = -60.5}, {time = 1 / 60, rot = -56}, {time = 1 / 60, rot = -55.5703}, {time = 1 / 60, rot = -54.4375}, {time = 1 / 60, rot = -52.8359}, {time = 1 / 60, rot = -51}, {time = 1 / 60, rot = -49.1641}, {time = 1 / 60, rot = -47.5625}, {time = 1 / 60, rot = -46.4297}, {time = 1 / 60, rot = -46}, {time = 1 / 60, rot = -45.115}, {time = 2 / 60, rot = -39.0624}, {time = 1 / 60, rot = -34.58}, {time = 2 / 60, rot = -24.4162}, {time = 1 / 60, rot = -19.42}, {time = 1 / 60, rot = -14.9376}, {time = 2 / 60, rot = -8.885}, {time = 1 / 60, rot = -8}}, laps)
+        p_wrist.shift({{time = 2 / 60, rot = 2.7929}, {time = 1 / 60, rot = 6.284}, {time = 2 / 60, rot = 17.4556}, {time = 2 / 60, rot = 34.213}, {time = 1 / 60, rot = 44.6864}, {time = 2 / 60, rot = 69.8225}, {time = 1 / 60, rot = 84.4852}, {time = 2 / 60, rot = 118}, {time = 0.1}, {time = 1 / 60, rot = 117.6563}, {time = 1 / 60, rot = 116.75}, {time = 1 / 60, rot = 115.4688}, {time = 1 / 60, rot = 114}, {time = 1 / 60, rot = 112.5313}, {time = 1 / 60, rot = 111.25}, {time = 1 / 60, rot = 110.3438}, {time = 1 / 60, rot = 110}, {time = 1 / 60, rot = 107.438}, {time = 2 / 60, rot = 89.9174}, {time = 1 / 60, rot = 76.9421}, {time = 2 / 60, rot = 47.5207}, {time = 1 / 60, rot = 33.0579}, {time = 1 / 60, rot = 20.0826}, {time = 2 / 60, rot = 2.562}, {time = 1 / 60, rot = 0}}, laps)
+        p_hammer_arc.shift({{time = 14 / 60}, {time = 1 / 60, alpha = 0.932}, {time = 1 / 60, alpha = 0.918}, {time = 1 / 60, alpha = 0.908}, {time = 1 / 60, alpha = 0.902}, {time = 1 / 60, alpha = 0.9}, {time = 1 / 60, alpha = 0.8438}, {time = 1 / 60, alpha = 0.675}, {time = 1 / 60, alpha = 0.3938}, {time = 1 / 60, alpha = 0}, {time = 0.25}}, laps)
+        func ev0(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_fx.show()
+            p_hammer_fx.play({time = 0.28, frames = {0, 1, 3, 1}}, px.INF)
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('windup')
+            end
+        end
+        func ev1(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_arc.show()
+        end
+        func ev2(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_fx.play({time = 0.2, frames = {0, 2, 1, 2}}, px.INF)
+        end
+        func ev3(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('slam_hit')
+            end
+        end
+        func ev4(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_arc.hide()
+        end
+        func ev5(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_fx.hide()
+            p_furnace_core.play({time = 0.72, frames = {0, 1, 0, 1}}, px.INF)
+            p_lantern.play({time = 0.56, frames = {0, 1, 0, 1}}, px.INF)
+        end
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                p_hammer_arc.hide()
+                p_hammer_fx.hide()
+                p_hammer_fx.play({time = 0.28, frames = {0, 1, 3, 1}}, px.INF)
+                p_furnace_core.play({time = 0.24, frames = {1, 2, 1, 2}}, px.INF)
+                p_lantern.play({time = 0.22, frames = {1, 2, 1, 2}}, px.INF)
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 0.2, onEnd = ev0}, {time = 2 / 60, onEnd = ev1}, {time = 4 / 60, onEnd = ev2}, {time = 1 / 60, onEnd = ev3}, {time = 5 / 60, onEnd = ev4}, {time = 4 / 60, onEnd = ev5}, {time = 10 / 60, onEnd = lapEnd}}, laps)
+    end
+
+    func play_uppercut(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then 1 else loops
+        let p_root = self.parts['root']
+        let p_cape = self.parts['cape']
+        let p_body_piv = self.parts['body_piv']
+        let p_lantern = self.parts['lantern']
+        let p_furnace_core = self.parts['furnace_core']
+        let p_arm_front = self.parts['arm_front']
+        let p_wrist = self.parts['wrist']
+        let p_hammer_arc = self.parts['hammer_arc']
+        let p_hammer_fx = self.parts['hammer_fx']
+        p_root.setY(0)
+        p_root.setScaleX(1)
+        p_root.setScaleY(1)
+        p_cape.setRot(6)
+        p_body_piv.setRot(0)
+        p_arm_front.setRot(10)
+        p_wrist.setRot(20)
+        p_hammer_arc.setAlpha(0.9)
+        p_hammer_arc.hide()
+        p_hammer_fx.hide()
+        p_hammer_fx.play({time = 0.28, frames = {0, 1, 3, 1}}, px.INF)
+        p_furnace_core.play({time = 0.24, frames = {1, 2, 1, 2}}, px.INF)
+        p_lantern.play({time = 0.22, frames = {1, 2, 1, 2}}, px.INF)
+        p_root.shift({{time = 1 / 60, scaleX = 1.002, scaleY = 0.998}, {time = 1 / 60, scaleX = 1.0079, scaleY = 0.9921}, {time = 1 / 60, scaleX = 1.0178, scaleY = 0.9822}, {time = 2 / 60, scaleX = 1.0494, scaleY = 0.9506}, {time = 1 / 60, scaleX = 1.0711, scaleY = 0.9289}, {time = 1 / 60, scaleX = 1.0968, scaleY = 0.9032}, {time = 1 / 60, scaleX = 1.1264, scaleY = 0.8736}, {time = 1 / 60, scaleX = 1.16, scaleY = 0.84}, {time = 1 / 60, scaleX = 1.0857, scaleY = 0.9249}, {time = 1 / 60, y = -3.7143, scaleX = 1.0229, scaleY = 0.9967}, {time = 1 / 60, y = -6.8571, scaleX = 0.9714, scaleY = 1.0555}, {time = 1 / 60, y = -9.4286, scaleX = 0.9314, scaleY = 1.1012}, {time = 1 / 60, y = -11.4286, scaleX = 0.9029, scaleY = 1.1339}, {time = 1 / 60, y = -12.8571, scaleX = 0.8857, scaleY = 1.1535}, {time = 1 / 60, y = -13.7143, scaleX = 0.88, scaleY = 1.16}, {time = 1 / 60, y = -14, scaleX = 0.8811, scaleY = 1.1586}, {time = 1 / 60, y = -13.86, scaleX = 0.8841, scaleY = 1.1545}, {time = 2 / 60, y = -12.74, scaleX = 0.8951, scaleY = 1.1398}, {time = 1 / 60, y = -11.76, scaleX = 0.9026, scaleY = 1.1298}, {time = 1 / 60, y = -10.5, scaleX = 0.9111, scaleY = 1.1185}, {time = 1 / 60, y = -8.96, scaleX = 0.9203, scaleY = 1.1062}, {time = 2 / 60, y = -5.04, scaleX = 0.94, scaleY = 1.08}, {time = 1 / 60, y = -2.66, scaleX = 0.95, scaleY = 1.0667}, {time = 1 / 60, y = 0, scaleX = 0.9597, scaleY = 1.0538}, {time = 0.05, scaleX = 0.9849, scaleY = 1.0202}, {time = 2 / 60, scaleX = 0.9959, scaleY = 1.0055}, {time = 2 / 60, scaleX = 1, scaleY = 1}}, laps)
+        p_cape.shift({{time = 2 / 60, rot = 14.4152}, {time = 2 / 60, rot = 21.7785}, {time = 2 / 60, rot = 28.09}, {time = 0.05, rot = 35.5848}, {time = 2 / 60, rot = 39.2664}, {time = 2 / 60, rot = 41.8962}, {time = 2 / 60, rot = 43.474}, {time = 2 / 60, rot = 44}, {time = 2 / 60, rot = 42.4694}, {time = 2 / 60, rot = 38.3985}, {time = 2 / 60, rot = 32.5691}, {time = 0.05, rot = 22.2373}, {time = 2 / 60, rot = 15.4309}, {time = 2 / 60, rot = 9.6015}, {time = 2 / 60, rot = 5.5306}, {time = 2 / 60, rot = 4}}, laps)
+        p_body_piv.shift({{time = 1 / 60, rot = 0.2963}, {time = 1 / 60, rot = 1.1852}, {time = 1 / 60, rot = 2.6667}, {time = 2 / 60, rot = 7.4074}, {time = 1 / 60, rot = 10.6667}, {time = 1 / 60, rot = 14.5185}, {time = 1 / 60, rot = 18.963}, {time = 1 / 60, rot = 24}, {time = 1 / 60, rot = 12.3265}, {time = 1 / 60, rot = 2.449}, {time = 1 / 60, rot = -5.6327}, {time = 1 / 60, rot = -11.9184}, {time = 1 / 60, rot = -16.4082}, {time = 1 / 60, rot = -19.102}, {time = 1 / 60, rot = -20}, {time = 2 / 60, rot = -19.3141}, {time = 0.05, rot = -16.2277}, {time = 2 / 60, rot = -13.2785}, {time = 2 / 60, rot = -10}, {time = 2 / 60, rot = -6.7215}, {time = 0.05, rot = -2.524}, {time = 2 / 60, rot = -0.6859}, {time = 2 / 60, rot = 0}}, laps)
+        p_arm_front.shift({{time = 1 / 60, rot = 10.2222}, {time = 1 / 60, rot = 10.8889}, {time = 1 / 60, rot = 12}, {time = 2 / 60, rot = 15.5556}, {time = 1 / 60, rot = 18}, {time = 1 / 60, rot = 20.8889}, {time = 1 / 60, rot = 24.2222}, {time = 1 / 60, rot = 28}, {time = 1 / 60, rot = -21.3469}, {time = 1 / 60, rot = -63.102}, {time = 1 / 60, rot = -97.2653}, {time = 1 / 60, rot = -123.8367}, {time = 1 / 60, rot = -142.8163}, {time = 1 / 60, rot = -154.2041}, {time = 1 / 60, rot = -158}, {time = 1 / 60, rot = -157.2112}, {time = 1 / 60, rot = -155.0974}, {time = 1 / 60, rot = -152.037}, {time = 2 / 60, rot = -144.5912}, {time = 1 / 60, rot = -140.963}, {time = 1 / 60, rot = -137.9026}, {time = 1 / 60, rot = -135.7888}, {time = 1 / 60, rot = -135}, {time = 1 / 60, rot = -130.6447}, {time = 1 / 60, rot = -118.9726}, {time = 1 / 60, rot = -102.0741}, {time = 2 / 60, rot = -60.9602}, {time = 1 / 60, rot = -40.9259}, {time = 1 / 60, rot = -24.0274}, {time = 1 / 60, rot = -12.3553}, {time = 1 / 60, rot = -8}}, laps)
+        p_wrist.shift({{time = 1 / 60, rot = 20.679}, {time = 1 / 60, rot = 22.716}, {time = 1 / 60, rot = 26.1111}, {time = 2 / 60, rot = 36.9753}, {time = 1 / 60, rot = 44.4444}, {time = 1 / 60, rot = 53.2716}, {time = 1 / 60, rot = 63.4568}, {time = 1 / 60, rot = 75}, {time = 1 / 60, rot = 84.8163}, {time = 1 / 60, rot = 93.1224}, {time = 1 / 60, rot = 99.9184}, {time = 1 / 60, rot = 105.2041}, {time = 1 / 60, rot = 108.9796}, {time = 1 / 60, rot = 111.2449}, {time = 1 / 60, rot = 112}, {time = 2 / 60, rot = 108.1591}, {time = 0.05, rot = 90.8752}, {time = 2 / 60, rot = 74.3594}, {time = 2 / 60, rot = 56}, {time = 2 / 60, rot = 37.6406}, {time = 0.05, rot = 14.1344}, {time = 2 / 60, rot = 3.8409}, {time = 2 / 60, rot = 0}}, laps)
+        p_hammer_arc.shift({{time = 11 / 60}, {time = 1 / 60, alpha = 0.7111}, {time = 1 / 60, alpha = 0.5444}, {time = 1 / 60, alpha = 0.4}, {time = 2 / 60, alpha = 0.1778}, {time = 1 / 60, alpha = 0.1}, {time = 1 / 60, alpha = 0.0444}, {time = 1 / 60, alpha = 0.0111}, {time = 1 / 60, alpha = 0}, {time = 14 / 60}}, laps)
+        func ev0(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('scoop')
+            end
+        end
+        func ev1(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_fx.show()
+            p_hammer_fx.play({time = 0.28, frames = {0, 1, 3, 1}}, px.INF)
+        end
+        func ev2(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_arc.show()
+        end
+        func ev3(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('launch_hit')
+            end
+        end
+        func ev4(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_arc.hide()
+        end
+        func ev5(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_fx.hide()
+            p_furnace_core.play({time = 0.72, frames = {0, 1, 0, 1}}, px.INF)
+            p_lantern.play({time = 0.56, frames = {0, 1, 0, 1}}, px.INF)
+        end
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                p_hammer_arc.hide()
+                p_hammer_fx.hide()
+                p_hammer_fx.play({time = 0.28, frames = {0, 1, 3, 1}}, px.INF)
+                p_furnace_core.play({time = 0.24, frames = {1, 2, 1, 2}}, px.INF)
+                p_lantern.play({time = 0.22, frames = {1, 2, 1, 2}}, px.INF)
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 0.15, onEnd = ev0}, {time = 1 / 60, onEnd = ev1}, {time = 1 / 60, onEnd = ev2}, {time = 5 / 60, onEnd = ev3}, {time = 5 / 60, onEnd = ev4}, {time = 0.05, onEnd = ev5}, {time = 10 / 60, onEnd = lapEnd}}, laps)
+    end
+
+    func play_overcharge(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then 1 else loops
+        let p_root = self.parts['root']
+        let p_cape = self.parts['cape']
+        let p_body_piv = self.parts['body_piv']
+        let p_arm_back = self.parts['arm_back']
+        let p_lantern = self.parts['lantern']
+        let p_furnace_core = self.parts['furnace_core']
+        let p_arm_front = self.parts['arm_front']
+        let p_wrist = self.parts['wrist']
+        let p_hammer_arc = self.parts['hammer_arc']
+        let p_hammer_fx = self.parts['hammer_fx']
+        p_root.setY(0)
+        p_root.setScaleX(1)
+        p_root.setScaleY(1)
+        p_cape.setRot(4)
+        p_body_piv.setRot(0)
+        p_arm_back.setRot(-26)
+        p_lantern.setRot(26)
+        p_arm_front.setRot(-8)
+        p_wrist.setRot(0)
+        p_furnace_core.play({time = 0.24, frames = {1, 2, 1, 2}}, px.INF)
+        p_lantern.play({time = 0.22, frames = {1, 2, 1, 2}}, px.INF)
+        p_hammer_arc.hide()
+        p_hammer_fx.hide()
+        p_hammer_fx.play({time = 0.28, frames = {0, 1, 3, 1}}, px.INF)
+        p_root.shift({{time = 2 / 60, scaleX = 1.0031, scaleY = 0.9969}, {time = 2 / 60, scaleX = 1.0122, scaleY = 0.9878}, {time = 1 / 60, scaleX = 1.0191, scaleY = 0.9809}, {time = 2 / 60, scaleX = 1.0375, scaleY = 0.9625}, {time = 2 / 60, scaleX = 1.062, scaleY = 0.938}, {time = 2 / 60, scaleX = 1.0926, scaleY = 0.9074}, {time = 1 / 60, scaleX = 1.1102, scaleY = 0.8898}, {time = 2 / 60, scaleX = 1.15, scaleY = 0.85}, {time = 2 / 60}, {time = 1 / 60, y = -4.2449}, {time = 1 / 60, y = -7.8367}, {time = 1 / 60, y = -10.7755}, {time = 1 / 60, y = -13.0612}, {time = 1 / 60, y = -14.6939}, {time = 1 / 60, y = -15.6735, scaleX = 0.92, scaleY = 1.16}, {time = 1 / 60, y = -16, scaleX = 0.9424, scaleY = 1.1281}, {time = 1 / 60, y = -15.8678, scaleX = 0.9628, scaleY = 1.0989}, {time = 1 / 60, y = -15.4711, scaleX = 0.9813, scaleY = 1.0725}, {time = 1 / 60, y = -14.8099, scaleX = 0.9978, scaleY = 1.0489}, {time = 1 / 60, y = -13.8843, scaleX = 1.0124, scaleY = 1.0281}, {time = 1 / 60, y = -12.6942, scaleX = 1.025, scaleY = 1.01}, {time = 1 / 60, y = -11.2397, scaleX = 1.0357, scaleY = 0.9947}, {time = 1 / 60, y = -9.5207, scaleX = 1.0444, scaleY = 0.9822}, {time = 1 / 60, y = -7.5372, scaleX = 1.0513, scaleY = 0.9725}, {time = 2 / 60, y = -2.7769, scaleX = 1.059, scaleY = 0.9614}, {time = 1 / 60, y = 0, scaleX = 1.06, scaleY = 0.96}, {time = 2 / 60, scaleX = 1.0556, scaleY = 0.963}, {time = 1 / 60, scaleX = 1.0506, scaleY = 0.9662}, {time = 2 / 60, scaleX = 1.0374, scaleY = 0.975}, {time = 1 / 60, scaleX = 1.03, scaleY = 0.98}, {time = 2 / 60, scaleX = 1.0156, scaleY = 0.9896}, {time = 1 / 60, scaleX = 1.0094, scaleY = 0.9938}, {time = 2 / 60, scaleX = 1.0012, scaleY = 0.9992}, {time = 1 / 60, scaleX = 1, scaleY = 1}}, laps)
+        p_cape.shift({{time = 0.05, rot = 16.1983}, {time = 0.05, rot = 26.6116}, {time = 2 / 60, rot = 32.562}, {time = 0.05, rot = 40}, {time = 0.05, rot = 45.6529}, {time = 0.05, rot = 49.5207}, {time = 2 / 60, rot = 51.1074}, {time = 0.05, rot = 52}, {time = 0.05, rot = 49.9375}, {time = 0.05, rot = 44.5}, {time = 0.05, rot = 36.8125}, {time = 0.05, rot = 28}, {time = 0.05, rot = 19.1875}, {time = 0.05, rot = 11.5}, {time = 0.05, rot = 6.0625}, {time = 0.05, rot = 4}}, laps)
+        p_body_piv.shift({{time = 2 / 60, rot = 0.2857}, {time = 2 / 60, rot = 1.1429}, {time = 1 / 60, rot = 1.7857}, {time = 2 / 60, rot = 3.5}, {time = 2 / 60, rot = 5.7857}, {time = 2 / 60, rot = 8.6429}, {time = 1 / 60, rot = 10.2857}, {time = 2 / 60, rot = 14}, {time = 1 / 60, rot = 7.4375}, {time = 1 / 60, rot = 1.75}, {time = 1 / 60, rot = -3.0625}, {time = 1 / 60, rot = -7}, {time = 1 / 60, rot = -10.0625}, {time = 1 / 60, rot = -12.25}, {time = 1 / 60, rot = -13.5625}, {time = 1 / 60, rot = -14}, {time = 0.05, rot = -13.3984}, {time = 0.05, rot = -11.8125}, {time = 0.05, rot = -9.5703}, {time = 0.05, rot = -7}, {time = 0.05, rot = -4.4297}, {time = 0.05, rot = -2.1875}, {time = 0.05, rot = -0.6016}, {time = 0.05, rot = 0}}, laps)
+        p_arm_back.shift({{time = 2 / 60, rot = -25.2245}, {time = 2 / 60, rot = -22.898}, {time = 1 / 60, rot = -21.1531}, {time = 2 / 60, rot = -16.5}, {time = 2 / 60, rot = -10.2959}, {time = 2 / 60, rot = -2.5408}, {time = 1 / 60, rot = 1.9184}, {time = 2 / 60, rot = 12}, {time = 1 / 60, rot = -24.0938}, {time = 1 / 60, rot = -55.375}, {time = 1 / 60, rot = -81.8438}, {time = 1 / 60, rot = -103.5}, {time = 1 / 60, rot = -120.3438}, {time = 1 / 60, rot = -132.375}, {time = 1 / 60, rot = -139.5938}, {time = 1 / 60, rot = -142}, {time = 2 / 60, rot = -141.1111}, {time = 1 / 60, rot = -140.125}, {time = 2 / 60, rot = -137.4861}, {time = 1 / 60, rot = -136}, {time = 2 / 60, rot = -133.1111}, {time = 1 / 60, rot = -131.875}, {time = 2 / 60, rot = -130.2361}, {time = 1 / 60, rot = -130}, {time = 2 / 60, rot = -122.2963}, {time = 1 / 60, rot = -113.75}, {time = 2 / 60, rot = -90.8796}, {time = 1 / 60, rot = -78}, {time = 2 / 60, rot = -52.963}, {time = 1 / 60, rot = -42.25}, {time = 2 / 60, rot = -28.0463}, {time = 1 / 60, rot = -26}}, laps)
+        p_lantern.shift({{time = 0.05, rot = 55.4793}, {time = 0.05, rot = 80.6446}, {time = 2 / 60, rot = 95.0248}, {time = 0.05, rot = 113}, {time = 0.05, rot = 126.6612}, {time = 0.05, rot = 136.0083}, {time = 2 / 60, rot = 139.843}, {time = 0.05, rot = 142}, {time = 0.05, rot = 137.0156}, {time = 0.05, rot = 123.875}, {time = 0.05, rot = 105.2969}, {time = 0.05, rot = 84}, {time = 0.05, rot = 62.7031}, {time = 0.05, rot = 44.125}, {time = 0.05, rot = 30.9844}, {time = 0.05, rot = 26}}, laps)
+        p_arm_front.shift({{time = 2 / 60, rot = -7.4694}, {time = 2 / 60, rot = -5.8776}, {time = 1 / 60, rot = -4.6837}, {time = 2 / 60, rot = -1.5}, {time = 2 / 60, rot = 2.7449}, {time = 2 / 60, rot = 8.051}, {time = 1 / 60, rot = 11.102}, {time = 2 / 60, rot = 18}, {time = 1 / 60, rot = -24.6563}, {time = 1 / 60, rot = -61.625}, {time = 1 / 60, rot = -92.9063}, {time = 1 / 60, rot = -118.5}, {time = 1 / 60, rot = -138.4063}, {time = 1 / 60, rot = -152.625}, {time = 1 / 60, rot = -161.1563}, {time = 1 / 60, rot = -164}, {time = 2 / 60, rot = -163.1111}, {time = 1 / 60, rot = -162.125}, {time = 2 / 60, rot = -159.4861}, {time = 1 / 60, rot = -158}, {time = 2 / 60, rot = -155.1111}, {time = 1 / 60, rot = -153.875}, {time = 2 / 60, rot = -152.2361}, {time = 1 / 60, rot = -152}, {time = 2 / 60, rot = -141.3333}, {time = 1 / 60, rot = -129.5}, {time = 2 / 60, rot = -97.8333}, {time = 1 / 60, rot = -80}, {time = 2 / 60, rot = -45.3333}, {time = 1 / 60, rot = -30.5}, {time = 2 / 60, rot = -10.8333}, {time = 1 / 60, rot = -8}}, laps)
+        p_wrist.shift({{time = 0.05, rot = 2.1942}, {time = 0.05, rot = 8.7769}, {time = 2 / 60, rot = 15.6033}, {time = 0.05, rot = 29.5}, {time = 0.05, rot = 47.7851}, {time = 0.05, rot = 70.4587}, {time = 2 / 60, rot = 88.0124}, {time = 0.05, rot = 118}, {time = 2 / 60, rot = 117.2593}, {time = 1 / 60, rot = 116.4375}, {time = 2 / 60, rot = 114.2384}, {time = 1 / 60, rot = 113}, {time = 2 / 60, rot = 110.5926}, {time = 1 / 60, rot = 109.5625}, {time = 2 / 60, rot = 108.1968}, {time = 1 / 60, rot = 108}, {time = 2 / 60, rot = 100}, {time = 1 / 60, rot = 91.125}, {time = 2 / 60, rot = 67.375}, {time = 1 / 60, rot = 54}, {time = 2 / 60, rot = 28}, {time = 1 / 60, rot = 16.875}, {time = 2 / 60, rot = 2.125}, {time = 1 / 60, rot = 0}}, laps)
+        func ev0(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_hammer_fx.show()
+            p_hammer_fx.play({time = 0.2, frames = {0, 2, 1, 2}}, px.INF)
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('charge_up')
+            end
+        end
+        func ev1(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_furnace_core.play({time = 0.2, frames = {2, 3, 2, 3}}, px.INF)
+            p_lantern.play({time = 0.18, frames = {2, 3, 2, 3}}, px.INF)
+        end
+        func ev2(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('forge_burst')
+            end
+        end
+        func ev3(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_furnace_core.play({time = 0.72, frames = {0, 1, 0, 1}}, px.INF)
+            p_lantern.play({time = 0.56, frames = {0, 1, 0, 1}}, px.INF)
+            p_hammer_fx.hide()
+        end
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                p_furnace_core.play({time = 0.24, frames = {1, 2, 1, 2}}, px.INF)
+                p_lantern.play({time = 0.22, frames = {1, 2, 1, 2}}, px.INF)
+                p_hammer_arc.hide()
+                p_hammer_fx.hide()
+                p_hammer_fx.play({time = 0.28, frames = {0, 1, 3, 1}}, px.INF)
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 14 / 60, onEnd = ev0}, {time = 4 / 60, onEnd = ev1}, {time = 4 / 60, onEnd = ev2}, {time = 16 / 60, onEnd = ev3}, {time = 8 / 60, onEnd = lapEnd}}, laps)
+    end
+end
+
+-- 만든다. 그룹이라서 setXY, setRot, shift 같은 것을 그대로 쓴다
+func spawn(x = 0, y = 0)
+    let h = Sentinel()
+    h.setXY(x, y)
+    return h
+end

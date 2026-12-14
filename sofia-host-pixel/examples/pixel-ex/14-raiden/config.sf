@@ -1,0 +1,7 @@
+-- 14-raiden: 라이덴 스타일 480x640 종스크롤 아케이드 슈팅 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 640
+const TITLE = '14 RAIDEN'
+const FPS = 60
+const BACKGROUND = '#1b3d20'

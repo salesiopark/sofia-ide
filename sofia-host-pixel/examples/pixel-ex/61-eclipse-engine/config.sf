@@ -1,0 +1,7 @@
+-- 61-eclipse-engine: 월식의 기관 — 노멀맵 × 동적 조명 × Box2D 물리 퍼즐 액션 (800x600, 60FPS)
+const HOST = 'pixel'
+const WIDTH = 800
+const HEIGHT = 600
+const TITLE = '61 Eclipse Engine — 월식의 기관'
+const FPS = 60
+const BACKGROUND = '#080a12'

@@ -1,0 +1,1784 @@
+-- 15-metroid: 메트로이드(Metroid) 스타일 횡스크롤 탐험 액션 (480x320)
+-- pixel.Scene 기반 8개 씬 구조:
+--   Title, Room0~Room3(RoomScene 상속), Pause, GameOver, Victory
+--   * 구역 이동 시 'slideRight' / 'slideLeft' 씬 전환으로 클래식 메트로이드 문 스크롤 연출
+--   * Enter로 Pause 씬 전환 시 현재 구역의 모든 적·탄환·이펙트가 그대로 멈췄다가 복귀 시 이어짐
+--   * 18종의 PNG 스프라이트/타일/배경 + 7종의 WAV 효과음 활용
+-- 조작:
+--   방향키 / WASD : 이동 및 위쪽 조준(UP)
+--   DOWN          : 모프 볼(Morph Ball) 변신 (획득 후)
+--   Z (a) / SPACE : 점프 (모프 볼 해제)
+--   X (b)         : 파워 빔 발사 (모프 볼 상태에서는 모프 폭탄 설치!)
+--   C (x) / V (y) : 미사일 발사 (빨간 문 영구 해제 & 4배 데미지)
+--   Enter (start) : 시작 / 일시정지 / 이어하기, Esc 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- ---------------------------------------------------------------- 상수
+
+const HUD_H = 32
+const TILE = 24
+const COLS = 20
+const ROWS = 12
+
+const HALF_W = 7
+const STAND_H = 17
+const BALL_H = 8
+
+const MOVE_SPD = 134
+const BALL_SPD = 148
+const GRAVITY = 720
+const MAX_FALL = 360
+const JUMP_VEL = -355
+
+-- ---------------------------------------------------------------- 4개 연결 구역 맵 데이터
+-- '#' : 이끼 낀 암석 (tile_rock.png)
+-- '=' : 초조 강철 발판 (tile_metal.png)
+-- '~' : 끓는 산성 용액 (tile_acid.png)
+-- 'B' : 블루 블래스트 도어 (빔/미사일로 개방)
+-- 'R' : 레드 미사일 도어 (미사일로 영구 해제)
+
+let ROOM_NAMES = {
+    'LANDING CAVERN',
+    'CHOZO SHAFT',
+    'ACID VAULT',
+    'MOTHER CORE',
+}
+
+let ROOM_MAPS = {
+    -- Room 0: LANDING CAVERN (모프 볼 획득 + 기본 탐험)
+    {
+        '####################',
+        '#..................#',
+        '#..................#',
+        '#..................#',
+        '#..................#',
+        '#=====.............#',
+        '#..................#',
+        '#.......===........B',
+        '#..................B',
+        '#..................B',
+        '####====####====####',
+        '####################',
+    },
+    -- Room 1: CHOZO SHAFT (1타일 모프 볼 터널 → 미사일 탱크 & 에너지 탱크 → 빨간 문)
+    {
+        '####################',
+        '#........#####.....#',
+        '#........#####.....#',
+        '#........#####.....#',
+        '#..................#',
+        '#.......===========#',
+        '#..................#',
+        'B...===.....===....R',
+        'B..................R',
+        'B..................R',
+        '####====####====####',
+        '####################',
+    },
+    -- Room 2: ACID VAULT (산성 늪 + 메트로이드 수호 + 보너스 미사일)
+    {
+        '####################',
+        '#..................#',
+        '#..................#',
+        '#..................#',
+        '#........==........#',
+        '#..................#',
+        '#....===....===....#',
+        'B..................B',
+        'B.....========.....B',
+        'B..................B',
+        '####~~~~~~~~~~~~####',
+        '####################',
+    },
+    -- Room 3: MOTHER CORE (최종 보스전!)
+    {
+        '####################',
+        '#..................#',
+        '#..................#',
+        '#..................#',
+        '#..................#',
+        '#.......===........#',
+        '#..................#',
+        'B...===............#',
+        'B..................#',
+        'B..................#',
+        '####====####========',
+        '####################',
+    },
+}
+
+-- ---------------------------------------------------------------- 공유 효과음 (7종 WAV)
+
+let sfxBeam = px.Sound('beam.wav').setVolume(0.45)
+let sfxMissile = px.Sound('missile.wav').setVolume(0.55)
+let sfxJump = px.Sound('jump.wav').setVolume(0.45)
+let sfxMorph = px.Sound('morph.wav').setVolume(0.5)
+let sfxHit = px.Sound('hit.wav').setVolume(0.5)
+let sfxBoom = px.Sound('boom.wav').setVolume(0.6)
+let sfxItem = px.Sound('item.wav').setVolume(0.6)
+
+-- ---------------------------------------------------------------- 씬 간 공유 탐험 상태
+
+let ROOM_SCENES = {}
+
+let score = 0
+let bestScore = 0
+let energy = 99
+let maxEnergy = 99
+let missiles = 0
+let maxMissiles = 0
+let hasMorph = false
+let isMorphed = false
+let facing = 1
+let invulnTimer = 0
+
+let collectedItems = {morph0 = false, msl1 = false, eng1 = false, msl2 = false}
+let redDoorUnlocked = false
+let bossDefeated = false
+let visitedRooms = {true, false, false, false}
+
+let activeRoomIdx = 0
+let activeRoomScene = nil
+let resumingFromPause = false
+let enterSide = 'none'
+let enterY = HUD_H + 10 * TILE - STAND_H - 0.05
+let showIntroBanner = true
+
+func countCollectedItems()
+    let n = 0
+    if collectedItems['morph0'] then n += 1 end
+    if collectedItems['msl1'] then n += 1 end
+    if collectedItems['eng1'] then n += 1 end
+    if collectedItems['msl2'] then n += 1 end
+    return n
+end
+
+func resetRun()
+    score = 0
+    energy = 99
+    maxEnergy = 99
+    missiles = 0
+    maxMissiles = 0
+    hasMorph = false
+    isMorphed = false
+    facing = 1
+    invulnTimer = 0
+    collectedItems = {morph0 = false, msl1 = false, eng1 = false, msl2 = false}
+    redDoorUnlocked = false
+    bossDefeated = false
+    visitedRooms = {true, false, false, false}
+    activeRoomIdx = 0
+    activeRoomScene = ROOM_SCENES[0]
+    resumingFromPause = false
+    enterSide = 'none'
+    enterY = HUD_H + 10 * TILE - STAND_H - 0.05
+    showIntroBanner = true
+end
+
+-- ---------------------------------------------------------------- 좌표 도우미
+
+func tileCenterX(c)
+    return c * TILE + TILE / 2
+end
+
+func tileCenterY(r)
+    return HUD_H + r * TILE + TILE / 2
+end
+
+func colAt(x)
+    return math.floor(x / TILE)
+end
+
+func rowAt(y)
+    return math.floor((y - HUD_H) / TILE)
+end
+
+-- ---------------------------------------------------------------- 타이틀 씬
+
+class Title(px.Scene)
+    let bestText = nil
+    let hero = nil
+    let met = nil
+    let timeNow = 0
+
+    func init()
+        super.init()
+
+        -- 배경 동굴 + 장식 테두리
+        px.Image('bg_cavern.png').setXY(WIDTH / 2, HEIGHT / 2)
+
+        for c = 0, COLS - 1 do
+            px.Image('tile_rock.png').setXY(tileCenterX(c), 12)
+            px.Image('tile_rock.png').setXY(tileCenterX(c), HEIGHT - 12)
+        end
+        for r = 1, 11 do
+            px.Image('tile_rock.png').setXY(12, r * TILE + 12)
+            px.Image('tile_rock.png').setXY(WIDTH - 12, r * TILE + 12)
+        end
+        px.Image('door_blue.png').setXY(WIDTH - 8, HEIGHT / 2 + 40).setScaleX(-1)
+
+        -- 부유 포자 (shift 무한 왕복)
+        for _ = 1, 18 do
+            let sx = math.random(28, WIDTH - 28)
+            let sy = math.random(32, HEIGHT - 32)
+            let dot = px.Rect(2, 2, '#67e8f9').setXY(sx, sy).setAlpha(0.55)
+            dot.shift({
+                {time = 1.6 + math.random() * 1.2, y = sy - 22, alpha = 0.15},
+                {time = 1.6 + math.random() * 1.2, y = sy + 6, alpha = 0.65},
+            }, math.HUGE)
+        end
+
+        -- 타이틀 카드
+        let panel = px.Rect(392, 212, '#070d1c').setXY(WIDTH / 2, HEIGHT / 2)
+        panel.setLineColor('#22d3ee').setLineWidth(2).setAlpha(0.9)
+
+        self.hero = px.Image('hero_idle.png').setXY(WIDTH / 2 - 146, HEIGHT / 2 - 44).setScale(1.45)
+        self.met = px.Image('metroid.png').setXY(WIDTH / 2 + 144, HEIGHT / 2 - 44).setScale(1.25)
+
+        px.Text('METROID : ZEBES', '#38bdf8').setXY(WIDTH / 2, HEIGHT / 2 - 60).setScale(2.8)
+        px.Text('SUBTERRANEAN CHOZO EXPEDITION', '#fbbf24').setXY(WIDTH / 2, HEIGHT / 2 - 30).setScale(1.2)
+
+        px.Text('ARROWS / WASD : MOVE   UP : AIM UP', '#e2e8f0').setXY(WIDTH / 2, HEIGHT / 2 + 2).setScale(1.15)
+        px.Text('Z : JUMP   X : BEAM / BOMB   C : MISSILE', '#7dd3fc').setXY(WIDTH / 2, HEIGHT / 2 + 24).setScale(1.15)
+        px.Text('DOWN : MORPH BALL    ENTER : PAUSE', '#a7f3d0').setXY(WIDTH / 2, HEIGHT / 2 + 46).setScale(1.15)
+
+        self.bestText = px.Text('', '#94a3b8').setXY(WIDTH / 2, HEIGHT / 2 + 68)
+
+        let goHint = px.Text('PRESS Z OR ENTER TO START', '#4ade80').setXY(WIDTH / 2, HEIGHT / 2 + 88).setScale(1.45)
+        goHint.shift({
+            {time = 0.55, alpha = 0.25},
+            {time = 0.55, alpha = 1.0},
+        }, math.HUGE)
+    end
+
+    func beforeShow()
+        if bestScore > 0 then
+            self.bestText.setText('BEST SCORE: {bestScore}').setColor('#fde047')
+        else
+            self.bestText.setText('4 CONNECTED CHAMBERS  -  DEFEAT MOTHER CORE').setColor('#94a3b8')
+        end
+    end
+
+    func update(dt)
+        self.timeNow += dt
+        let pulse = 1.25 + math.sin(self.timeNow * 300) * 0.08
+        self.met.setY(HEIGHT / 2 - 44 + math.sin(self.timeNow * 180) * 5).setScaleX(pulse).setScaleY(2.5 - pulse)
+        if px.pressed('a') or px.pressed('start') or px.keyPressed('space') then
+            resetRun()
+            sfxItem.play()
+            px.goto(Room0, 'fade', 0.45)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 구역 공통 베이스 씬 (RoomScene)
+
+class RoomScene(px.Scene)
+    let idx = 0
+    let active = false
+    let timeNow = 0
+
+    -- 레이어
+    let bgLayer = nil
+    let tileLayer = nil
+    let entityLayer = nil
+    let playerLayer = nil
+    let fxLayer = nil
+    let hudLayer = nil
+
+    -- 플레이어 위치/물리 & 5종 PNG
+    let heroX = 120
+    let heroY = 250
+    let vx = 0
+    let vy = 0
+    let onGround = false
+    let fireCd = 0
+    let missileCd = 0
+    let acidTick = 0
+    let runAnimT = 0
+    let ballRot = 0
+    let shakeTimer = 0
+    let shakeAmt = 0
+    let victoryTimer = 0
+
+    let heroGroup = nil
+    let sprIdle = nil
+    let sprRun1 = nil
+    let sprRun2 = nil
+    let sprJump = nil
+    let sprBall = nil
+
+    -- 방 동적 오브젝트
+    let doors = {}
+    let items = {}
+    let enemies = {}
+    let boss = nil
+    let playerShots = {}
+    let bombs = {}
+    let enemyShots = {}
+    let pickups = {}
+    let acidCols = {}
+    let spores = {}
+
+    -- HUD 요소
+    let energyText = nil
+    let energyBarFill = nil
+    let missileText = nil
+    let morphBadge = nil
+    let roomNameText = nil
+    let mapCells = {}
+    let bannerText = nil
+    let bossBarGroup = nil
+    let bossBarFill = nil
+
+    func init(roomIndex)
+        super.init()
+        self.idx = roomIndex
+
+        -- 6단계 Z-레이어 (Group 기본 원점은 화면 중앙이므로 (0,0)으로 고정)
+        self.bgLayer = px.Group().setXY(0, 0)
+        self.tileLayer = px.Group().setXY(0, 0)
+        self.entityLayer = px.Group().setXY(0, 0)
+        self.playerLayer = px.Group().setXY(0, 0)
+        self.fxLayer = px.Group().setXY(0, 0)
+        self.hudLayer = px.Group().setXY(0, 0)
+
+        -- 배경 PNG (보스실만 bg_boss.png)
+        let bgImg = if self.idx == 3 then 'bg_boss.png' else 'bg_cavern.png'
+        let bg = px.Image(bgImg)
+        self.bgLayer.add(bg)
+        bg.setXY(WIDTH / 2, HEIGHT / 2)
+
+        -- 배경 부유 포자 / 불티
+        let spCol = if self.idx == 3 then '#fb7185' else '#67e8f9'
+        for _ = 1, 16 do
+            let sx = math.random(14, WIDTH - 14)
+            let sy = math.random(HUD_H + 8, HEIGHT - 8)
+            let p = px.Rect(2, 2, spCol)
+            self.bgLayer.add(p)
+            p.setXY(sx, sy).setAlpha(0.45)
+            self.spores:push({x = sx, y = sy, vy = -math.random(10, 24), phase = math.random(0, 359), spr = p})
+        end
+
+        -- 정적 타일 맵은 씬 생성 시 딱 한 번만 배치!
+        let grid = ROOM_MAPS[self.idx]
+        for r = 0, ROWS - 1 do
+            for c = 0, COLS - 1 do
+                let ch = grid[r][c]
+                let cx = tileCenterX(c)
+                let cy = tileCenterY(r)
+                if ch == '#' then
+                    let s = px.Image('tile_rock.png')
+                    self.tileLayer.add(s)
+                    s.setXY(cx, cy)
+                elseif ch == '=' then
+                    let s = px.Image('tile_metal.png')
+                    self.tileLayer.add(s)
+                    s.setXY(cx, cy)
+                elseif ch == '~' then
+                    let s = px.Image('tile_acid.png')
+                    self.tileLayer.add(s)
+                    s.setXY(cx, cy)
+                    self.acidCols:push({x = cx, y = cy - 10})
+                end
+            end
+        end
+
+        -- 플레이어 5종 PNG 그룹
+        self.heroGroup = px.Group()
+        self.playerLayer.add(self.heroGroup)
+        self.sprIdle = px.Image('hero_idle.png')
+        self.sprRun1 = px.Image('hero_run1.png')
+        self.sprRun2 = px.Image('hero_run2.png')
+        self.sprJump = px.Image('hero_jump.png')
+        self.sprBall = px.Image('hero_ball.png')
+        self.heroGroup.add(self.sprIdle, self.sprRun1, self.sprRun2, self.sprJump, self.sprBall)
+        self.sprRun1.hide()
+        self.sprRun2.hide()
+        self.sprJump.hide()
+        self.sprBall.hide()
+
+        -- 상단 32px HUD
+        let hudBg = px.Rect(WIDTH, HUD_H, '#090f1f')
+        self.hudLayer.add(hudBg)
+        hudBg.setXY(WIDTH / 2, HUD_H / 2)
+
+        let hudLine = px.Rect(WIDTH, 2, '#1e3a5f')
+        self.hudLayer.add(hudLine)
+        hudLine.setXY(WIDTH / 2, HUD_H - 1)
+
+        self.energyText = px.Text('EN 99/99', '#e2e8f0')
+        self.hudLayer.add(self.energyText)
+        self.energyText.setXY(58, 9)
+
+        let eBg = px.Rect(88, 7, '#1e293b')
+        self.hudLayer.add(eBg)
+        eBg.setXY(58, 22).setLineColor('#475569').setLineWidth(1)
+
+        self.energyBarFill = px.Rect(86, 5, '#22d3ee')
+        self.hudLayer.add(self.energyBarFill)
+        self.energyBarFill.setXY(58, 22)
+
+        self.missileText = px.Text('MSL --', '#64748b')
+        self.hudLayer.add(self.missileText)
+        self.missileText.setXY(150, 16)
+
+        self.morphBadge = px.Text('----', '#475569')
+        self.hudLayer.add(self.morphBadge)
+        self.morphBadge.setXY(216, 16)
+
+        self.roomNameText = px.Text(ROOM_NAMES[self.idx], '#7dd3fc')
+        self.hudLayer.add(self.roomNameText)
+        self.roomNameText.setXY(322, 16)
+
+        for i = 0, 3 do
+            let cell = px.Rect(11, 9, '#1e293b')
+            self.hudLayer.add(cell)
+            cell.setXY(418 + i * 14, 16).setLineColor('#94a3b8').setLineWidth(1)
+            self.mapCells:push(cell)
+        end
+
+        -- 보스 체력바 (천장 타일 아래 여유 공간에 배치)
+        self.bossBarGroup = px.Group()
+        self.hudLayer.add(self.bossBarGroup)
+        self.bossBarGroup.setXY(WIDTH / 2, HUD_H + 36).hide()
+
+        let bLabel = px.Text('MOTHER CORE', '#fca5a5')
+        self.bossBarGroup.add(bLabel)
+        bLabel.setXY(0, -10)
+
+        let bBg = px.Rect(184, 8, '#1e1b2e')
+        self.bossBarGroup.add(bBg)
+        bBg.setXY(0, 2).setLineColor('#ef4444').setLineWidth(1)
+
+        self.bossBarFill = px.Rect(180, 6, '#ef4444')
+        self.bossBarGroup.add(self.bossBarFill)
+        self.bossBarFill.setXY(0, 2)
+
+        self.bannerText = px.Text('', '#fde047')
+        self.hudLayer.add(self.bannerText)
+        self.bannerText.setScale(1.35).setXY(WIDTH / 2, HUD_H + 54).setAlpha(0)
+    end
+
+    -- -------------------------------- 타일/충돌 도우미
+
+    func tileChar(c, r)
+        if r < 0 or r >= ROWS then return '#' end
+        if c < 0 or c >= COLS then return '.' end
+        return ROOM_MAPS[self.idx][r][c]
+    end
+
+    func findDoor(side)
+        for d in self.doors do
+            if d.side == side then return d end
+        end
+        return nil
+    end
+
+    func isSolidCell(c, r)
+        let ch = self.tileChar(c, r)
+        if ch == '#' or ch == '=' then return true end
+        if ch == 'B' or ch == 'R' then
+            let side = if c == 0 then 'left' else 'right'
+            let d = self.findDoor(side)
+            if d ~= nil and d.openTimer > 0 then return false end
+            return true
+        end
+        return false
+    end
+
+    func boxHitsSolid(cx, cy, hw, hh)
+        let c0 = colAt(cx - hw)
+        let c1 = colAt(cx + hw)
+        let r0 = rowAt(cy - hh)
+        let r1 = rowAt(cy + hh)
+        for r = r0, r1 do
+            for c = c0, c1 do
+                if self.isSolidCell(c, r) then return true end
+            end
+        end
+        return false
+    end
+
+    func isOverAcid(cx, cy, hw, hh)
+        let c0 = colAt(cx - hw)
+        let c1 = colAt(cx + hw)
+        let r = rowAt(cy + hh - 2)
+        for c = c0, c1 do
+            if self.tileChar(c, r) == '~' then return true end
+        end
+        return false
+    end
+
+    -- -------------------------------- 이펙트 & HUD
+
+    func triggerShake(amt, dur)
+        if amt > self.shakeAmt then self.shakeAmt = amt end
+        if dur > self.shakeTimer then self.shakeTimer = dur end
+    end
+
+    func showBanner(msg, col)
+        self.bannerText.setText(msg).setColor(col).setAlpha(1)
+        self.bannerText.stopShift()
+        self.bannerText.shift({
+            {time = 1.6, alpha = 1},
+            {time = 0.5, alpha = 0},
+        })
+    end
+
+    func spawnBurst(x, y, col, count, spdMax)
+        for _ = 1, count do
+            let ang = math.random(0, 359)
+            let spd = math.random(35, spdMax)
+            let sz = math.random(2, 4)
+            let p = px.Rect(sz, sz, col)
+            self.fxLayer.add(p)
+            p.setXY(x, y)
+                .setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd)
+                .setDrot(math.random(-280, 280)).setDalpha(-2.8)
+                .removeAfter(0.36)
+        end
+    end
+
+    func spawnExplosion(x, y, big)
+        let r0 = if big then 8 else 4
+        let sc = if big then 5.2 else 3.2
+        let dur = if big then 0.36 else 0.24
+
+        let ring = px.Circle(r0, nil)
+        self.fxLayer.add(ring)
+        ring.setLineColor('#fde047').setLineWidth(2).setXY(x, y).setAlpha(0.95)
+            .shift({time = dur, scale = sc, alpha = 0, onEnd = func(o, n) o.remove() end})
+
+        let core = px.Circle(r0, '#f97316')
+        self.fxLayer.add(core)
+        core.setXY(x, y).setAlpha(0.9)
+            .shift({time = dur * 0.8, scale = sc * 0.68, alpha = 0, onEnd = func(o, n) o.remove() end})
+
+        self.spawnBurst(x, y, '#fef08a', if big then 12 else 6, if big then 160 else 100)
+        self.spawnBurst(x, y, '#ef4444', if big then 8 else 4, if big then 130 else 80)
+    end
+
+    func spawnSmoke(x, y)
+        let s = px.Circle(3, '#cbd5e1')
+        self.fxLayer.add(s)
+        s.setXY(x, y).setAlpha(0.65)
+            .shift({time = 0.28, scale = 2.4, alpha = 0, onEnd = func(o, n) o.remove() end})
+    end
+
+    func spawnMuzzle(x, y, col)
+        let m = px.Circle(5, col)
+        self.fxLayer.add(m)
+        m.setXY(x, y).setAlpha(0.9)
+            .shift({time = 0.09, scale = 2.0, alpha = 0, onEnd = func(o, n) o.remove() end})
+    end
+
+    func updateHud()
+        let eInt = math.floor(energy)
+        self.energyText.setText('EN {eInt}/{maxEnergy}')
+        let ratio = math.clamp(energy / maxEnergy, 0, 1)
+        let barW = 86 * ratio
+        self.energyBarFill.setScaleX(math.max(0.001, ratio))
+        self.energyBarFill.setX(58 - 43 + barW / 2)
+        if ratio < 0.28 then
+            self.energyBarFill.setColor('#ef4444')
+        else
+            self.energyBarFill.setColor('#22d3ee')
+        end
+
+        if maxMissiles > 0 then
+            self.missileText.setText('MSL {missiles}/{maxMissiles}').setColor('#fbbf24')
+        else
+            self.missileText.setText('MSL --').setColor('#64748b')
+        end
+
+        if hasMorph then
+            self.morphBadge.setText('BALL').setColor('#38bdf8')
+        else
+            self.morphBadge.setText('----').setColor('#475569')
+        end
+
+        for i = 0, 3 do
+            let cell = self.mapCells[i]
+            if i == self.idx then
+                cell.setColor('#fde047')
+            elseif visitedRooms[i] then
+                if i == 3 then
+                    cell.setColor('#ef4444')
+                else
+                    cell.setColor('#0ea5e9')
+                end
+            else
+                cell.setColor('#1e293b')
+            end
+        end
+    end
+
+    func updateBossBar()
+        if self.boss ~= nil and self.boss.alive then
+            self.bossBarGroup.show()
+            let ratio = math.clamp(self.boss.hp / self.boss.maxHp, 0, 1)
+            self.bossBarFill.setScaleX(math.max(0.001, ratio))
+            self.bossBarFill.setX(-90 + 90 * ratio)
+        else
+            self.bossBarGroup.hide()
+        end
+    end
+
+    -- -------------------------------- 동적 오브젝트 생성 / 정리
+
+    func clearDynamic()
+        for d in self.doors do d.spr.remove() end
+        self.doors = {}
+        for it in self.items do
+            it.spr.remove()
+            it.halo.remove()
+        end
+        self.items = {}
+        for e in self.enemies do e.spr.remove() end
+        self.enemies = {}
+        if self.boss ~= nil then
+            self.boss.spr.remove()
+            self.boss = nil
+        end
+        for b in self.playerShots do b.spr.remove() end
+        self.playerShots = {}
+        for bm in self.bombs do
+            bm.spr.remove()
+            bm.ring.remove()
+        end
+        self.bombs = {}
+        for b in self.enemyShots do b.spr.remove() end
+        self.enemyShots = {}
+        for p in self.pickups do p.spr.remove() end
+        self.pickups = {}
+        self.fxLayer.clear()
+    end
+
+    func addRoomItem(id, kind, col, row)
+        if collectedItems[id] == true then return end
+        let x = tileCenterX(col)
+        let y = tileCenterY(row)
+        let halo = px.Circle(13, nil)
+        self.entityLayer.add(halo)
+        halo.setXY(x, y).setLineWidth(2).setAlpha(0.75)
+        let img = 'item_morph.png'
+        if kind == 'morph' then
+            img = 'item_morph.png'
+            halo.setLineColor('#38bdf8')
+        elseif kind == 'missile' then
+            img = 'item_missile.png'
+            halo.setLineColor('#f97316')
+        else
+            img = 'item_energy.png'
+            halo.setLineColor('#4ade80')
+        end
+        let spr = px.Image(img)
+        self.entityLayer.add(spr)
+        spr.setXY(x, y)
+        self.items:push({
+            id = id, kind = kind, x = x, y = y, baseY = y,
+            spr = spr, halo = halo, taken = false,
+        })
+    end
+
+    func spawnEnemy(kind, x, y, minX, maxX)
+        let img = 'zoomer.png'
+        let hp = 3
+        let hw = 10
+        let hh = 9
+        let dmg = 10
+        if kind == 'flyer' then
+            img = 'flyer.png'
+            hp = 3
+            hw = 11
+            hh = 10
+            dmg = 12
+        elseif kind == 'metroid' then
+            img = 'metroid.png'
+            hp = 6
+            hw = 14
+            hh = 13
+            dmg = 16
+        end
+        let spr = px.Image(img)
+        self.entityLayer.add(spr)
+        spr.setXY(x, y)
+        self.enemies:push({
+            kind = kind, x = x, y = y, baseY = y,
+            vx = if kind == 'zoomer' then 48 else 0,
+            vy = 0, minX = minX, maxX = maxX,
+            hp = hp, hw = hw, hh = hh, dmg = dmg,
+            phase = math.random(0, 359),
+            fireT = math.random(12, 26) / 10,
+            hitT = 0, alive = true, spr = spr,
+        })
+    end
+
+    func spawnDrop(x, y, forceMissile)
+        let kind = 'energy'
+        if forceMissile or (maxMissiles > 0 and math.random(0, 2) == 0) then
+            kind = 'missile'
+        end
+        let col = if kind == 'missile' then '#fb923c' else '#38bdf8'
+        let spr = px.Circle(5, col)
+        self.entityLayer.add(spr)
+        spr.setXY(x, y).setLineColor('#ffffff').setLineWidth(1)
+        self.pickups:push({
+            kind = kind, x = x, y = y, vy = -90,
+            life = 7.0, spr = spr, alive = true,
+        })
+    end
+
+    func spawnBoss()
+        if bossDefeated then return end
+        let bx = 408
+        let by = HUD_H + 10 * TILE - 56
+        let spr = px.Image('boss_core.png')
+        self.entityLayer.add(spr)
+        spr.setXY(bx, by)
+        self.boss = {
+            x = bx, y = by, baseY = by,
+            hw = 44, hh = 52,
+            hp = 60, maxHp = 60,
+            atkT = 1.4, pattern = 0, summonCd = 6.0,
+            hitT = 0, alive = true, spr = spr,
+        }
+    end
+
+    func buildDoors(sideOpen)
+        let leftRow = -1
+        let leftType = ''
+        let rightRow = -1
+        let rightType = ''
+        let grid = ROOM_MAPS[self.idx]
+        for r = 0, ROWS - 1 do
+            for c = 0, COLS - 1 do
+                let ch = grid[r][c]
+                if ch == 'B' or ch == 'R' then
+                    let actual = if ch == 'R' and redDoorUnlocked then 'B' else ch
+                    if c == 0 and leftRow < 0 then
+                        leftRow = r
+                        leftType = actual
+                    elseif c == COLS - 1 and rightRow < 0 then
+                        rightRow = r
+                        rightType = actual
+                    end
+                end
+            end
+        end
+
+        if leftRow >= 0 then
+            let img = if leftType == 'R' then 'door_red.png' else 'door_blue.png'
+            let spr = px.Image(img)
+            self.tileLayer.add(spr)
+            let dx = 8
+            let dy = tileCenterY(leftRow + 1)
+            spr.setXY(dx, dy)
+            let openT = if sideOpen == 'left' then 1.8 else 0
+            if openT > 0 then spr.setAlpha(0.15) end
+            self.doors:push({
+                side = 'left', kind = leftType,
+                x = dx, y = dy, hw = 10, hh = 36,
+                openTimer = openT, spr = spr,
+            })
+        end
+
+        if rightRow >= 0 then
+            let img = if rightType == 'R' then 'door_red.png' else 'door_blue.png'
+            let spr = px.Image(img)
+            self.tileLayer.add(spr)
+            let dx = WIDTH - 8
+            let dy = tileCenterY(rightRow + 1)
+            spr.setXY(dx, dy).setScaleX(-1)
+            let openT = if sideOpen == 'right' then 1.8 else 0
+            if openT > 0 then spr.setAlpha(0.15) end
+            self.doors:push({
+                side = 'right', kind = rightType,
+                x = dx, y = dy, hw = 10, hh = 36,
+                openTimer = openT, spr = spr,
+            })
+        end
+    end
+
+    -- -------------------------------- 씬 수명주기 (beforeShow / afterShow / beforeHide)
+
+    func beforeShow()
+        activeRoomIdx = self.idx
+        activeRoomScene = ROOM_SCENES[self.idx]
+        visitedRooms[self.idx] = true
+
+        -- 일시정지에서 복귀: 방 안의 모든 적·탄환·위치를 그대로 유지!
+        if resumingFromPause then
+            resumingFromPause = false
+            self.active = false
+            self.updateHud()
+            self.updateBossBar()
+            return
+        end
+
+        self.active = false
+        self.clearDynamic()
+        self.vx = 0
+        self.vy = 0
+        self.fireCd = 0
+        self.missileCd = 0
+        self.acidTick = 0
+        self.shakeTimer = 0
+        self.shakeAmt = 0
+        self.victoryTimer = 0
+        self.tileLayer.setXY(0, 0)
+        self.entityLayer.setXY(0, 0)
+        self.playerLayer.setXY(0, 0)
+
+        -- 문 & 아이템 & 적 배치
+        self.buildDoors(enterSide)
+
+        if self.idx == 0 then
+            self.addRoomItem('morph0', 'morph', 2, 4)
+            self.spawnEnemy('zoomer', tileCenterX(12), HUD_H + 10 * TILE - 10, tileCenterX(4), tileCenterX(17))
+            self.spawnEnemy('flyer', tileCenterX(14), tileCenterY(4), tileCenterX(8), tileCenterX(17))
+        elseif self.idx == 1 then
+            self.addRoomItem('msl1', 'missile', 15, 4)
+            self.addRoomItem('eng1', 'energy', 17, 4)
+            self.spawnEnemy('zoomer', tileCenterX(10), HUD_H + 10 * TILE - 10, tileCenterX(4), tileCenterX(17))
+            self.spawnEnemy('flyer', tileCenterX(5), tileCenterY(3), tileCenterX(2), tileCenterX(7))
+            self.spawnEnemy('flyer', tileCenterX(15), tileCenterY(8), tileCenterX(10), tileCenterX(17))
+        elseif self.idx == 2 then
+            self.addRoomItem('msl2', 'missile', 9, 3)
+            self.spawnEnemy('metroid', tileCenterX(8), tileCenterY(5), 40, WIDTH - 40)
+            self.spawnEnemy('metroid', tileCenterX(14), tileCenterY(4), 40, WIDTH - 40)
+        elseif self.idx == 3 then
+            self.spawnBoss()
+        end
+
+        -- 진입 방향에 따른 플레이어 배치 (슬라이드 연출 동안 미리 보이도록!)
+        let hh = if isMorphed then BALL_H else STAND_H
+        let floorY = HUD_H + 10 * TILE - hh - 0.05
+        if enterSide == 'left' then
+            self.heroX = 32
+            self.heroY = math.min(enterY, floorY)
+            facing = 1
+        elseif enterSide == 'right' then
+            self.heroX = WIDTH - 32
+            self.heroY = math.min(enterY, floorY)
+            facing = -1
+        else
+            self.heroX = tileCenterX(5)
+            self.heroY = floorY
+            facing = 1
+        end
+        self.onGround = true
+        self.heroGroup.show()
+        self.updateHeroSprite(0)
+
+        self.updateHud()
+        self.updateBossBar()
+
+        if self.idx == 0 and showIntroBanner then
+            showIntroBanner = false
+            self.showBanner('FIND MORPH BALL & DEFEAT MOTHER CORE!', '#38bdf8')
+        elseif self.idx == 3 and self.boss ~= nil then
+            self.showBanner('WARNING: MOTHER CORE!', '#ef4444')
+        end
+    end
+
+    func afterShow()
+        self.active = true
+    end
+
+    func beforeHide()
+        self.active = false
+    end
+
+    -- -------------------------------- 전투 / 상호작용
+
+    func fireWeapon(kind)
+        let aimUp = px.down('up')
+        let bx = self.heroX + (if aimUp then facing * 4 else facing * 14)
+        let by = self.heroY + (if aimUp then -16 else -3)
+        let bvx = if aimUp then 0 else facing * (if kind == 'missile' then 310 else 370)
+        let bvy = if aimUp then (if kind == 'missile' then -310 else -370) else 0
+
+        let spr = nil
+        if kind == 'missile' then
+            spr = px.Rect(if aimUp then 6 else 12, if aimUp then 12 else 6, '#f97316')
+            spr.setLineColor('#fef08a').setLineWidth(1)
+            sfxMissile.play()
+            self.spawnMuzzle(bx, by, '#fb923c')
+        else
+            spr = px.Rect(if aimUp then 5 else 11, if aimUp then 11 else 5, '#38bdf8')
+            spr.setLineColor('#fef08a').setLineWidth(1)
+            sfxBeam.play()
+            self.spawnMuzzle(bx, by, '#7dd3fc')
+        end
+        self.fxLayer.add(spr)
+        spr.setXY(bx, by)
+
+        self.playerShots:push({
+            kind = kind, x = bx, y = by, vx = bvx, vy = bvy,
+            dmg = if kind == 'missile' then 4 else 1,
+            life = 1.4, smokeT = 0, alive = true, spr = spr,
+        })
+    end
+
+    func dropMorphBomb()
+        if len(self.bombs) >= 3 then return end
+        let spr = px.Circle(5, '#38bdf8')
+        let ring = px.Circle(8, nil)
+        self.fxLayer.add(ring, spr)
+        ring.setXY(self.heroX, self.heroY + 2).setLineColor('#fde047').setLineWidth(1).setAlpha(0.7)
+        spr.setXY(self.heroX, self.heroY + 2)
+        sfxMorph.play()
+        self.bombs:push({
+            x = self.heroX, y = self.heroY + 2, timer = 0.85,
+            spr = spr, ring = ring, alive = true,
+        })
+    end
+
+    func fireEnemyShot(x, y, bvx, bvy, col, rad, dmg)
+        let spr = px.Circle(rad, col)
+        self.fxLayer.add(spr)
+        spr.setXY(x, y).setLineColor('#ffffff').setLineWidth(1)
+        self.enemyShots:push({
+            x = x, y = y, vx = bvx, vy = bvy, rad = rad, dmg = dmg,
+            life = 3.2, alive = true, spr = spr,
+        })
+    end
+
+    func hitDoor(door, isMissile)
+        if door.openTimer > 0 then return end
+        if door.kind == 'R' then
+            if isMissile then
+                redDoorUnlocked = true
+                door.kind = 'B'
+                door.openTimer = 4.5
+                let ox = door.x
+                let oy = door.y
+                let scX = if door.side == 'right' then -1 else 1
+                door.spr.remove()
+                let ns = px.Image('door_blue.png')
+                self.tileLayer.add(ns)
+                ns.setXY(ox, oy).setScaleX(scX).setAlpha(0.15)
+                door.spr = ns
+                sfxBoom.play()
+                self.spawnExplosion(ox, oy, true)
+                self.triggerShake(5, 0.25)
+                self.showBanner('MISSILE HATCH UNLOCKED!', '#fbbf24')
+            else
+                sfxHit.play()
+                self.spawnBurst(door.x, door.y, '#ef4444', 5, 80)
+                self.showBanner('RED HATCH! FIRE MISSILE (C)', '#f87171')
+            end
+        else
+            door.openTimer = 4.2
+            door.spr.setAlpha(0.15)
+            sfxHit.play()
+            self.spawnBurst(door.x, door.y, '#38bdf8', 6, 90)
+        end
+    end
+
+    func damagePlayer(dmg, knockDir)
+        if invulnTimer > 0 or not self.active then return end
+        energy -= dmg
+        invulnTimer = 1.05
+        self.vx = knockDir * 120
+        self.vy = -140
+        sfxHit.play()
+        self.triggerShake(5, 0.22)
+        self.spawnBurst(self.heroX, self.heroY, '#ef4444', 8, 120)
+        if energy <= 0 then
+            energy = 0
+            self.active = false
+            self.updateHud()
+            self.heroGroup.hide()
+            sfxBoom.play()
+            self.spawnExplosion(self.heroX, self.heroY, true)
+            px.goto(GameOver, 'fade', 0.55)
+        else
+            self.updateHud()
+        end
+    end
+
+    func damageEnemy(e, dmg, fromX)
+        if not e.alive then return end
+        e.hp -= dmg
+        e.hitT = 0.14
+        sfxHit.play()
+        self.spawnBurst(e.x, e.y, '#fef08a', 5, 90)
+        if e.kind == 'metroid' then
+            let push = if e.x >= fromX then 1 else -1
+            e.x += push * 10
+        end
+        if e.hp <= 0 then
+            e.alive = false
+            e.spr.remove()
+            score += if e.kind == 'metroid' then 300 else 100
+            sfxBoom.play()
+            self.spawnExplosion(e.x, e.y, e.kind == 'metroid')
+            if math.random(0, 1) == 0 or e.kind == 'metroid' then
+                self.spawnDrop(e.x, e.y, false)
+            end
+        end
+    end
+
+    func damageBoss(dmg)
+        if self.boss == nil or not self.boss.alive then return end
+        self.boss.hp -= dmg
+        self.boss.hitT = 0.12
+        sfxHit.play()
+        self.spawnBurst(self.boss.x - 16, self.boss.y + math.random(-28, 28), '#fef08a', 6, 120)
+        if self.boss.hp <= 0 then
+            self.boss.hp = 0
+            self.boss.alive = false
+            bossDefeated = true
+            score += 5000
+            bestScore = math.max(bestScore, score)
+            sfxBoom.play()
+            self.triggerShake(8, 1.0)
+            self.spawnExplosion(self.boss.x, self.boss.y, true)
+            for b in self.enemyShots do b.spr.remove() end
+            self.enemyShots = {}
+            self.victoryTimer = 1.55
+        end
+        self.updateBossBar()
+    end
+
+    -- -------------------------------- 매 프레임 업데이트
+
+    func updateHeroSprite(dt)
+        self.sprIdle.hide()
+        self.sprRun1.hide()
+        self.sprRun2.hide()
+        self.sprJump.hide()
+        self.sprBall.hide()
+
+        self.heroGroup.setXY(self.heroX, self.heroY)
+
+        if invulnTimer > 0 then
+            let blink = math.floor(invulnTimer * 18) % 2
+            self.heroGroup.setAlpha(if blink == 0 then 0.35 else 1.0)
+        else
+            self.heroGroup.setAlpha(1.0)
+        end
+
+        if isMorphed then
+            self.sprBall.show()
+            self.ballRot += self.vx * dt * 2.8
+            self.sprBall.setXY(0, -1).setRot(self.ballRot)
+        else
+            let spr = self.sprIdle
+            if not self.onGround then
+                spr = self.sprJump
+            elseif math.abs(self.vx) > 15 then
+                self.runAnimT += dt * 9
+                spr = if math.floor(self.runAnimT) % 2 == 0 then self.sprRun1 else self.sprRun2
+            else
+                self.runAnimT = 0
+            end
+            spr.show()
+            spr.setXY(0, -2).setScaleX(facing)
+        end
+    end
+
+    func updatePlayer(dt)
+        if invulnTimer > 0 then invulnTimer = math.max(0, invulnTimer - dt) end
+        if self.fireCd > 0 then self.fireCd = math.max(0, self.fireCd - dt) end
+        if self.missileCd > 0 then self.missileCd = math.max(0, self.missileCd - dt) end
+
+        let move = 0
+        if px.down('left') then move -= 1 end
+        if px.down('right') then move += 1 end
+        if move ~= 0 then facing = move end
+
+        let spd = if isMorphed then BALL_SPD else MOVE_SPD
+        if invulnTimer > 0.82 then
+            self.vx *= 0.92
+        else
+            self.vx = move * spd
+        end
+
+        -- 모프 볼 변신 / 해제
+        if hasMorph then
+            if not isMorphed and self.onGround and px.pressed('down') then
+                isMorphed = true
+                self.heroY += (STAND_H - BALL_H)
+                sfxMorph.play()
+                self.spawnBurst(self.heroX, self.heroY, '#38bdf8', 7, 85)
+            elseif isMorphed and (px.pressed('up') or px.pressed('a') or px.keyPressed('space')) then
+                let standY = self.heroY - (STAND_H - BALL_H)
+                if not self.boxHitsSolid(self.heroX, standY, HALF_W, STAND_H) then
+                    isMorphed = false
+                    self.heroY = standY
+                    sfxMorph.play()
+                    self.spawnBurst(self.heroX, self.heroY, '#38bdf8', 6, 80)
+                    if (px.pressed('a') or px.keyPressed('space')) and self.onGround then
+                        self.vy = JUMP_VEL
+                        self.onGround = false
+                        sfxJump.play()
+                    end
+                elseif self.onGround and (px.pressed('a') or px.keyPressed('space')) then
+                    self.vy = -165
+                    self.onGround = false
+                    sfxJump.play()
+                end
+            end
+        end
+
+        -- 점프
+        if not isMorphed then
+            if self.onGround and (px.pressed('a') or px.keyPressed('space')) then
+                self.vy = JUMP_VEL
+                self.onGround = false
+                sfxJump.play()
+                self.spawnBurst(self.heroX, self.heroY + STAND_H, '#94a3b8', 4, 65)
+            end
+            if (px.released('a') or px.keyReleased('space')) and self.vy < -110 then
+                self.vy *= 0.52
+            end
+        end
+
+        self.vy = math.min(MAX_FALL, self.vy + GRAVITY * dt)
+
+        let hh = if isMorphed then BALL_H else STAND_H
+
+        -- 수평 충돌
+        let nextX = self.heroX + self.vx * dt
+        if not self.boxHitsSolid(nextX, self.heroY, HALF_W, hh) then
+            self.heroX = nextX
+        else
+            let step = if self.vx > 0 then 1 else -1
+            for _ = 1, 12 do
+                if not self.boxHitsSolid(self.heroX + step, self.heroY, HALF_W, hh) then
+                    self.heroX += step
+                end
+            end
+            self.vx = 0
+        end
+
+        -- 수직 충돌
+        let nextY = self.heroY + self.vy * dt
+        self.onGround = false
+        if not self.boxHitsSolid(self.heroX, nextY, HALF_W, hh) then
+            self.heroY = nextY
+        else
+            if self.vy > 0 then
+                let cRow = rowAt(nextY + hh)
+                self.heroY = HUD_H + cRow * TILE - hh - 0.05
+                self.onGround = true
+            else
+                let cRow = rowAt(nextY - hh)
+                self.heroY = HUD_H + (cRow + 1) * TILE + hh + 0.05
+            end
+            self.vy = 0
+        end
+
+        -- 산성 용액 데미지
+        if self.isOverAcid(self.heroX, self.heroY, HALF_W, hh) then
+            self.acidTick -= dt
+            if self.acidTick <= 0 then
+                self.acidTick = 0.45
+                self.damagePlayer(8, -facing)
+                self.spawnBurst(self.heroX, self.heroY + hh, '#4ade80', 6, 90)
+            end
+        else
+            self.acidTick = 0
+        end
+
+        -- 무기 발사
+        if px.pressed('b') or (px.down('b') and not isMorphed and self.fireCd <= 0) then
+            if isMorphed then
+                if self.fireCd <= 0 then
+                    self.dropMorphBomb()
+                    self.fireCd = 0.35
+                end
+            elseif self.fireCd <= 0 then
+                self.fireWeapon('beam')
+                self.fireCd = 0.18
+            end
+        end
+
+        if (px.pressed('x') or px.pressed('y')) and not isMorphed and self.missileCd <= 0 then
+            if missiles > 0 then
+                missiles -= 1
+                self.fireWeapon('missile')
+                self.missileCd = 0.34
+                self.updateHud()
+            else
+                sfxHit.play()
+                self.showBanner('NO MISSILES!', '#f87171')
+                self.missileCd = 0.4
+            end
+        end
+
+        -- 열린 문 통과 시 pixel.Scene 슬라이드 전환!
+        if self.heroX < 8 and self.idx > 0 then
+            enterSide = 'right'
+            enterY = self.heroY
+            self.active = false
+            self.heroGroup.hide()
+            px.goto(ROOM_SCENES[self.idx - 1], 'slideLeft', 0.35)
+            return
+        elseif self.heroX > WIDTH - 8 and self.idx < 3 then
+            enterSide = 'left'
+            enterY = self.heroY
+            self.active = false
+            self.heroGroup.hide()
+            px.goto(ROOM_SCENES[self.idx + 1], 'slideRight', 0.35)
+            return
+        else
+            self.heroX = math.clamp(self.heroX, 8, WIDTH - 8)
+        end
+
+        self.updateHeroSprite(dt)
+    end
+
+    func updateDoorsAndItems(dt)
+        for d in self.doors do
+            if d.openTimer > 0 then
+                d.openTimer -= dt
+                if d.openTimer <= 0 then
+                    d.openTimer = 0
+                    d.spr.setAlpha(1.0)
+                end
+            end
+        end
+
+        let hh = if isMorphed then BALL_H else STAND_H
+        for it in self.items do
+            if not it.taken then
+                let bob = math.sin(self.timeNow * 240) * 3
+                it.spr.setY(it.baseY + bob)
+                it.halo.setY(it.baseY + bob).setScale(1.0 + math.sin(self.timeNow * 300) * 0.14)
+                if math.abs(self.heroX - it.x) < HALF_W + 11 and math.abs(self.heroY - it.baseY) < hh + 11 then
+                    it.taken = true
+                    collectedItems[it.id] = true
+                    it.spr.remove()
+                    it.halo.remove()
+                    sfxItem.play()
+                    self.spawnBurst(it.x, it.baseY, '#fde047', 16, 140)
+                    score += 500
+                    if it.kind == 'morph' then
+                        hasMorph = true
+                        self.showBanner('MORPH BALL! PRESS DOWN TO ROLL', '#38bdf8')
+                    elseif it.kind == 'missile' then
+                        let bonus = if it.id == 'msl1' then 10 else 5
+                        maxMissiles += bonus
+                        missiles = maxMissiles
+                        self.showBanner('MISSILE TANK! +{bonus} (PRESS C)', '#fbbf24')
+                    else
+                        maxEnergy += 50
+                        energy = maxEnergy
+                        self.showBanner('ENERGY TANK! MAX HP +50', '#4ade80')
+                    end
+                    self.updateHud()
+                end
+            end
+        end
+    end
+
+    func updatePlayerShots(dt)
+        let cur = self.playerShots
+        self.playerShots = {}
+        for b in cur do
+            if b.alive then
+                b.x += b.vx * dt
+                b.y += b.vy * dt
+                b.life -= dt
+                b.spr.setXY(b.x, b.y)
+
+                if b.kind == 'missile' then
+                    b.smokeT -= dt
+                    if b.smokeT <= 0 then
+                        b.smokeT = 0.045
+                        self.spawnSmoke(b.x, b.y)
+                    end
+                end
+
+                for d in self.doors do
+                    if d.openTimer <= 0 and math.abs(b.x - d.x) < d.hw + 6 and math.abs(b.y - d.y) < d.hh then
+                        b.alive = false
+                        self.hitDoor(d, b.kind == 'missile')
+                    end
+                end
+
+                if b.alive and self.isSolidCell(colAt(b.x), rowAt(b.y)) then
+                    b.alive = false
+                    if b.kind == 'missile' then
+                        sfxBoom.play()
+                        self.spawnExplosion(b.x, b.y, false)
+                        self.triggerShake(3, 0.14)
+                    else
+                        self.spawnBurst(b.x, b.y, '#7dd3fc', 4, 70)
+                    end
+                end
+
+                if b.alive then
+                    for e in self.enemies do
+                        if e.alive and math.abs(b.x - e.x) < e.hw + 6 and math.abs(b.y - e.y) < e.hh + 6 then
+                            b.alive = false
+                            if b.kind == 'missile' then
+                                sfxBoom.play()
+                                self.spawnExplosion(b.x, b.y, false)
+                                self.triggerShake(3, 0.12)
+                            end
+                            self.damageEnemy(e, b.dmg, b.x)
+                        end
+                    end
+                end
+
+                if b.alive and self.boss ~= nil and self.boss.alive then
+                    if math.abs(b.x - self.boss.x) < self.boss.hw + 4 and math.abs(b.y - self.boss.y) < self.boss.hh + 4 then
+                        b.alive = false
+                        if b.kind == 'missile' then
+                            sfxBoom.play()
+                            self.spawnExplosion(b.x, b.y, false)
+                            self.triggerShake(4, 0.14)
+                        end
+                        self.damageBoss(b.dmg)
+                    end
+                end
+
+                if b.alive and b.life > 0 and b.x > -16 and b.x < WIDTH + 16 and b.y > HUD_H and b.y < HEIGHT then
+                    self.playerShots:push(b)
+                else
+                    b.spr.remove()
+                end
+            end
+        end
+    end
+
+    func updateBombs(dt)
+        let cur = self.bombs
+        self.bombs = {}
+        for bm in cur do
+            bm.timer -= dt
+            bm.ring.setScale(1.0 + math.sin(self.timeNow * 900) * 0.25)
+            if bm.timer <= 0 then
+                bm.spr.remove()
+                bm.ring.remove()
+                sfxBoom.play()
+                self.spawnExplosion(bm.x, bm.y, false)
+                self.triggerShake(3, 0.14)
+                if isMorphed and math.abs(self.heroX - bm.x) < 26 and math.abs(self.heroY - bm.y) < 26 then
+                    self.vy = -265
+                    self.onGround = false
+                end
+                for e in self.enemies do
+                    if e.alive and math.abs(e.x - bm.x) < 42 and math.abs(e.y - bm.y) < 42 then
+                        self.damageEnemy(e, 3, bm.x)
+                    end
+                end
+                if self.boss ~= nil and self.boss.alive and math.abs(self.boss.x - bm.x) < self.boss.hw + 32 and math.abs(self.boss.y - bm.y) < self.boss.hh + 32 then
+                    self.damageBoss(3)
+                end
+            else
+                self.bombs:push(bm)
+            end
+        end
+    end
+
+    func updateEnemies(dt)
+        let hh = if isMorphed then BALL_H else STAND_H
+        let cur = self.enemies
+        self.enemies = {}
+        for e in cur do
+            if e.alive then
+                if e.hitT > 0 then
+                    e.hitT -= dt
+                    e.spr.setAlpha(0.45)
+                else
+                    e.spr.setAlpha(1.0)
+                end
+
+                if e.kind == 'zoomer' then
+                    e.x += e.vx * dt
+                    if e.x < e.minX then
+                        e.x = e.minX
+                        e.vx = math.abs(e.vx)
+                    elseif e.x > e.maxX then
+                        e.x = e.maxX
+                        e.vx = -math.abs(e.vx)
+                    end
+                    e.spr.setXY(e.x, e.y + math.sin(self.timeNow * 420 + e.phase) * 1.2)
+                        .setScaleX(if e.vx >= 0 then 1 else -1)
+                elseif e.kind == 'flyer' then
+                    e.phase += dt * 150
+                    e.x = (e.minX + e.maxX) / 2 + math.sin(e.phase * 0.7) * ((e.maxX - e.minX) / 2)
+                    e.y = e.baseY + math.cos(e.phase * 1.5) * 18
+                    e.spr.setXY(e.x, e.y).setScaleX(if self.heroX >= e.x then 1 else -1)
+                    e.fireT -= dt
+                    if e.fireT <= 0 then
+                        e.fireT = 2.4
+                        let ang = math.atan(self.heroY - e.y, self.heroX - e.x)
+                        self.fireEnemyShot(e.x, e.y, math.cos(ang) * 135, math.sin(ang) * 135, '#a3e635', 4, 10)
+                    end
+                elseif e.kind == 'metroid' then
+                    let dx = self.heroX - e.x
+                    let dy = self.heroY - e.y
+                    let d = math.sqrt(dx * dx + dy * dy)
+                    if d > 1 then
+                        let spd = 56
+                        e.x += (dx / d) * spd * dt
+                        e.y += (dy / d) * spd * dt
+                    end
+                    e.y = math.clamp(e.y, HUD_H + 34, HUD_H + 9 * TILE)
+                    let pulse = 1.0 + math.sin(self.timeNow * 360 + e.phase) * 0.08
+                    e.spr.setXY(e.x, e.y).setScaleX(pulse).setScaleY(2.0 - pulse)
+                end
+
+                if math.abs(self.heroX - e.x) < HALF_W + e.hw and math.abs(self.heroY - e.y) < hh + e.hh then
+                    let dir = if self.heroX < e.x then -1 else 1
+                    self.damagePlayer(e.dmg, dir)
+                end
+
+                self.enemies:push(e)
+            end
+        end
+    end
+
+    func updateBoss(dt)
+        if self.boss == nil then return end
+        if not self.boss.alive then
+            if self.victoryTimer > 0 then
+                self.victoryTimer -= dt
+                if math.random(0, 4) == 0 then
+                    let rx = self.boss.x + math.random(-40, 40)
+                    let ry = self.boss.y + math.random(-48, 48)
+                    self.spawnExplosion(rx, ry, true)
+                    sfxBoom.play()
+                end
+                self.boss.spr.setAlpha(math.max(0, self.victoryTimer / 1.55))
+                if self.victoryTimer <= 0 then
+                    self.boss.spr.remove()
+                    self.boss = nil
+                    self.active = false
+                    sfxItem.play()
+                    px.goto(Victory, 'fade', 0.65)
+                end
+            end
+            return
+        end
+
+        let enraged = self.boss.hp <= self.boss.maxHp / 2
+        let pulse = 1.0 + math.sin(self.timeNow * (if enraged then 480 else 240)) * 0.03
+        self.boss.spr.setY(self.boss.baseY + math.sin(self.timeNow * 150) * 2).setScale(pulse)
+
+        if self.boss.hitT > 0 then
+            self.boss.hitT -= dt
+            self.boss.spr.setAlpha(0.55)
+        else
+            self.boss.spr.setAlpha(1.0)
+        end
+
+        let hh = if isMorphed then BALL_H else STAND_H
+        if math.abs(self.heroX - self.boss.x) < HALF_W + self.boss.hw and math.abs(self.heroY - self.boss.y) < hh + self.boss.hh then
+            self.damagePlayer(18, -1)
+        end
+
+        self.boss.atkT -= dt
+        if self.boss.atkT <= 0 then
+            self.boss.atkT = if enraged then 1.25 else 1.75
+            self.boss.pattern = (self.boss.pattern + 1) % 3
+            if self.boss.pattern == 0 then
+                self.fireEnemyShot(self.boss.x - 42, self.boss.y - 26, -185, 0, '#fb7185', 5, 14)
+                self.fireEnemyShot(self.boss.x - 42, self.boss.y + 24, -185, 0, '#fb7185', 5, 14)
+                sfxBeam.play()
+            elseif self.boss.pattern == 1 then
+                let baseAng = math.atan(self.heroY - self.boss.y, self.heroX - (self.boss.x - 32))
+                let spreads = if enraged then {-18, 0, 18} else {-10, 10}
+                for off in spreads do
+                    let a = baseAng + off
+                    self.fireEnemyShot(self.boss.x - 32, self.boss.y, math.cos(a) * 155, math.sin(a) * 155, '#facc15', 5, 14)
+                end
+                sfxMissile.play()
+            else
+                self.fireEnemyShot(self.boss.x - 40, self.boss.y - 36, -150, -35, '#c084fc', 5, 12)
+                self.fireEnemyShot(self.boss.x - 40, self.boss.y, -165, 0, '#c084fc', 6, 14)
+                self.fireEnemyShot(self.boss.x - 40, self.boss.y + 36, -150, 35, '#c084fc', 5, 12)
+                sfxBeam.play()
+            end
+        end
+
+        if enraged then
+            self.boss.summonCd -= dt
+            if self.boss.summonCd <= 0 and len(self.enemies) == 0 then
+                self.boss.summonCd = 7.5
+                self.spawnEnemy('metroid', self.boss.x - 68, self.boss.y - 40, 40, WIDTH - 90)
+                self.spawnBurst(self.boss.x - 68, self.boss.y - 40, '#4ade80', 10, 100)
+            end
+        end
+    end
+
+    func updateEnemyShots(dt)
+        let hh = if isMorphed then BALL_H else STAND_H
+        let cur = self.enemyShots
+        self.enemyShots = {}
+        for b in cur do
+            b.x += b.vx * dt
+            b.y += b.vy * dt
+            b.life -= dt
+            b.spr.setXY(b.x, b.y)
+
+            if self.isSolidCell(colAt(b.x), rowAt(b.y)) then
+                b.alive = false
+                self.spawnBurst(b.x, b.y, '#fb7185', 3, 60)
+            elseif math.abs(b.x - self.heroX) < HALF_W + b.rad and math.abs(b.y - self.heroY) < hh + b.rad then
+                b.alive = false
+                self.damagePlayer(b.dmg, if b.vx < 0 then -1 else 1)
+            end
+
+            if b.alive and b.life > 0 and b.x > -12 and b.x < WIDTH + 12 and b.y > HUD_H and b.y < HEIGHT then
+                self.enemyShots:push(b)
+            else
+                b.spr.remove()
+            end
+        end
+    end
+
+    func updatePickups(dt)
+        let hh = if isMorphed then BALL_H else STAND_H
+        let cur = self.pickups
+        self.pickups = {}
+        for p in cur do
+            p.life -= dt
+            p.vy = math.min(220, p.vy + 460 * dt)
+            let ny = p.y + p.vy * dt
+            if not self.isSolidCell(colAt(p.x), rowAt(ny + 5)) then
+                p.y = ny
+            else
+                p.vy = 0
+            end
+            p.spr.setXY(p.x, p.y).setAlpha(if p.life < 1.5 then (math.floor(p.life * 12) % 2) * 0.7 + 0.3 else 1.0)
+
+            if math.abs(p.x - self.heroX) < HALF_W + 9 and math.abs(p.y - self.heroY) < hh + 9 then
+                p.alive = false
+                sfxItem.play()
+                if p.kind == 'missile' then
+                    missiles = math.min(maxMissiles, missiles + 3)
+                else
+                    energy = math.min(maxEnergy, energy + 20)
+                end
+                self.spawnBurst(p.x, p.y, if p.kind == 'missile' then '#fb923c' else '#38bdf8', 7, 80)
+                self.updateHud()
+            end
+
+            if p.alive and p.life > 0 then
+                self.pickups:push(p)
+            else
+                p.spr.remove()
+            end
+        end
+    end
+
+    func updateAtmosphere(dt)
+        for sp in self.spores do
+            sp.y += sp.vy * dt
+            sp.x += math.sin(self.timeNow * 70 + sp.phase) * 9 * dt
+            if sp.y < HUD_H then
+                sp.y = HEIGHT
+                sp.x = math.random(20, WIDTH - 20)
+            end
+            sp.spr.setXY(sp.x, sp.y)
+        end
+
+        if len(self.acidCols) > 0 and math.random(0, 7) == 0 then
+            let spot = self.acidCols[math.random(0, len(self.acidCols) - 1)]
+            let bub = px.Circle(2, '#86efac')
+            self.fxLayer.add(bub)
+            bub.setXY(spot.x + math.random(-8, 8), spot.y).setDy(-26).setDalpha(-1.8)
+                .removeAfter(0.55)
+        end
+
+        if self.shakeTimer > 0 then
+            self.shakeTimer -= dt
+            let sx = math.random(-self.shakeAmt, self.shakeAmt)
+            let sy = math.random(-self.shakeAmt, self.shakeAmt)
+            self.tileLayer.setXY(sx, sy)
+            self.entityLayer.setXY(sx, sy)
+            self.playerLayer.setXY(sx, sy)
+            if self.shakeTimer <= 0 then
+                self.shakeAmt = 0
+                self.tileLayer.setXY(0, 0)
+                self.entityLayer.setXY(0, 0)
+                self.playerLayer.setXY(0, 0)
+            end
+        end
+    end
+
+    func update(dt)
+        if dt > 0.05 then dt = 0.05 end
+        self.timeNow += dt
+        self.updateAtmosphere(dt)
+
+        -- 씬 전환(slideLeft / slideRight / fade) 중에는 물리 및 입력 정지
+        if not self.active then return end
+
+        -- Enter: 일시정지 씬으로 전환 (이 구역 씬은 숨어서 그대로 정지됨!)
+        if px.pressed('start') then
+            sfxMorph.play()
+            px.goto(Pause)
+            return
+        end
+
+        self.updatePlayer(dt)
+        if not self.active then return end
+        self.updateDoorsAndItems(dt)
+        self.updatePlayerShots(dt)
+        self.updateBombs(dt)
+        self.updateEnemies(dt)
+        self.updateBoss(dt)
+        self.updateEnemyShots(dt)
+        self.updatePickups(dt)
+    end
+end
+
+-- ---------------------------------------------------------------- 4개 구역 씬 클래스
+
+class Room0(RoomScene)
+    func init()
+        super.init(0)
+    end
+end
+
+class Room1(RoomScene)
+    func init()
+        super.init(1)
+    end
+end
+
+class Room2(RoomScene)
+    func init()
+        super.init(2)
+    end
+end
+
+class Room3(RoomScene)
+    func init()
+        super.init(3)
+    end
+end
+
+ROOM_SCENES = {Room0, Room1, Room2, Room3}
+
+-- ---------------------------------------------------------------- 일시정지 씬
+
+class Pause(px.Scene)
+    let roomText = nil
+    let statText = nil
+    let itemText = nil
+
+    func init()
+        super.init()
+        px.Image('bg_cavern.png').setXY(WIDTH / 2, HEIGHT / 2).setAlpha(0.32)
+
+        let panel = px.Rect(348, 178, '#070d1c').setXY(WIDTH / 2, HEIGHT / 2)
+        panel.setLineColor('#38bdf8').setLineWidth(2).setAlpha(0.94)
+
+        px.Text('PAUSED', '#38bdf8').setXY(WIDTH / 2, HEIGHT / 2 - 58).setScale(3)
+        self.roomText = px.Text('', '#fbbf24').setXY(WIDTH / 2, HEIGHT / 2 - 22).setScale(1.3)
+        self.statText = px.Text('', '#e2e8f0').setXY(WIDTH / 2, HEIGHT / 2 + 4).setScale(1.2)
+        self.itemText = px.Text('', '#a7f3d0').setXY(WIDTH / 2, HEIGHT / 2 + 26).setScale(1.15)
+
+        px.Text('ENTER : RESUME', '#4ade80').setXY(WIDTH / 2, HEIGHT / 2 + 54).setScale(1.3)
+        px.Text('R : RESTART    X : TITLE', '#94a3b8').setXY(WIDTH / 2, HEIGHT / 2 + 74).setScale(1.15)
+    end
+
+    func beforeShow()
+        self.roomText.setText('SECTOR: {ROOM_NAMES[activeRoomIdx]}')
+        let eInt = math.floor(energy)
+        self.statText.setText('ENERGY {eInt}/{maxEnergy}   MSL {missiles}/{maxMissiles}')
+        let ballTag = if hasMorph then 'YES' else 'NO'
+        let ic = countCollectedItems()
+        self.itemText.setText('MORPH BALL: {ballTag}   ITEMS: {ic}/4   SCORE: {score}')
+    end
+
+    func update(dt)
+        if px.pressed('start') then
+            resumingFromPause = true
+            sfxMorph.play()
+            px.goto(activeRoomScene)
+        elseif px.keyPressed('r') then
+            resetRun()
+            px.goto(Room0, 'fade', 0.4)
+        elseif px.pressed('b') then
+            px.goto(Title, 'fade', 0.4)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 게임 오버 씬
+
+class GameOver(px.Scene)
+    let detailText = nil
+
+    func init()
+        super.init()
+        px.Image('bg_boss.png').setXY(WIDTH / 2, HEIGHT / 2).setAlpha(0.55)
+
+        let panel = px.Rect(344, 152, '#090b16').setXY(WIDTH / 2, HEIGHT / 2)
+        panel.setLineColor('#ef4444').setLineWidth(2).setAlpha(0.92)
+
+        px.Text('MISSION FAILED', '#ef4444').setXY(WIDTH / 2, HEIGHT / 2 - 42).setScale(2.8)
+        self.detailText = px.Text('', '#e2e8f0').setXY(WIDTH / 2, HEIGHT / 2 - 4).setScale(1.2)
+        px.Text('Z / ENTER : RETRY FROM CAVERN', '#fde047').setXY(WIDTH / 2, HEIGHT / 2 + 28).setScale(1.25)
+        px.Text('X : RETURN TO TITLE', '#94a3b8').setXY(WIDTH / 2, HEIGHT / 2 + 52).setScale(1.15)
+    end
+
+    func beforeShow()
+        self.detailText.setText('FALLEN AT {ROOM_NAMES[activeRoomIdx]}   SCORE {score}')
+    end
+
+    func update(dt)
+        if px.pressed('a') or px.pressed('start') or px.keyPressed('space') then
+            resetRun()
+            px.goto(Room0, 'fade', 0.45)
+        elseif px.pressed('b') then
+            px.goto(Title, 'slideLeft', 0.4)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 클리어 씬
+
+class Victory(px.Scene)
+    let scoreText = nil
+    let itemText = nil
+
+    func init()
+        super.init()
+        px.Image('bg_cavern.png').setXY(WIDTH / 2, HEIGHT / 2).setAlpha(0.75)
+
+        let panel = px.Rect(376, 174, '#071422').setXY(WIDTH / 2, HEIGHT / 2)
+        panel.setLineColor('#4ade80').setLineWidth(2).setAlpha(0.94)
+
+        px.Image('hero_idle.png').setXY(WIDTH / 2 - 142, HEIGHT / 2 - 14).setScale(1.5)
+        px.Image('item_energy.png').setXY(WIDTH / 2 + 142, HEIGHT / 2 - 14).setScale(1.4)
+
+        px.Text('MISSION COMPLETE!', '#4ade80').setXY(WIDTH / 2, HEIGHT / 2 - 54).setScale(2.5)
+        px.Text('MOTHER CORE DESTROYED!', '#7dd3fc').setXY(WIDTH / 2, HEIGHT / 2 - 22).setScale(1.25)
+        self.scoreText = px.Text('', '#fde047').setXY(WIDTH / 2, HEIGHT / 2 + 6).setScale(1.4)
+        self.itemText = px.Text('', '#a7f3d0').setXY(WIDTH / 2, HEIGHT / 2 + 30).setScale(1.2)
+        px.Text('Z / ENTER : PLAY AGAIN   X : TITLE', '#e2e8f0').setXY(WIDTH / 2, HEIGHT / 2 + 60).setScale(1.2)
+    end
+
+    func beforeShow()
+        let pct = math.floor(countCollectedItems() * 100 / 4)
+        self.scoreText.setText('FINAL SCORE: {score}  (BEST {bestScore})')
+        self.itemText.setText('ITEM COLLECTION RATE: {pct}%')
+    end
+
+    func update(dt)
+        if px.pressed('a') or px.pressed('start') or px.keyPressed('space') then
+            resetRun()
+            px.goto(Room0, 'rotateRight', 0.55)
+        elseif px.pressed('b') then
+            px.goto(Title, 'fade', 0.45)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 첫 씬 진입
+
+px.goto(Title)

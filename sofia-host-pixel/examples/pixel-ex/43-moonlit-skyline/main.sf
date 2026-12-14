@@ -1,0 +1,1089 @@
+-- 43-moonlit-skyline: 도시의 빌딩숲 위로 달이 뜨고 지며 빌딩에 실시간 광원 그라데이션·방사형 헤일로·가산 림라이트·라이트맵이 흐르는 예제
+-- 조작:
+--   * 하늘 클릭/끌기: 달을 원하는 위치로 직접 이동 (빌딩·구름·림라이트·빛줄기·강물 반사가 즉시 반응)
+--   * ←·→ 또는 하단 궤도 슬라이더: 달의 월출 → 남중 → 월몰 → 별밤 궤도를 정밀 탐색
+--   * A: 달 자동 공전 켜기/끄기  |  S: 공전 배속(1x/2x/4x)
+--   * 1~4 키 또는 하단 칩: 달빛 모드 (1 보름달 / 2 슈퍼문 / 3 블러드문 / 4 블루문)
+--   * L: 빌딩 창문 불빛 켜기/소등  |  V: 빌딩별 달 광원 벡터 화살표  |  G: 2D 격리 라이트맵(multiply) 켜기/끄기
+
+import pixel as px
+import config (WIDTH, HEIGHT)
+import os
+
+const SCENE_H = 344
+const WATER_Y = 266
+
+-- 4바이트 0xRRGGBBAA 알파 헬퍼 (px.tint 4채널 곱셈으로 RGB 손실 없이 알파만 조절)
+func withAlpha(col, a)
+    return px.tint(col, px.rgba(255, 255, 255, math.clamp(math.round(a), 0, 255)))
+end
+
+func gtext(s, col, sz)
+    return px.Text(s, col or 0xffffffff).setFont('galmuri', sz or 12)
+end
+
+-- 4종 달빛 분위기 모드 ------------------------------------------------------------------------
+let MOODS = {
+    {
+        name = '보름달',
+        chip = 0xe8f1ffff,
+        scale = 1.0,
+        power = 1.0,
+        lowMoon1 = 0xffdf9eff, lowMoon2 = 0xf59e42ff, lowGlow = 0xff9b4aff,
+        hiMoon1 = 0xf8fbffff,  hiMoon2 = 0xa8c8f8ff,  hiGlow = 0x82b4ffff,
+        skyTopLo = 0x090b1dff, skyTopHi = 0x070d24ff,
+        skyBotLo = 0x261d38ff, skyBotHi = 0x16274dff,
+        worldTint = 0xffffffff,
+    },
+    {
+        name = '슈퍼문',
+        chip = 0xfff8dcff,
+        scale = 1.48,
+        power = 1.28,
+        lowMoon1 = 0xffe8b0ff, lowMoon2 = 0xffa852ff, lowGlow = 0xffb45eff,
+        hiMoon1 = 0xffffffff,  hiMoon2 = 0xd2e6ffff,  hiGlow = 0xb4d8ffff,
+        skyTopLo = 0x0c0e22ff, skyTopHi = 0x0c1738ff,
+        skyBotLo = 0x352544ff, skyBotHi = 0x223b6eff,
+        worldTint = 0xffffffff,
+    },
+    {
+        name = '블러드문',
+        chip = 0xff6b7aff,
+        scale = 1.22,
+        power = 1.12,
+        lowMoon1 = 0xff7060ff, lowMoon2 = 0x9e1828ff, lowGlow = 0xd92638ff,
+        hiMoon1 = 0xff8a78ff,  hiMoon2 = 0xb82034ff,  hiGlow = 0xe63946ff,
+        skyTopLo = 0x14060dff, skyTopHi = 0x1a0814ff,
+        skyBotLo = 0x3a101cff, skyBotHi = 0x451424ff,
+        worldTint = 0xffd2d6ff,
+    },
+    {
+        name = '블루문',
+        chip = 0x60e4ffff,
+        scale = 1.12,
+        power = 1.15,
+        lowMoon1 = 0x9ef0ffff, lowMoon2 = 0x3898e8ff, lowGlow = 0x38bdf8ff,
+        hiMoon1 = 0xe0fcffff,  hiMoon2 = 0x48c4ffff,  hiGlow = 0x38d9ffff,
+        skyTopLo = 0x040b1cff, skyTopHi = 0x051430ff,
+        skyBotLo = 0x0d2748ff, skyBotHi = 0x113d6eff,
+        worldTint = 0xdcf4ffff,
+    },
+}
+
+-- 전역 상태 -----------------------------------------------------------------------------------
+let orbitU = 0.25           -- 0.00..0.86 가시 궤도(월출->남중->월몰), 0.86..1.00 별밤
+let autoOrbit = true
+let manualMoon = false      -- 하늘 직접 드래그 시 true
+let moonX = 138
+let moonY = 160
+let speedIdx = 0            -- 0: 1x, 1: 2x, 2: 4x
+let speeds = {1, 2, 4}
+let moodIdx = 0
+let lightsOn = true
+let showVectors = false
+let lightmapOn = true
+let elapsed = 0
+
+let setMood = nil
+let toggleLights = nil
+let toggleVectors = nil
+let syncButtons = nil
+
+-- =============================================================================================
+-- 1. 월드 루트 (좌표계 1:1 = 화면 0..640, 0..344, mood별 곱셈 tint 적용)
+-- =============================================================================================
+let world = px.Group().setXY(0, 0)
+
+-- 1-1. 밤하늘 4스톱 멀티스톱 그라데이션
+let skyBg = px.Rect(WIDTH, WATER_Y + 4).setAnchor(0, 0)
+world.add(skyBg)
+skyBg.setXY(0, 0)
+
+-- 1-2. 반짝이는 별자리 (달빛 후광 근처에서는 자연스럽게 희미해짐)
+let stars = {}
+math.randomSeed(430)
+for i = 0, 45 do
+    let big = i % 7 == 0
+    let o = if big then px.Star(3).setSpikes(4).setRatio(0.32) else px.Circle(1)
+    world.add(o)
+    let sx = math.random(10, WIDTH - 10)
+    let sy = math.random(8, 224)
+    o.setXY(sx, sy)
+    if big then
+        o.setGradient(0xffffffff, 0x93c5fdff, (i * 53) % 360)
+    else
+        o.setColor(0xdbeafeff)
+    end
+    stars:push({obj = o, x = sx, y = sy, phase = math.random(0, 360), spd = 55 + math.random(0, 95)})
+end
+
+-- 1-3. 하늘을 넓게 물들이는 대기 달빛 글로우 (screen 대기 산란 + 5스톱 비선형 역제곱 가산(add) 방사형 헤일로)
+let skyMoonWash = px.Rect(WIDTH, WATER_Y).setAnchor(0, 0).setBlend('screen')
+let moonBloomOuter = px.Circle(160).setBlend('add')
+let moonBloomInner = px.Circle(58).setBlend('add')
+world.add(skyMoonWash, moonBloomOuter, moonBloomInner)
+skyMoonWash.setXY(0, 0)
+
+-- 1-4. 달 (오프셋 방사형 3D 구 입체음영 원반 + 달의 바다 크레이터)
+let moonGroup = px.Group()
+world.add(moonGroup)
+let moonDisc = px.Circle(20)
+let mare1 = px.Circle(6, 0x94a3b848)
+let mare2 = px.Circle(4, 0x94a3b840)
+let mare3 = px.Circle(5, 0x94a3b838)
+let mare4 = px.Circle(3, 0x94a3b838)
+moonGroup.add(moonDisc, mare1, mare2, mare3, mare4)
+mare1.setXY(-5, -4)
+mare2.setXY(5, -6)
+mare3.setXY(4, 5)
+mare4.setXY(-7, 6)
+
+-- 1-5. 달 앞을 스쳐 지나가는 구름 (각 구름이 달 방향으로 실시간 setGradient!)
+let clouds = {}
+let cloudSpecs = {
+    {x = 76,  y = 58,  w = 112, h = 16, spd = 5.5},
+    {x = 228, y = 84,  w = 138, h = 18, spd = 4.2},
+    {x = 415, y = 52,  w = 124, h = 16, spd = 6.1},
+    {x = 568, y = 96,  w = 116, h = 15, spd = 4.8},
+    {x = 148, y = 128, w = 96,  h = 13, spd = 3.5},
+    {x = 342, y = 118, w = 130, h = 15, spd = 5.0},
+    {x = 508, y = 142, w = 104, h = 13, spd = 3.9},
+    {x = 26,  y = 152, w = 88,  h = 12, spd = 4.4},
+}
+for i = 0, len(cloudSpecs) - 1 do
+    let cs = cloudSpecs[i]
+    let main = px.RoundRect(cs.w, cs.h).setCornerRadius(math.floor(cs.h / 2))
+    let puff = px.RoundRect(math.round(cs.w * 0.56), math.round(cs.h * 0.9)).setCornerRadius(6)
+    world.add(main, puff)
+    main.setXY(cs.x, cs.y)
+    puff.setXY(cs.x - cs.w * 0.12, cs.y - cs.h * 0.42)
+    clouds:push({main = main, puff = puff, x = cs.x, y = cs.y, w = cs.w, h = cs.h, spd = cs.spd})
+end
+
+-- =============================================================================================
+-- 2. 3겹 도시 빌딩숲 생성 (원경 18채 · 중경 16채 · 전경 히어로 타워 11채)
+--    각 빌딩은 자체 재질(유리/콘크리트/석재), 건축 지붕, 동적 림라이트, DotMap 창문을 가짐
+-- =============================================================================================
+let buildings = {}
+let beacons = {}
+let neonSigns = {}
+
+-- 빌딩별 절차적 DotMap 창문 행렬 생성 (scale=2 기준 2x2 선명한 픽셀 창문)
+func makeWindowDotMap(bw, bh, style, seed)
+    let cols = math.floor((bw - 6) / 2)
+    let rows = math.floor((bh - 10) / 2)
+    if cols < 3 or rows < 4 then return nil end
+
+    let warmA = 0xffe299ff
+    let warmB = 0xffbc6eff
+    let coolA = 0xbce6ffff
+    let dimA  = 0x6c86b866
+
+    let grid = {}
+    let st = seed * 97 + 13
+    for r = 0, rows - 1 do
+        let row = {}
+        -- 층 단위 패턴
+        let bandFloor = (r % 2 == 0)
+        st = (st * 1103 + 7919) % 65536
+        let floorLit = (st % 100) < (if style == 'office' then 56 elseif style == 'glass' then 42 else 64)
+        for c = 0, cols - 1 do
+            let col = nil
+            st = (st * 1103 + 7919) % 65536
+            let rv = st % 100
+            if style == 'office' then
+                -- 사무실 가로 띠 창문
+                if bandFloor and c % 3 ~= 2 and floorLit and rv < 72 then
+                    col = if rv < 42 then warmA elseif rv < 60 then coolA else warmB
+                elseif bandFloor and c % 3 ~= 2 and rv < 14 then
+                    col = dimA
+                end
+            elseif style == 'glass' then
+                -- 유리 커튼월: 가느다란 창 + 소수의 야근 오피스 불빛
+                if r % 2 == 0 and c % 2 == 0 then
+                    if floorLit and rv < 38 then
+                        col = if rv < 22 then coolA else warmA
+                    elseif rv < 18 then
+                        col = dimA
+                    end
+                end
+            else
+                -- 주거 아파트: 아늑한 호박빛 창문 산발 점등
+                if r % 3 == 0 and c % 2 == 0 then
+                    if rv < 46 then
+                        col = if rv < 28 then warmA elseif rv < 40 then warmB else coolA
+                    elseif rv < 58 then
+                        col = dimA
+                    end
+                end
+            end
+            row:push(col)
+        end
+        grid:push(row)
+    end
+    let dm = px.DotMap(grid)
+    dm.setScale(2)
+    return dm
+end
+
+func addBuilding(spec, layer, defDark, defMid, defSpec)
+    let bx = spec.x
+    let bw = spec.w
+    let bh = spec.h
+    let baseY = WATER_Y
+    let topY = baseY - bh
+    let cy = baseY - bh / 2
+
+    -- 1) 주 건물 파사드 (Rect: 매 프레임 달 광원 방향으로 setGradient)
+    let body = px.Rect(bw, bh)
+    world.add(body)
+    body.setXY(bx, cy)
+
+    -- 2) 건축 지붕/크라운 (경사 지붕, 계단식 아데코 탑, 첨탑, 옥상 펜트하우스)
+    let crown = false
+    let crownY = topY
+    let roof = spec:get('roof', 'flat')
+    if roof == 'slantL' then
+        let rh = math.min(26, math.round(bw * 0.55))
+        crown = px.Shape({{-bw / 2, rh / 2}, {bw / 2, rh / 2}, {-bw / 2, -rh / 2}})
+        world.add(crown)
+        crownY = topY - rh / 2
+        crown.setXY(bx, crownY)
+    elseif roof == 'slantR' then
+        let rh = math.min(26, math.round(bw * 0.55))
+        crown = px.Shape({{-bw / 2, rh / 2}, {bw / 2, rh / 2}, {bw / 2, -rh / 2}})
+        world.add(crown)
+        crownY = topY - rh / 2
+        crown.setXY(bx, crownY)
+    elseif roof == 'step' then
+        let sw = math.max(12, math.round(bw * 0.58))
+        let sh = math.min(22, math.round(bh * 0.16))
+        crown = px.Rect(sw, sh)
+        world.add(crown)
+        crownY = topY - sh / 2
+        crown.setXY(bx, crownY)
+    elseif roof == 'spire' then
+        let rh = math.min(28, math.round(bw * 0.72))
+        crown = px.Shape({{-bw * 0.42, rh / 2}, {bw * 0.42, rh / 2}, {0, -rh / 2}})
+        world.add(crown)
+        crownY = topY - rh / 2
+        crown.setXY(bx, crownY)
+    elseif roof == 'crown' then
+        let sw = math.max(14, math.round(bw * 0.74))
+        crown = px.Rect(sw, 9)
+        world.add(crown)
+        crownY = topY - 4.5
+        crown.setXY(bx, crownY)
+    end
+
+    -- 3) 안테나/첨탑 + 항공장애등 (깜박이는 붉은 점)
+    let antenna = false
+    let spireH = spec:get('spire')
+    if spireH ~= nil then
+        let antH = spireH
+        let antTop = (if crown then crownY - 8 else topY) - antH
+        antenna = px.Rect(2, antH)
+        world.add(antenna)
+        antenna.setXY(bx, antTop + antH / 2)
+        if layer >= 1 then
+            let bGlow = px.Circle(8).setBlend('add')
+                .setRadialGradient({{0, 0xff3b52cc}, {0.4, 0xff1f3a50}, {1, 0xff102000}})
+            let bDot = px.Circle(1, 0xff6070ff)
+            world.add(bGlow, bDot)
+            bGlow.setXY(bx, antTop)
+            bDot.setXY(bx, antTop)
+            beacons:push({glow = bGlow, dot = bDot, phase = bx * 3.1})
+        end
+    end
+
+    -- 4) 동적 달빛 림라이트 엣지(가산 add 블렌드!) + 옥상 엣지 하이라이트
+    let rim = false
+    let roofRim = false
+    if layer >= 1 then
+        let rw = if layer == 2 then 3 else 2
+        rim = px.Rect(rw, bh).setBlend('add')
+        world.add(rim)
+        rim.setXY(bx - bw / 2 + rw / 2, cy)
+        if roof == 'flat' or roof == 'step' or roof == 'crown' then
+            roofRim = px.Rect(bw, 2).setBlend('add')
+            world.add(roofRim)
+            roofRim.setXY(bx, topY + 1)
+        end
+    end
+
+    -- 5) 절차적 DotMap 창문 (중경·전경)
+    let win = false
+    if layer >= 1 then
+        let wdm = makeWindowDotMap(bw, bh, spec:get('win', 'office'), bx + bh * 3)
+        if wdm ~= nil then
+            win = wdm
+            world.add(win)
+            win.setXY(bx, topY + 6 + win.getHeight())
+            win.setAlpha(if layer == 2 then 0.92 else 0.62)
+        end
+    end
+
+    -- 6) 일부 히어로 타워 옥상 그라데이션 네온 사인
+    let signTxt = spec:get('sign')
+    if signTxt ~= nil then
+        let sg = px.Text(signTxt, 0xffffffff)
+        world.add(sg)
+        sg.setXY(bx, topY - 5)
+        neonSigns:push({obj = sg, c1 = spec:get('sc1'), c2 = spec:get('sc2'), phase = bx})
+    end
+
+    buildings:push({
+        body = body,
+        crown = crown,
+        antenna = antenna,
+        rim = rim,
+        roofRim = roofRim,
+        win = win,
+        x = bx,
+        y = cy,
+        topY = topY,
+        w = bw,
+        h = bh,
+        layer = layer,
+        spec = spec:get('spec', defSpec),
+        baseDark = spec:get('dark', defDark),
+        baseMid = spec:get('mid', defMid),
+    })
+end
+
+-- Layer 0: 원경 빌딩숲 (18채 — 수평선 전체를 촘촘히 채우되 중앙 강변만 살짝 트이게 배치)
+let farSpecs = {
+    {x = 18,  w = 34, h = 112, roof = 'flat'},
+    {x = 52,  w = 28, h = 146, roof = 'step', spire = 18},
+    {x = 84,  w = 36, h = 128, roof = 'slantR'},
+    {x = 122, w = 32, h = 168, roof = 'spire', spire = 22},
+    {x = 158, w = 38, h = 136, roof = 'flat'},
+    {x = 196, w = 30, h = 152, roof = 'step'},
+    {x = 232, w = 36, h = 118, roof = 'slantL'},
+    {x = 268, w = 28, h = 92,  roof = 'flat'},
+    {x = 300, w = 26, h = 76,  roof = 'crown'},
+    {x = 334, w = 28, h = 80,  roof = 'flat'},
+    {x = 368, w = 30, h = 98,  roof = 'slantR'},
+    {x = 404, w = 34, h = 134, roof = 'step'},
+    {x = 442, w = 38, h = 162, roof = 'spire', spire = 24},
+    {x = 482, w = 32, h = 140, roof = 'slantL'},
+    {x = 518, w = 36, h = 172, roof = 'step', spire = 20},
+    {x = 556, w = 34, h = 132, roof = 'flat'},
+    {x = 590, w = 30, h = 148, roof = 'slantR'},
+    {x = 624, w = 34, h = 116, roof = 'flat'},
+}
+for s in farSpecs do
+    addBuilding(s, 0, 0x0b1224ff, 0x162442ff, 0.42)
+end
+
+-- Layer 1: 중경 마천루 (16채 — 다양한 높이와 지붕, 은은한 야경 창문)
+let midSpecs = {
+    {x = 28,  w = 40, h = 104, roof = 'crown',  win = 'apt',    spec = 0.58},
+    {x = 72,  w = 36, h = 138, roof = 'slantL', win = 'glass',  spec = 0.80},
+    {x = 110, w = 42, h = 116, roof = 'flat',   win = 'office', spec = 0.62},
+    {x = 150, w = 34, h = 156, roof = 'step',   win = 'glass',  spec = 0.85, spire = 22},
+    {x = 188, w = 44, h = 124, roof = 'slantR', win = 'office', spec = 0.72},
+    {x = 230, w = 34, h = 102, roof = 'crown',  win = 'apt',    spec = 0.56},
+    {x = 266, w = 32, h = 74,  roof = 'flat',   win = 'apt',    spec = 0.52},
+    {x = 298, w = 28, h = 58,  roof = 'slantL', win = 'office', spec = 0.68},
+    {x = 340, w = 30, h = 62,  roof = 'slantR', win = 'office', spec = 0.68},
+    {x = 374, w = 34, h = 82,  roof = 'crown',  win = 'apt',    spec = 0.55},
+    {x = 412, w = 42, h = 118, roof = 'slantL', win = 'glass',  spec = 0.82},
+    {x = 456, w = 38, h = 148, roof = 'step',   win = 'office', spec = 0.78, spire = 20},
+    {x = 496, w = 44, h = 128, roof = 'flat',   win = 'office', spec = 0.64},
+    {x = 538, w = 36, h = 160, roof = 'spire',  win = 'glass',  spec = 0.88, spire = 24},
+    {x = 578, w = 42, h = 118, roof = 'slantR', win = 'apt',    spec = 0.62},
+    {x = 618, w = 38, h = 100, roof = 'crown',  win = 'office', spec = 0.60},
+}
+for s in midSpecs do
+    addBuilding(s, 1, 0x0a1020ff, 0x1a2848ff, 0.65)
+end
+
+-- Layer 2: 전경 히어로 빌딩 (11채 — 강한 방향성 달빛 그라데이션 + 림라이트 + 옥상 사인)
+let heroSpecs = {
+    {x = 24,  w = 48, h = 126, roof = 'slantR', win = 'glass',  spec = 0.92, dark = 0x080d1aff, mid = 0x1a2a4aff},
+    {x = 80,  w = 52, h = 168, roof = 'step',   win = 'office', spec = 0.96, dark = 0x070c18ff, mid = 0x1e3054ff, spire = 26, sign = 'LUNA', sc1 = 0x38bdf8ff, sc2 = 0xe0f2feff},
+    {x = 136, w = 44, h = 104, roof = 'crown',  win = 'apt',    spec = 0.74, dark = 0x090e1cff, mid = 0x1c2844ff},
+    {x = 186, w = 48, h = 144, roof = 'slantL', win = 'glass',  spec = 0.98, dark = 0x070d1cff, mid = 0x1d335aff, spire = 16},
+    {x = 236, w = 38, h = 84,  roof = 'flat',   win = 'apt',    spec = 0.68, dark = 0x090e1aff, mid = 0x19253eff},
+    {x = 320, w = 44, h = 42,  roof = 'crown',  win = 'office', spec = 0.72, dark = 0x080d18ff, mid = 0x182640ff},
+    {x = 406, w = 40, h = 88,  roof = 'slantR', win = 'apt',    spec = 0.70, dark = 0x090e1aff, mid = 0x192640ff},
+    {x = 456, w = 50, h = 152, roof = 'spire',  win = 'glass',  spec = 0.98, dark = 0x070c1aff, mid = 0x1d335aff, spire = 24, sign = 'NOIR', sc1 = 0xff70a6ff, sc2 = 0xffd166ff},
+    {x = 512, w = 46, h = 114, roof = 'crown',  win = 'office', spec = 0.78, dark = 0x080e1cff, mid = 0x1c2b48ff},
+    {x = 566, w = 52, h = 176, roof = 'step',   win = 'glass',  spec = 0.96, dark = 0x070c18ff, mid = 0x1f3258ff, spire = 28, sign = 'SKY',  sc1 = 0x22ffbbff, sc2 = 0x60a5faff},
+    {x = 618, w = 44, h = 120, roof = 'slantL', win = 'apt',    spec = 0.84, dark = 0x080d1aff, mid = 0x1a2946ff},
+}
+for s in heroSpecs do
+    addBuilding(s, 2, 0x080d1aff, 0x1c2b48ff, 0.85)
+end
+
+-- =============================================================================================
+-- 3. 도시 강물 수면 반사 (y = 266..344) + 강변 산책로·가로등·차량 불빛 궤적
+-- =============================================================================================
+let riverBg = px.Rect(WIDTH, SCENE_H - WATER_Y).setAnchor(0, 0)
+world.add(riverBg)
+riverBg.setXY(0, WATER_Y)
+
+-- 강물에 비친 히어로 빌딩 수직 그라데이션 잔영 + 따뜻한 창문 반사 띠
+let waterTowerRefls = {}
+for b in buildings do
+    if b.layer == 2 then
+        let rh = math.min(68, math.round(b.h * 0.45))
+        let rf = px.Rect(b.w, rh).setAnchor(0.5, 0)
+        world.add(rf)
+        rf.setXY(b.x, WATER_Y + 2)
+        waterTowerRefls:push({obj = rf, b = b, rh = rh})
+    end
+end
+
+-- 달빛 수면 윤슬 (3스톱 양끝 자연 페이드 + 가산(add) 블렌드)
+let ripples = {}
+for i = 0, 17 do
+    let d = i / 17
+    let rw = math.round(28 + d * 124)
+    let rh = if i < 7 then 2 elseif i < 13 then 3 else 4
+    let r = px.RoundRect(rw, rh).setCornerRadius(1).setBlend('add')
+    world.add(r)
+    let ry = WATER_Y + 4 + d * 70
+    r.setXY(moonX, ry)
+    ripples:push({obj = r, y = ry, d = d, phase = i * 37})
+end
+
+-- 강변 산책로 난간 & 가산(add) 방사형 나트륨 가로등 + 차량 불빛 궤적
+let quayLine = px.Rect(WIDTH, 4, 0x0c1324ff).setAnchor(0, 0)
+world.add(quayLine)
+quayLine.setXY(0, WATER_Y - 2)
+
+let lamps = {}
+for i = 0, 15 do
+    let lx = 20 + i * 40
+    let glow = px.Circle(15).setBlend('add')
+        .setRadialGradient({{0, 0xffeeb0a0}, {0.32, 0xffc45a46}, {1, 0xff802000}})
+    let bulb = px.Circle(1, 0xfff5ccff)
+    world.add(glow, bulb)
+    glow.setXY(lx, WATER_Y - 4)
+    bulb.setXY(lx, WATER_Y - 4)
+    lamps:push({glow = glow, bulb = bulb, x = lx})
+end
+
+let cars = {}
+for i = 0, 7 do
+    let dir = if i % 2 == 0 then 1 else -1
+    let trail = px.Rect(30, 2).setBlend('add')
+    if dir == 1 then
+        trail.setGradient({{0, 0xfff4c200}, {0.72, 0xffe89988}, {1, 0xffffffdd}}, 0)
+    else
+        trail.setGradient({{0, 0xff3b52dd}, {0.28, 0xff3b5280}, {1, 0xff3b5200}}, 0)
+    end
+    world.add(trail)
+    let cx = math.random(0, WIDTH)
+    trail.setXY(cx, WATER_Y - (if dir == 1 then 1 else 3))
+    cars:push({obj = trail, x = cx, spd = dir * (44 + (i % 4) * 18)})
+end
+
+-- =============================================================================================
+-- 3-2. 빌딩 사이로 쏟아지는 볼류메트릭 달빛 줄기(God Rays, add 블렌드) + 2D 격리 라이트맵(multiply Group!)
+-- =============================================================================================
+let godRays = {}
+let raySpecs = {
+    {ox = -38, w = 54, h = 230},
+    {ox = 0,   w = 68, h = 250},
+    {ox = 42,  w = 50, h = 220},
+}
+for rs in raySpecs do
+    let ray = px.Shape({{-rs.w * 0.22, -rs.h / 2}, {rs.w * 0.22, -rs.h / 2}, {rs.w * 0.5, rs.h / 2}, {-rs.w * 0.5, rs.h / 2}})
+        .setBlend('add').setAnchor(0.5, 0)
+    world.add(ray)
+    ray.setXY(WIDTH / 2 + rs.ox, 40)
+    godRays:push({obj = ray, ox = rs.ox})
+end
+
+-- Stage 2 격리 라이트맵: multiply 그룹 안에 밤 환경광 + add 달빛/가로등 점광원!
+let cityLightmap = px.Group().setBlend('multiply')
+world.add(cityLightmap)
+let lmAmbient = px.Rect(WIDTH, SCENE_H).setAnchor(0, 0)
+let lmMoonPool = px.Circle(340).setBlend('add')
+cityLightmap.add(lmAmbient, lmMoonPool)
+lmAmbient.setXY(0, 0)
+let lmLampPools = {}
+for i = 0, 7 do
+    let lp = px.Circle(38).setBlend('add')
+        .setRadialGradient({{0, 0xffd890aa}, {0.45, 0xffaa5044}, {1, 0xff802000}})
+    cityLightmap.add(lp)
+    lp.setXY(40 + i * 80, WATER_Y - 2)
+    lmLampPools:push(lp)
+end
+
+-- =============================================================================================
+-- 4. 광원 방향 디버그 화살표 레이어 (V 키로 토글: 각 히어로 빌딩의 달 방향 벡터 표시)
+-- =============================================================================================
+let vectorGroup = px.Group()
+world.add(vectorGroup)
+vectorGroup.hide()
+let lightArrows = {}
+for b in buildings do
+    if b.layer == 2 then
+        let arr = px.Arrow(10).setTailWidth(3).setHeadHeight(6).setTailHeight(14)
+        vectorGroup.add(arr)
+        arr.setXY(b.x, b.topY - 12)
+        lightArrows:push({obj = arr, b = b})
+    end
+end
+
+-- =============================================================================================
+-- 5. 상단 미니멀 그라데이션 HUD (ui 층)
+-- =============================================================================================
+let titleText = gtext('달빛 빌딩숲', 0xffffffff, 24).setAnchor(0, 0).setXY(14, 10).setLayer('ui')
+let subText = px.Text('MOONLIT SKYLINE - DIRECTIONAL GRADIENT', 0x94a3b8ff)
+    .setAnchor(0, 0).setXY(15, 38).setLayer('ui')
+
+let hudBox = px.RoundRect(178, 22).setCornerRadius(5)
+    .setGradient(0x080e20e6, 0x101c3ae6, 90)
+    .setLineColor(0x3b5288bb).setLineWidth(1)
+    .setAnchor(1, 0).setXY(WIDTH - 10, 10).setLayer('ui')
+let altText = gtext('고도 48%', 0xffffffff, 12).setAnchor(0, 0.5).setXY(WIDTH - 180, 21).setLayer('ui')
+let fpsText = gtext('60.0 FPS', 0xffffffff, 12).setAnchor(1, 0.5).setXY(WIDTH - 18, 21).setLayer('ui')
+
+-- =============================================================================================
+-- 6. 하단 컨트롤 도크 (y = 344..400, 56px, ui 층)
+-- =============================================================================================
+let dockBg = px.Rect(WIDTH, HEIGHT - SCENE_H)
+    .setGradient(0x090f22f0, 0x040712ff, 90)
+    .setAnchor(0, 0).setXY(0, SCENE_H).setLayer('ui')
+let dockTrim = px.Rect(WIDTH, 2).setAnchor(0, 0).setXY(0, SCENE_H).setLayer('ui')
+
+-- Row 1 (y = 358): 궤도 슬라이더 + 상태 + 자동/배속/불빛/광선 버튼
+const R1_Y = 358
+const SL_X0 = 60
+const SL_W = 228
+
+gtext('달 궤도', 0xb8c8f0ff, 12).setAnchor(0, 0.5).setXY(12, R1_Y).setLayer('ui')
+px.Rect(SL_W + 4, 10, 0x050814ff).setLineColor(0x354878ff)
+    .setAnchor(0, 0.5).setXY(SL_X0 - 2, R1_Y).setLayer('ui')
+
+-- 슬라이더 트랙: 월출(주황) -> 남중(은청) -> 월몰(주황) -> 별밤(남색) 그라데이션 띠
+px.Rect(98, 6).setGradient(0xff9c4aff, 0xa8d4ffff, 0).setAnchor(0, 0.5).setXY(SL_X0, R1_Y).setLayer('ui')
+px.Rect(98, 6).setGradient(0xa8d4ffff, 0xff8c42ff, 0).setAnchor(0, 0.5).setXY(SL_X0 + 98, R1_Y).setLayer('ui')
+px.Rect(32, 6).setGradient(0x3a2448ff, 0x0c1328ff, 0).setAnchor(0, 0.5).setXY(SL_X0 + 196, R1_Y).setLayer('ui')
+
+let orbitThumb = px.Circle(5).setGradient(0xffffffff, 0x93c5fdff, 90)
+    .setLineColor(0x060a18ff).setLineWidth(1).setXY(SL_X0 + orbitU * SL_W, R1_Y).setLayer('ui')
+let phaseText = gtext('상승 14%', 0xe2e8f0ff, 12).setAnchor(0, 0.5).setXY(296, R1_Y).setLayer('ui')
+
+class OrbitTrack(px.Rect)
+    func init()
+        super.init(SL_W + 14, 20, 0x00000001)
+        self.setXY(SL_X0 + SL_W / 2, R1_Y).setLayer('ui')
+    end
+    func scrub(x)
+        autoOrbit = false
+        manualMoon = false
+        orbitU = math.clamp((x - SL_X0) / SL_W, 0, 0.999)
+        syncButtons()
+    end
+    func onTouch(e)
+        if e.phase == 'begin' or e.phase == 'move' then
+            self.scrub(e.x)
+        end
+    end
+end
+OrbitTrack()
+
+class DockBtn(px.RoundRect)
+    let act = ''
+    let lbl = nil
+    func init(act, text, w, x, y)
+        self.act = act
+        super.init(w, 18)
+        self.setCornerRadius(4).setLineWidth(1).setXY(x, y).setLayer('ui')
+        self.lbl = gtext(text, 0xffffffff, 12).setXY(x, y).setLayer('ui')
+    end
+    func onTap(e)
+        self.flash(0xffffffff, 0.10)
+        if self.act == 'auto' then
+            autoOrbit = not autoOrbit
+            if autoOrbit then manualMoon = false end
+            syncButtons()
+        elseif self.act == 'speed' then
+            speedIdx = (speedIdx + 1) % len(speeds)
+            syncButtons()
+        elseif self.act == 'lights' then
+            toggleLights()
+        elseif self.act == 'vec' then
+            toggleVectors()
+        end
+    end
+end
+
+let autoBtn = DockBtn('auto', '자동', 46, 386, R1_Y)
+let speedBtn = DockBtn('speed', '1x', 36, 431, R1_Y)
+let lightBtn = DockBtn('lights', '불빛ON', 58, 482, R1_Y)
+let vecBtn = DockBtn('vec', '광선 끔', 60, 545, R1_Y)
+
+class RiseBtn(px.RoundRect)
+    func init()
+        super.init(42, 18)
+        self.setCornerRadius(4).setGradient(0x3a2448ff, 0x1a1834ff, 90)
+            .setLineColor(0xf59e42aa).setLineWidth(1).setXY(608, R1_Y).setLayer('ui')
+        gtext('월출', 0xffd088ff, 12).setXY(608, R1_Y).setLayer('ui')
+    end
+    func onTap(e)
+        self.flash(0xffffffff, 0.10)
+        orbitU = 0.03
+        manualMoon = false
+        autoOrbit = true
+        syncButtons()
+    end
+end
+RiseBtn()
+
+-- Row 2 (y = 384): 4종 달빛 모드 칩 + 조작 안내
+const R2_Y = 384
+let moodBtns = {}
+class MoodChip(px.RoundRect)
+    let idx = 0
+    let lbl = nil
+    func init(i, x)
+        self.idx = i
+        super.init(58, 19)
+        self.setCornerRadius(4).setLineWidth(1).setXY(x, R2_Y).setLayer('ui')
+        self.lbl = gtext(MOODS[i].name, 0xffffffff, 12).setXY(x, R2_Y).setLayer('ui')
+    end
+    func sync()
+        let m = MOODS[self.idx]
+        if self.idx == moodIdx then
+            self.setGradient(m.chip, px.tint(m.chip, 0x707890ff), 90)
+            self.setLineColor(0xffffffff)
+            self.lbl.setColor(0x070c18ff)
+        else
+            self.setGradient(px.tint(m.chip, 0x353c52ff), 0x0c1224ff, 90)
+            self.setLineColor(0x364872ff)
+            self.lbl.setColor(0xcbd5f0ff)
+        end
+    end
+    func onTap(e)
+        self.flash(0xffffffff, 0.10)
+        setMood(self.idx)
+    end
+end
+for i = 0, len(MOODS) - 1 do
+    let chip = MoodChip(i, 41 + i * 62)
+    moodBtns:push(chip)
+end
+
+gtext('하늘 끌기: 달 이동 · ←→ 궤도 · L 소등 · V 광선 · G 라이트맵', 0x8ea2ccff, 12)
+    .setAnchor(0, 0.5).setXY(272, R2_Y).setLayer('ui')
+
+-- =============================================================================================
+-- 7. 상태 전환 함수
+-- =============================================================================================
+syncButtons = func()
+    if autoOrbit and not manualMoon then
+        autoBtn.setGradient(0x1d4ed8ff, 0x0369a1ff, 90).setLineColor(0x60a5faff)
+        autoBtn.lbl.setText('자동')
+    else
+        autoBtn.setGradient(0x1e293bff, 0x0f172aff, 90).setLineColor(0x475569ff)
+        autoBtn.lbl.setText('수동')
+    end
+    speedBtn.setGradient(0x1e293bff, 0x0f172aff, 90).setLineColor(0x64748bff)
+    speedBtn.lbl.setText('{speeds[speedIdx]}x')
+    if lightsOn then
+        lightBtn.setGradient(0x854d0eff, 0x422006ff, 90).setLineColor(0xfde047ff)
+        lightBtn.lbl.setText('불빛ON')
+    else
+        lightBtn.setGradient(0x1e293bff, 0x0f172aff, 90).setLineColor(0x475569ff)
+        lightBtn.lbl.setText('소등')
+    end
+    if showVectors then
+        vecBtn.setGradient(0x0f766eff, 0x115e59ff, 90).setLineColor(0x5eead4ff)
+        vecBtn.lbl.setText('광선 켬')
+    else
+        vecBtn.setGradient(0x1e293bff, 0x0f172aff, 90).setLineColor(0x475569ff)
+        vecBtn.lbl.setText('광선 끔')
+    end
+    for mb in moodBtns do mb.sync() end
+end
+
+setMood = func(idx)
+    moodIdx = idx
+    syncButtons()
+end
+
+toggleLights = func()
+    lightsOn = not lightsOn
+    for b in buildings do
+        if b.win then
+            if lightsOn then b.win.show() else b.win.hide() end
+        end
+    end
+    for ns in neonSigns do
+        if lightsOn then ns.obj.show() else ns.obj.hide() end
+    end
+    for lp in lamps do
+        if lightsOn then
+            lp.glow.show()
+            lp.bulb.show()
+        else
+            lp.glow.hide()
+            lp.bulb.hide()
+        end
+    end
+    for mp in lmLampPools do
+        if lightsOn then mp.show() else mp.hide() end
+    end
+    syncButtons()
+end
+
+toggleVectors = func()
+    showVectors = not showVectors
+    if showVectors then vectorGroup.show() else vectorGroup.hide() end
+    syncButtons()
+end
+
+syncButtons()
+
+-- =============================================================================================
+-- 8. 메인 루프: 달 궤도 이동 -> 대기/구름/빌딩 45채 방향성 그라데이션 & 림라이트 -> 수면 반사
+-- =============================================================================================
+let fpsFrames = 0
+let fpsLast = os.monotonic()
+let draggingSky = false
+
+px.run(func(dt)
+    elapsed += dt
+
+    -- 1) 실시간 FPS
+    fpsFrames += 1
+    let now = os.monotonic()
+    let span = now - fpsLast
+    if span >= 0.25 then
+        let fps = fpsFrames / span
+        fpsText.setText('%.1f FPS':format(fps))
+        if fps >= 55 then fpsText.setGradient(0x4ade80ff, 0x38bdf8ff, 0)
+        elseif fps >= 35 then fpsText.setGradient(0xfde047ff, 0xfb923cff, 0)
+        else fpsText.setGradient(0xfb7185ff, 0xf97316ff, 0)
+        end
+        fpsFrames = 0
+        fpsLast = now
+    end
+
+    -- 2) 키보드 / 하늘 드래그 입력
+    if px.keyPressed('1') then setMood(0)
+    elseif px.keyPressed('2') then setMood(1)
+    elseif px.keyPressed('3') then setMood(2)
+    elseif px.keyPressed('4') then setMood(3)
+    end
+    if px.keyPressed('a') then
+        autoOrbit = not autoOrbit
+        if autoOrbit then manualMoon = false end
+        syncButtons()
+    end
+    if px.keyPressed('s') then
+        speedIdx = (speedIdx + 1) % len(speeds)
+        syncButtons()
+    end
+    if px.keyPressed('l') then toggleLights() end
+    if px.keyPressed('v') then toggleVectors() end
+    if px.keyPressed('g') then
+        lightmapOn = not lightmapOn
+        if lightmapOn then cityLightmap.show() else cityLightmap.hide() end
+    end
+
+    let dir = 0
+    if px.keyDown('left') then dir -= 1 end
+    if px.keyDown('right') then dir += 1 end
+    if dir ~= 0 then
+        autoOrbit = false
+        manualMoon = false
+        orbitU = (orbitU + dir * dt * 0.22 + 1) % 1
+        syncButtons()
+    end
+
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if px.mousePressed('left') and mx >= 0 and my >= 0 and my < WATER_Y then
+        draggingSky = true
+    end
+    if not px.mouseDown('left') then
+        draggingSky = false
+    end
+    if draggingSky and mx >= 0 and my >= 0 then
+        manualMoon = true
+        autoOrbit = false
+        moonX = math.clamp(mx, 18, WIDTH - 18)
+        moonY = math.clamp(my, 24, WATER_Y + 26)
+        orbitU = math.clamp((moonX - 42) / (WIDTH - 84), 0, 1) * 0.86
+        syncButtons()
+    elseif autoOrbit and not manualMoon then
+        orbitU = (orbitU + dt * 0.035 * speeds[speedIdx]) % 1
+    end
+
+    -- 3) 달 위치·고도·가시성 계산
+    let moonAlt = 0      -- 0: 지평선, 1: 남중
+    let moonVis = 0      -- 0: 지평선 아래, 1: 완전히 떠오름
+    if not manualMoon then
+        if orbitU <= 0.86 then
+            let arc = orbitU / 0.86
+            moonX = 42 + arc * (WIDTH - 84)
+            let s = math.sin(arc * 180)
+            let lift = math.sqrt(math.max(0, s))
+            moonY = WATER_Y + 6 - lift * 214
+            moonAlt = s
+            moonVis = math.clamp(s * 3.8, 0, 1)
+        else
+            -- 지평선 아래 별밤 구간 (서쪽에서 지고 동쪽 월출 준비)
+            let sub = (orbitU - 0.86) / 0.14
+            moonX = 42 + (1 - sub) * (WIDTH - 84)
+            moonY = WATER_Y + 46
+            moonAlt = 0
+            moonVis = 0
+        end
+    else
+        moonAlt = math.clamp((WATER_Y + 10 - moonY) / 212, 0, 1)
+        moonVis = math.clamp((WATER_Y + 24 - moonY) / 36, 0, 1)
+    end
+
+    -- 4) 고도에 따른 달빛 색온도 보간 (낮을수록 따뜻한 주황/황금, 높을수록 차가운 은청색)
+    let md = MOODS[moodIdx]
+    let highMix = math.clamp((moonAlt - 0.08) / 0.62, 0, 1)
+    let moonC1 = px.mix(md.lowMoon1, md.hiMoon1, highMix)
+    let moonC2 = px.mix(md.lowMoon2, md.hiMoon2, highMix)
+    let glowCol = px.mix(md.lowGlow, md.hiGlow, highMix)
+    let lightColor = px.mix(moonC2, moonC1, 0.55)
+    let lunarStrength = (0.14 + 0.86 * moonVis) * (0.48 + 0.52 * highMix) * md.power
+
+    -- 월드 곱셈 tint
+    world.setTint(md.worldTint)
+
+    -- 5) 밤하늘 4스톱 그라데이션 + screen 대기 워시 + 5스톱 비선형 가산(add) 방사형 달무리
+    let skyTopCol = px.mix(0x040612ff, px.mix(md.skyTopLo, md.skyTopHi, highMix), 0.35 + 0.65 * moonVis)
+    let skyBotCol = px.mix(0x0b1024ff, px.mix(md.skyBotLo, md.skyBotHi, highMix), 0.25 + 0.75 * moonVis)
+    let skyMidCol = px.mix(skyTopCol, skyBotCol, 0.45)
+    let skyHorizCol = px.mix(skyBotCol, glowCol, 0.22 * moonVis * (1.0 - highMix * 0.45))
+    skyBg.setGradient({{0, skyTopCol}, {0.42, skyMidCol}, {0.82, skyBotCol}, {1, skyHorizCol}}, 90)
+
+    let washAng = math.atan(WATER_Y * 0.5 - moonY, WIDTH * 0.5 - moonX)
+    skyMoonWash.setGradient({{0, withAlpha(glowCol, 64 * moonVis * md.power)}, {0.55, withAlpha(glowCol, 18 * moonVis * md.power)}, {1, withAlpha(glowCol, 0)}}, washAng)
+
+    let bMul = moonVis * md.power
+    moonBloomOuter.setXY(moonX, moonY).setScale(md.scale).setRadialGradient({
+        {0,    withAlpha(glowCol, 86 * bMul)},
+        {0.18, withAlpha(glowCol, 44 * bMul)},
+        {0.42, withAlpha(glowCol, 18 * bMul)},
+        {0.72, withAlpha(glowCol, 5 * bMul)},
+        {1,    withAlpha(glowCol, 0)},
+    })
+    moonBloomInner.setXY(moonX, moonY).setScale(md.scale).setRadialGradient({
+        {0,    withAlpha(moonC1, 130 * bMul)},
+        {0.35, withAlpha(glowCol, 54 * bMul)},
+        {0.72, withAlpha(glowCol, 14 * bMul)},
+        {1,    withAlpha(glowCol, 0)},
+    })
+
+    -- 6) 달 위치·배율 + 오프셋 방사형 3D 구 입체음영 원반
+    moonGroup.setXY(moonX, moonY).setScale(md.scale)
+    moonDisc.setRadialGradient({
+        {0,    moonC1},
+        {0.68, px.mix(moonC1, moonC2, 0.48)},
+        {1,    moonC2},
+    }, -5, -5, 25)
+
+    -- 7) 별자리: 반짝임 + 달빛 글로우 주변 자연스러운 광해 감쇠 (setTint 알파)
+    for st in stars do
+        let dx = st.x - moonX
+        let dy = st.y - moonY
+        let d = math.sqrt(dx * dx + dy * dy)
+        let wash = math.clamp((d - 26) / 145, 0.08, 1.0)
+        let visBoost = 1.0 - 0.45 * moonVis * (1.0 - wash)
+        let tw = 0.55 + 0.45 * math.sin(elapsed * st.spd + st.phase)
+        st.obj.setTint(px.rgba(255, 255, 255, math.round(235 * tw * wash * visBoost)))
+    end
+
+    -- 8) 구름 이동 & 달 방향 실시간 그라데이션 (달에 가까울수록 은빛/금빛 가장자리)
+    for cl in clouds do
+        cl.x += cl.spd * dt
+        if cl.x > WIDTH + cl.w then cl.x = -cl.w end
+        let dx = cl.x - moonX
+        let dy = cl.y - moonY
+        let dist = math.sqrt(dx * dx + dy * dy)
+        let prox = 1.0 / (1.0 + (dist / 170) * (dist / 170))
+        let ang = math.atan(dy, dx)
+        let litA = math.round((28 + 135 * prox) * moonVis)
+        let darkA = math.round(24 + 34 * (1 - prox * 0.5))
+        let cLit = withAlpha(px.mix(skyBotCol, lightColor, 0.35 + 0.65 * prox), litA)
+        let cDark = withAlpha(px.mix(skyTopCol, 0x0b1228ff, 0.5), darkA)
+        cl.main.setXY(cl.x, cl.y).setGradient(cLit, cDark, ang)
+        cl.puff.setXY(cl.x - cl.w * 0.12, cl.y - cl.h * 0.42).setGradient(cLit, cDark, ang)
+    end
+
+    -- 9) 핵심: 도시 빌딩 45채 전체에 달 광원 기반 실시간 방향성 그라데이션 & 동적 림라이트 적용!
+    for b in buildings do
+        -- 달 -> 빌딩 상단 방향 벡터: c1(밝은 면)이 달을 향하고, c2(어두운 면)가 반대편 그림자로 향함!
+        let refY = b.topY + b.h * 0.32
+        let dx = b.x - moonX
+        let dy = refY - moonY
+        let dist = math.sqrt(dx * dx + dy * dy)
+        let gradAng = math.atan(dy, dx)
+
+        -- 거리 감쇠 + 층별 대기 원근감 + 빌딩 재질 반사율
+        let prox = 1.0 / (1.0 + (dist / 290) * (dist / 290))
+        let layerGain = if b.layer == 2 then 1.0 elseif b.layer == 1 then 0.78 else 0.56
+        let litAmt = math.clamp(lunarStrength * b.spec * layerGain * (0.28 + 0.72 * prox), 0, 0.92)
+
+        -- 밝은 면(강한 스페큘러 하이라이트 -> 중간 반사 -> 어두운 도시 그림자 3스톱!)
+        let litCol = px.mix(b.baseMid, lightColor, litAmt)
+        let specCol = px.mix(litCol, moonC1, math.min(0.85, litAmt * 0.45 * b.spec))
+        let hazeCol = px.mix(b.baseDark, skyBotCol, if b.layer == 0 then 0.48 elseif b.layer == 1 then 0.24 else 0.10)
+        let shdCol = px.mix(hazeCol, lightColor, litAmt * 0.12)
+
+        -- 원경은 상단 안개+달빛, 중경·전경은 3스톱 방향성 달빛 스페큘러 그라데이션!
+        let useAng = if b.layer == 0 then (90 + math.clamp(-dx * 0.08, -28, 28)) else gradAng
+        if b.layer >= 1 then
+            b.body.setGradient({{0, specCol}, {0.32, litCol}, {1, shdCol}}, useAng)
+        else
+            b.body.setGradient(litCol, shdCol, useAng)
+        end
+
+        -- 전경 DotMap 창문에도 달 방향 setTintGradient(달쪽 은빛 광택, 그늘쪽 따뜻한 톤 유지)!
+        if b.win and b.layer == 2 then
+            let winLit = px.mix(0xffffffff, moonC1, 0.35 * litAmt)
+            let winShd = px.mix(0xd8d0e0ff, 0xffe4c4ff, 0.35)
+            b.win.setTintGradient(winLit, winShd, gradAng)
+        end
+
+        -- 건축 지붕/크라운도 달빛에 직격으로 빛남
+        if b.crown then
+            let crownLit = px.mix(b.baseMid, moonC1, math.min(0.95, litAmt * 1.18))
+            b.crown.setGradient(crownLit, shdCol, gradAng)
+        end
+        if b.antenna then
+            b.antenna.setGradient(px.mix(b.baseMid, moonC1, math.min(0.95, litAmt * 1.15)), shdCol, 90)
+        end
+
+        -- 동적 가산(add) 림라이트: 달을 마주보는 모서리가 진짜 빛처럼 발광!
+        if b.rim then
+            let rw = if b.layer == 2 then 3 else 2
+            let side = if moonX < b.x then -1 else 1
+            let rx = b.x + side * (b.w / 2 - rw / 2)
+            let sideFactor = math.clamp(math.abs(dx) / 110, 0.15, 1.0)
+            let rimA = math.round(165 * litAmt * sideFactor * moonVis)
+            b.rim.setXY(rx, b.y).setGradient({
+                {0,    withAlpha(moonC1, rimA)},
+                {0.45, withAlpha(glowCol, math.round(rimA * 0.50))},
+                {1,    withAlpha(glowCol, 0)},
+            }, 90)
+        end
+        if b.roofRim then
+            let roofA = math.round(175 * litAmt * (0.35 + 0.65 * moonAlt) * moonVis)
+            let rAng = if moonX < b.x then 0 else 180
+            b.roofRim.setGradient(withAlpha(moonC1, roofA), withAlpha(glowCol, 0), rAng)
+        end
+    end
+
+    -- 10) 항공장애등 점멸 & 옥상 그라데이션 네온 사인
+    for bc in beacons do
+        let pulse = 0.5 + 0.5 * math.sin(elapsed * 220 + bc.phase)
+        let on = pulse > 0.65
+        bc.dot.setTint(px.rgba(255, 255, 255, if on then 255 else 75))
+        bc.glow.setTint(px.rgba(255, 255, 255, if on then 190 else 0))
+    end
+    for ns in neonSigns do
+        ns.obj.setGradient(ns.c1, ns.c2, (elapsed * 48 + ns.phase) % 360)
+    end
+
+    -- 11) 강물 수면 반사 (하늘 + 히어로 빌딩 그림자 + 달빛 윤슬)
+    let waterTop = px.mix(skyBotCol, 0x0b1630ff, 0.35)
+    let waterBot = 0x030612ff
+    riverBg.setGradient(waterTop, waterBot, 90)
+
+    for tr in waterTowerRefls do
+        let b = tr.b
+        let dx = b.x - moonX
+        let dist = math.sqrt(dx * dx + (b.topY - moonY) * (b.topY - moonY))
+        let prox = 1.0 / (1.0 + (dist / 290) * (dist / 290))
+        let topR = withAlpha(px.mix(b.baseDark, lightColor, 0.35 * lunarStrength * prox), 135)
+        let botR = withAlpha(waterBot, 10)
+        tr.obj.setGradient(topR, botR, 90)
+    end
+
+    for rp in ripples do
+        let sway = math.sin(elapsed * 105 + rp.phase) * (3 + rp.d * 11)
+        let shim = 0.55 + 0.45 * math.cos(elapsed * 135 + rp.phase * 1.4)
+        let a = (155 - rp.d * 68) * shim * moonVis * md.power
+        let cMid = withAlpha(moonC1, a)
+        let cOut = withAlpha(glowCol, 0)
+        rp.obj.setXY(moonX + sway, rp.y)
+            .setScaleX(0.85 + 0.30 * shim)
+            .setGradient({{0, cOut}, {0.5, cMid}, {1, cOut}}, 0)
+    end
+
+    -- 11-2) 볼류메트릭 달빛 줄기(God Rays) + 2D 격리 라이트맵(multiply Group) 갱신
+    for gr in godRays do
+        let rx = moonX + gr.ox * 0.45
+        let ry = moonY
+        let targetX = WIDTH * 0.5 + gr.ox * 2.1
+        let ang = math.atan(WATER_Y - ry, targetX - rx)
+        let ra = math.round(28 * moonVis * (0.35 + 0.65 * moonAlt) * md.power)
+        gr.obj.setXY(rx, ry).setRot(ang - 90)
+            .setGradient({
+                {0,    withAlpha(moonC1, 0)},
+                {0.18, withAlpha(moonC1, ra)},
+                {0.55, withAlpha(glowCol, math.round(ra * 0.45))},
+                {1,    withAlpha(glowCol, 0)},
+            }, 90)
+    end
+    if lightmapOn then
+        let ambCol = px.mix(0x526088ff, 0x98a8d0ff, moonVis * (0.35 + 0.65 * highMix))
+        lmAmbient.setColor(ambCol)
+        lmMoonPool.setXY(moonX, moonY).setRadialGradient({
+            {0,    withAlpha(moonC1, 220 * moonVis * md.power)},
+            {0.42, withAlpha(glowCol, 130 * moonVis * md.power)},
+            {0.78, withAlpha(glowCol, 40 * moonVis * md.power)},
+            {1,    withAlpha(glowCol, 0)},
+        })
+    end
+
+    -- 12) 강변 자동차 불빛 이동
+    for car in cars do
+        car.x += car.spd * dt
+        if car.x > WIDTH + 30 then car.x = -30
+        elseif car.x < -30 then car.x = WIDTH + 30
+        end
+        car.obj.setX(car.x)
+    end
+
+    -- 13) 선택 시 광원 방향 화살표 갱신 (빌딩 -> 달 방향)
+    if showVectors then
+        for la in lightArrows do
+            let ang = math.atan(moonY - (la.b.topY - 12), moonX - la.b.x)
+            la.obj.setRot(ang + 90)
+                .setGradient(withAlpha(moonC1, 210 * moonVis + 35), withAlpha(glowCol, 40), 90)
+        end
+    end
+
+    -- 14) 상단 타이틀 & 하단 궤도 표시 갱신
+    let titleAng = math.atan(24 - moonY, 80 - moonX)
+    titleText.setGradient(moonC1, glowCol, titleAng)
+    dockTrim.setGradient(withAlpha(glowCol, 180), withAlpha(moonC1, 220), 0)
+
+    let altPct = math.round(moonAlt * 100)
+    altText.setText('고도 {altPct}%').setGradient(moonC1, glowCol, 0)
+
+    let phaseName = '별밤'
+    if manualMoon then
+        phaseName = '직접'
+    elseif orbitU < 0.14 then
+        phaseName = '월출'
+    elseif orbitU < 0.36 then
+        phaseName = '상승'
+    elseif orbitU < 0.50 then
+        phaseName = '남중'
+    elseif orbitU < 0.72 then
+        phaseName = '하강'
+    elseif orbitU <= 0.86 then
+        phaseName = '월몰'
+    end
+    let pct = math.round(orbitU * 100)
+    phaseText.setText('{phaseName} {pct}%')
+    orbitThumb.setXY(SL_X0 + orbitU * SL_W, R1_Y).setGradient(moonC1, moonC2, 90)
+end)

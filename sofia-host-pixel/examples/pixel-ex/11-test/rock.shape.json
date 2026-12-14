@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "color": "#7d6b5a",
+  "points": [
+    [-5, -12],
+    [6, -12],
+    [11, -5],
+    [10, 5],
+    [5, 11],
+    [-5, 10],
+    [-13, 1],
+    [-13, -3]
+  ],
+  "hit": {
+    "mode": "shape"
+  },
+  "body": {
+    "kind": "dynamic",
+    "bounce": 0.3,
+    "friction": 0.4,
+    "damping": 0,
+    "rotate": true,
+    "sensor": false,
+    "gravityScale": 1,
+    "tag": "meteor"
+  }
+}

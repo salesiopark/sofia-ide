@@ -1,0 +1,77 @@
+-- 카메라와의 거리가 다른 하늘, 강 건너 시가지, 교량, 강변 산책로.
+import pixel as px
+import config (WIDTH)
+import consts as C
+
+let _far = nil
+let _sky = nil
+let _skyline = nil
+let _bridge = nil
+let _bank = nil
+let _traffic = {}
+let _beacons = {}
+let _district = -1
+
+func _glow(parent, x, y, radius, inside, edge)
+    let light = px.Circle(radius, inside).setRadialGradient(inside, edge).setBlend('add')
+    parent.add(light)
+    return light.setXY(x, y)
+end
+
+func init(view)
+    _far = px.Group()
+    _bridge = px.Group()
+    _bank = px.Group()
+    view.add(_far, _bridge, _bank)
+    _district = -1
+    _traffic = {}
+    _beacons = {}
+    _bridge.add(px.Image('gfx/city/bridge.png').setAnchor(0, 0))
+    for x in {159, 609, 1009} do
+        _beacons:push(_glow(_bridge, x, 8, 6, '#ff7358', '#ff160000'))
+    end
+    -- 교량 위 양방향 차량의 전조등과 후미등.
+    for i = 0, 13 do
+        let dir = if i % 2 == 0 then 1 else -1
+        let col = if dir > 0 then '#ffe2a5' else '#ff7259'
+        let lamp = px.Rect(6, 1, col).setGradient({'{col}00', col}, 0).setBlend('add')
+        _bridge.add(lamp)
+        lamp.setScaleX(dir).setY(if dir > 0 then 112 else 110)
+        _traffic:push({obj = lamp, x = (i * 157 + i * i * 17) % 1056, speed = dir * (24 + i % 5 * 5)})
+    end
+    _bank.add(px.Image('gfx/city/rail.png').setAnchor(0, 0))
+    for x = 99, 1247, 210 do
+        _glow(_bank, x, 9, 18, '#ffcd857e', '#ff8c2400')
+        _glow(_bank, x, 75, 31, '#ffa55e42', '#ff883300').setScaleY(0.24)
+    end
+end
+
+func setDistrict(dist)
+    if dist.id == _district then return end
+    if _district >= 0 then
+        _sky.remove()
+        _skyline.remove()
+    end
+    _district = dist.id
+    _sky = px.Image('gfx/city/sky{_district}.png').setAnchor(0, 0)
+    _skyline = px.Image('gfx/city/skyline{_district}.png').setAnchor(0, 0)
+    _far.add(_sky, _skyline)
+    _bridge.setTint(dist.moonCol)
+    _bank.setTint(dist.moonCol)
+end
+
+func scroll(camX, sx, sy, time)
+    if _district < 0 then return end
+    -- 기준 화면을 각 그림의 가운데에 두고 먼 풍경일수록 천천히 움직인다.
+    let dx = camX - (C.WORLD_W - WIDTH) * 0.5
+    _sky.setXY(math.floor((WIDTH - _sky.getWidth()) * 0.5 - dx * 0.07), 0)
+    _skyline.setXY(math.floor((WIDTH - _skyline.getWidth()) * 0.5 - dx * 0.25), 0)
+    _bridge.setXY(math.floor((WIDTH - 1056) * 0.5 - dx * 0.51 + sx * 0.4), C.GROUND - 200 + sy * 0.4)
+    _bank.setXY(math.floor((WIDTH - 1248) * 0.5 - dx * 0.84 + sx * 0.8), C.GROUND - 85 + sy)
+    for car in _traffic do
+        car.obj.setX((car.x + car.speed * time) % 1056)
+    end
+    for i = 0, len(_beacons) - 1 do
+        _beacons[i].setAlpha(0.15 + 0.75 * math.max(0, math.sin(time * 210 + i * 80)))
+    end
+end

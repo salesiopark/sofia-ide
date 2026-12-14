@@ -1,0 +1,770 @@
+-- 41-cipher-archive: clip(setClip) · text(galmuri/basic) · touch(onTap/onTouch) 통합 예제
+-- 조작:
+--   * 왼쪽 문서 보관함: 끌기·휠로 스크롤, 짧게 눌러 문서 선택 (클립 밖 항목은 보이지도 눌리지도 않음)
+--   * 오른쪽 문서 창: 빈 곳 끌기·휠로 본문 스크롤, 해독 렌즈를 끌어 숨은 한글 원문과 비밀 인장을 투시
+--   * 비밀 인장(노란 칩): 렌즈 클립 안에 들어왔을 때만 보이고 눌러서(onTap) 수집 가능
+--   * 아래 컨트롤: 렌즈 크기 슬라이더(onTouch 그랩), 회전 토글, 글자 크기(12/24), 줄 간격(-/+), 초기화
+--   * 오른쪽 위: 실시간 FPS 표시 (os.monotonic)
+
+import pixel as px
+import config (WIDTH, HEIGHT)
+import os
+
+const BG_HEADER = '#151f38'
+const PANEL = '#151e36'
+const PANEL_DARK = '#10172b'
+const EDGE = '#2c3c68'
+const EDGE_HI = '#4d68ad'
+const WHITE = '#ffffff'
+const SUB = '#8a9bc8'
+const MUTED = '#697ca8'
+const GOLD = '#f7d84a'
+const MINT = '#7fd6c0'
+const GREEN = '#46b874'
+const RED = '#f06870'
+const BLUE = '#3658a8'
+const BLUE_ALT = '#2c4688'
+const BLUE_HI = '#4772d6'
+const LENS_BG = '#132838'
+
+let DOCS = {
+    {
+        code = '#01',
+        title = '천문대의 일지',
+        tag = '제1서고 · 별자리',
+        surface = '기록 01: [암호화됨] 지난 겨울 밤 관측탑에는 특이 사항이 없었으며 모든 별자리는 평소 궤도를 따랐다. 북쪽 지평선의 흐릿한 광점은 단순한 안개 현상으로 판정하여 기록을 마감한다. 봉인된 좌표 세 곳은 관측 장부에서 삭제되었다.',
+        secret = '해독 01: 겨울 그믐밤 북극성 아래로 푸른 혜성이 세 번 갈라져 떨어졌다. 관측관은 궤적 끝에 숨겨진 별자리 좌표를 황동판에 새기고 탑 지하에 감췄다. 아래 세 비밀 인장을 눌러 별자리 좌표를 모두 회수하라.',
+        clues = {
+            {label = '북극성 좌표', note = '북극성 아래 3도 지점의 황동판 좌표를 기록했습니다.'},
+            {label = '혜성 궤적', note = '세 갈래로 나뉜 푸른 혜성의 낙하 각도를 복원했습니다.'},
+            {label = '지하 열쇠', note = '관측탑 나선 계단 아래 숨겨진 지하실 열쇠를 찾았습니다.'},
+        },
+    },
+    {
+        code = '#02',
+        title = '항해사의 밀서',
+        tag = '제2서고 · 해류도',
+        surface = '기록 02: [암호화됨] 남쪽 해협은 암초가 많아 모든 상선의 통행을 금지한다. 항해 일지의 절반은 바닷물에 젖어 읽을 수 없으며, 붉은 잉크로 그은 항로는 옛 지도의 오기로 보인다. 보급품 목록 역시 파손되어 확인이 어렵다.',
+        secret = '해독 02: 밀물이 빠지는 새벽 두 시에만 암초 사이로 숨은 수로가 열린다. 붉은 잉크 선은 오기가 아니라 비밀 등대의 빛을 따라가는 안전 항로다. 아래 인장을 모아 안전 항로와 암호 신호를 완성하라.',
+        clues = {
+            {label = '새벽 썰물', note = '새벽 두 시 암초 수로가 열리는 시각을 확보했습니다.'},
+            {label = '등대 신호', note = '붉은 불빛 두 번, 초록 불빛 한 번의 점멸 암호입니다.'},
+            {label = '항로 나침반', note = '남동쪽 14도 편각을 보정한 진짜 나침반 눈금을 찾았습니다.'},
+        },
+    },
+    {
+        code = '#03',
+        title = '시계공의 설계도',
+        tag = '제3서고 · 태엽',
+        surface = '기록 03: [암호화됨] 광장 시계탑의 톱니바퀴는 낡아서 정오마다 종이 울리지 않는다. 수리공들은 태엽이 끊어졌다고 보고했으나, 내부 도면이 누락되어 원인을 알 수 없다. 시계탑 꼭대기 방은 안전상의 이유로 폐쇄되었다.',
+        secret = '해독 03: 시계탑은 고장 난 것이 아니라 열두 번째 톱니를 거꾸로 끼워 숨은 금고를 잠가 둔 것이다. 종이 울리지 않는 정오에 진자를 왼쪽으로 밀면 설계도의 숨은 칸이 열린다. 세 부품 인장을 해독하라.',
+        clues = {
+            {label = '역회전 톱니', note = '열두 번째 황동 톱니의 역방향 맞물림을 확인했습니다.'},
+            {label = '정오의 진자', note = '정오 정각 왼쪽으로 15도 기울이는 해제 조건입니다.'},
+            {label = '태엽 인장', note = '시계공 길드의 비밀 금고 문양을 복원했습니다.'},
+        },
+    },
+    {
+        code = '#04',
+        title = '온실의 약초록',
+        tag = '제4서고 · 식물',
+        surface = '기록 04: [암호화됨] 유리 온실의 서쪽 화단은 햇빛이 들지 않아 이끼만 자라고 있다. 정원사가 남긴 물주기 표에는 평범한 민트와 로즈마리만 적혀 있으며, 밤마다 나는 은은한 향기는 젖은 흙 냄새로 기록되었다.',
+        secret = '해독 04: 서쪽 유리 천장 아래에는 달빛을 받아야만 피는 은빛 야광초가 숨겨져 있다. 평범한 약초 이름 앞 글자를 세로로 이으면 증류 비법이 드러난다. 아래 세 가지 채집 인장을 확인해 약초록을 복원하라.',
+        clues = {
+            {label = '은빛 야광초', note = '달빛 아래서만 꽃잎이 열리는 희귀 약초를 확인했습니다.'},
+            {label = '세로 암호', note = '물주기 표 첫 글자를 이어 숨은 증류 순서를 읽었습니다.'},
+            {label = '유리 이슬', note = '새벽 온실 천장에 맺히는 순수 증류수 채집법입니다.'},
+        },
+    },
+    {
+        code = '#05',
+        title = '지하 철도 노선',
+        tag = '제5서고 · 터널',
+        surface = '기록 05: [암호화됨] 구시가지 지하의 옛 화물 노선은 수십 년 전 매립되어 더 이상 전차가 다니지 않는다. 벽돌로 막힌 4번 승강장은 환기구로만 쓰이며, 밤에 들리는 진동은 지상의 마차 소리 때문으로 추정된다.',
+        secret = '해독 05: 4번 승강장 벽돌 벽 뒤에는 도서관과 항구를 잇는 비밀 우편 전차가 지금도 달리고 있다. 환기구 레버를 두 번 당기면 숨은 분기기가 전환되어 비밀 승강장이 모습을 드러낸다. 세 노선 인장을 수집하라.',
+        clues = {
+            {label = '4번 승강장', note = '벽돌 벽 뒤 회전식 출입문 위치를 확인했습니다.'},
+            {label = '분기기 레버', note = '환기구 왼쪽 철제 레버 두 번 당기는 조작법입니다.'},
+            {label = '야간 시간표', note = '자정과 새벽 세 시에 출발하는 우편 전차 시각표입니다.'},
+        },
+    },
+    {
+        code = '#06',
+        title = '왕실 도서관 목록',
+        tag = '제6서고 · 금서',
+        surface = '기록 06: [암호화됨] 중앙 열람실의 장서 목록에는 역사서와 지리서만 등록되어 있다. 사서가 남긴 여백 메모는 단순한 책 번호 정정으로 보이며, 다섯 번째 서가의 빈 칸은 대출 중인 책의 자리로 표시되어 있다.',
+        secret = '해독 06: 다섯 번째 서가의 빈 칸은 대출이 아니라 모든 서고의 암호를 하나로 묶는 총목록 열쇠가 꽂히는 자리다. 여백 숫자는 다섯 문서의 단서를 조합하는 순서다. 마지막 세 인장을 해독해 기록실을 완성하라.',
+        clues = {
+            {label = '다섯째 서가', note = '중앙 열람실 5번 서가 숨은 홈의 규격을 알아냈습니다.'},
+            {label = '여백 숫자', note = '다섯 서고의 해독 순서를 가리키는 색인 번호입니다.'},
+            {label = '총목록 인장', note = '왕실 도서관의 마지막 봉인 인장을 확보했습니다.'},
+        },
+    },
+}
+
+const DOC_COUNT = len(DOCS)
+const CLUES_PER_DOC = 3
+const TOTAL_CLUES = DOC_COUNT * CLUES_PER_DOC
+
+-- 상태 ---------------------------------------------------------------------------------------
+let curDoc = 0
+let found = {}
+for _ = 0, DOC_COUNT - 1 do
+    let row = {}
+    for _ = 0, CLUES_PER_DOC - 1 do row:push(false) end
+    found:push(row)
+end
+
+let fontSize = 12
+let lineSpacing = 4
+let lensSize = 112
+let lensSpin = false
+let lensRot = 0
+let lensX = 0
+let lensY = 26
+let docScroll = 0
+let docMaxScroll = 0
+
+-- 헬퍼 ---------------------------------------------------------------------------------------
+func gtext(s, color, size)
+    return px.Text(s, color).setFont('galmuri', size or 12)
+end
+
+func countDocFound(idx)
+    let n = 0
+    for j = 0, CLUES_PER_DOC - 1 do
+        if found[idx][j] then n += 1 end
+    end
+    return n
+end
+
+func countAllFound()
+    let n = 0
+    for i = 0, DOC_COUNT - 1 do n += countDocFound(i) end
+    return n
+end
+
+-- 하단 타자기 상태 줄 ------------------------------------------------------------------------
+px.Rect(620, 20, '#11182c').setLineColor('#24335a').setXY(320, 384).setLayer('ui')
+
+class Ticker(px.Text)
+    let full = ''
+    let shown = 0
+    let acc = 0
+    func init()
+        super.init('', '#d8e4ff')
+        self.setFont('galmuri', 12).setAnchor(0, 0.5).setXY(18, 384).setLayer('ui')
+    end
+    func say(msg, color)
+        self.full = msg
+        self.shown = 0
+        self.acc = 0
+        self.setColor(color or '#d8e4ff').setText('')
+    end
+    func update(dt)
+        if self.shown < len(self.full) then
+            self.acc += dt
+            while self.acc >= 0.018 and self.shown < len(self.full) do
+                self.acc -= 0.018
+                self.shown += 1
+            end
+            self.setText(self.full:slice(0, self.shown))
+        end
+    end
+end
+
+let ticker = Ticker()
+
+-- 상단 헤더 + 실시간 FPS (ui 층) -------------------------------------------------------------
+px.Rect(WIDTH, 32, BG_HEADER).setAnchor(0, 0).setXY(0, 0).setLayer('ui')
+px.Rect(WIDTH, 1, EDGE).setAnchor(0, 0).setXY(0, 32).setLayer('ui')
+gtext('고대 문서 해독실', GOLD).setAnchor(0, 0.5).setXY(12, 16).setLayer('ui')
+px.Text('CLIP / TEXT / TOUCH', '#6e83b8').setAnchor(0, 0.5).setXY(128, 17).setLayer('ui')
+let totalText = gtext('수집 단서 0 / {TOTAL_CLUES}', MINT).setAnchor(1, 0.5).setXY(486, 16).setLayer('ui')
+
+px.Rect(76, 20, '#0a1020').setLineColor(EDGE).setXY(593, 16).setLayer('ui')
+let fpsText = gtext('FPS 60.0', GREEN).setXY(593, 16).setLayer('ui')
+
+-- 함수 전방 선언용 참조 ----------------------------------------------------------------------
+let listWin = nil
+let loadDoc = nil
+let syncLens = nil
+let updateProgress = nil
+let resetAll = nil
+
+class ResetBtn(px.RoundRect)
+    func init()
+        super.init(52, 20, '#26355c')
+        self.setLineColor(EDGE_HI).setXY(522, 16).setLayer('ui')
+        gtext('초기화', WHITE).setXY(522, 16).setLayer('ui')
+    end
+    func onTap(e)
+        self.flash(WHITE, 0.12)
+        resetAll()
+    end
+end
+ResetBtn()
+
+-- 왼쪽 패널: 문서 보관함 (setClip 스크롤 목록 + onTouch 끌기/탭) ------------------------------
+px.Rect(182, 326, PANEL).setLineColor(EDGE).setAnchor(0, 0).setXY(10, 40)
+gtext('문서 보관함', GOLD).setAnchor(0, 0).setXY(18, 46)
+px.Text('DRAG / WHEEL', SUB).setAnchor(1, 0).setXY(184, 51)
+
+const LIST_W = 160
+const LIST_H = 290
+const LIST_X = 96
+const LIST_Y = 213
+const CARD_H = 60
+const CARD_STEP = 66
+const LIST_CONTENT_H = DOC_COUNT * CARD_STEP + 6
+const LIST_MAX_SCROLL = math.max(0, LIST_CONTENT_H - LIST_H)
+
+px.Rect(4, LIST_H, '#0b1122').setXY(184, LIST_Y)
+let listThumb = px.Rect(4, 40, '#4d78e0').setXY(184, LIST_Y)
+
+class ListWindow(px.Group)
+    let items = nil
+    let cards = {}
+    let badges = {}
+    let miniClips = {}
+    let top = 0
+    let moved = 0
+    let dragId = -1
+    func init()
+        super.init()
+        self.setXY(LIST_X, LIST_Y).setClip(LIST_W, LIST_H)
+        self.add(px.Rect(LIST_W, LIST_H, PANEL_DARK))
+        self.items = px.Group()
+        self.add(self.items)
+        for i = 0, DOC_COUNT - 1 do
+            let d = DOCS[i]
+            let cy = -LIST_H / 2 + 3 + CARD_H / 2 + i * CARD_STEP
+            let card = px.RoundRect(LIST_W - 8, CARD_H, BLUE_ALT).setLineColor(EDGE)
+            let tTitle = gtext('{d.code} {d.title}', WHITE).setAnchor(0, 0)
+            let tTag = gtext(d.tag, '#a5b5de').setAnchor(0, 0)
+            let tBadge = gtext('단서 0/3', GOLD).setAnchor(0, 0)
+            let barBg = px.Rect(48, 5, '#0c1326').setAnchor(0, 0.5)
+            let mini = px.Group()
+            let miniFill = px.Rect(48, 5, MINT)
+            mini.add(miniFill)
+            mini.setClip(0, 5, -24, 0)
+
+            self.items.add(card, tTitle, tTag, tBadge, barBg, mini)
+            card.setXY(0, cy)
+            tTitle.setXY(-LIST_W / 2 + 10, cy - 23)
+            tTag.setXY(-LIST_W / 2 + 10, cy - 6)
+            tBadge.setXY(-LIST_W / 2 + 10, cy + 12)
+            barBg.setXY(20, cy + 19)
+            mini.setXY(44, cy + 19)
+
+            self.cards:push(card)
+            self.badges:push(tBadge)
+            self.miniClips:push(mini)
+        end
+        self.refreshCards()
+        self.updateThumb()
+    end
+    func updateThumb()
+        let th = math.max(24, math.round(LIST_H * LIST_H / LIST_CONTENT_H))
+        listThumb.setHeight(th)
+        let ratio = if LIST_MAX_SCROLL > 0 then self.top / LIST_MAX_SCROLL else 0
+        let travel = LIST_H - th
+        listThumb.setY(LIST_Y - LIST_H / 2 + th / 2 + ratio * travel)
+    end
+    func scroll(dy)
+        self.top = math.clamp(self.top + dy, 0, LIST_MAX_SCROLL)
+        self.items.setY(-self.top)
+        self.updateThumb()
+    end
+    func refreshCards()
+        for i = 0, DOC_COUNT - 1 do
+            let n = countDocFound(i)
+            let done = (n == CLUES_PER_DOC)
+            let selected = (i == curDoc)
+            let fill = if selected then (if done then '#276853' else BLUE_HI)
+                else (if done then '#1a4239' else (if i % 2 == 0 then BLUE else BLUE_ALT))
+            let edge = if selected then GOLD else (if done then GREEN else EDGE)
+            self.cards[i].setColor(fill).setLineColor(edge)
+            self.badges[i].setText(if done then '해독 완료' else '단서 {n}/{CLUES_PER_DOC}')
+            self.badges[i].setColor(if done then MINT else GOLD)
+            let w = 48 * n / CLUES_PER_DOC
+            self.miniClips[i].setClip(w, 5, -24 + w / 2, 0)
+        end
+    end
+    func onTouch(e)
+        if e.phase == 'begin' then
+            if self.dragId < 0 then
+                self.dragId = e.id
+                self.moved = 0
+            end
+        elseif e.id ~= self.dragId then
+            return
+        elseif e.phase == 'move' then
+            self.moved += math.abs(e.dx) + math.abs(e.dy)
+            self.scroll(-e.dy)
+        else
+            self.dragId = -1
+            if e.phase == 'end' and e.inside and self.moved < 6 then
+                for i = 0, DOC_COUNT - 1 do
+                    if self.cards[i].hitsPoint(e.x, e.y) then
+                        self.cards[i].flash(WHITE, 0.1)
+                        loadDoc(i)
+                        break
+                    end
+                end
+            end
+        end
+    end
+end
+
+listWin = ListWindow()
+
+-- 오른쪽 상단: 문서 뷰어 + 중첩 클립 해독 렌즈 -----------------------------------------------
+const DOC_W = 408
+const DOC_H = 212
+const DOC_X = 414
+const DOC_Y = 174
+const TEXT_W = 380
+
+px.Rect(428, 246, PANEL).setLineColor(EDGE).setAnchor(0, 0).setXY(202, 40)
+let docTitle = gtext('', GOLD).setAnchor(0, 0).setXY(210, 46)
+gtext('빈곳 끌기: 스크롤  ·  렌즈: 투시', SUB).setAnchor(1, 0).setXY(622, 46)
+
+px.Rect(4, DOC_H, '#0b1122').setXY(623, DOC_Y)
+let docThumb = px.Rect(4, 40, MINT).setXY(623, DOC_Y)
+
+let docView = px.Group().setXY(DOC_X, DOC_Y).setClip(DOC_W, DOC_H)
+
+func scrollDoc(dy)
+    docScroll = math.clamp(docScroll + dy, 0, docMaxScroll)
+    syncLens()
+end
+
+class DocScrollBg(px.Rect)
+    let dragId = -1
+    func init()
+        super.init(DOC_W, DOC_H, PANEL_DARK)
+    end
+    func onTouch(e)
+        if e.phase == 'begin' then
+            if self.dragId < 0 then self.dragId = e.id end
+        elseif e.id ~= self.dragId then
+            return
+        elseif e.phase == 'move' then
+            scrollDoc(-e.dy)
+        else
+            self.dragId = -1
+        end
+    end
+end
+
+let docBg = DocScrollBg()
+docView.add(docBg)
+
+-- 겉문서 그룹 (암호화된 표면 텍스트 + 잠긴 봉인 자리)
+let docContent = px.Group()
+docView.add(docContent)
+
+for i = 0, 14 do
+    let rule = px.Rect(DOC_W - 18, 1, '#182342')
+    docContent.add(rule)
+    rule.setXY(0, -DOC_H / 2 + 28 + i * 28)
+end
+
+let surfTag = gtext('[표면 기록 — 암호화됨]', MUTED).setAnchor(0, 0)
+let surfText = gtext('', '#7b8eb8').setWidth(TEXT_W).setLineSpacing(lineSpacing).setAnchor(0, 0)
+let surfSealHdr = gtext('봉인 구역 — 해독 렌즈를 위로 끌어 투시하세요', '#5f73a3').setAnchor(0, 0)
+docContent.add(surfTag, surfText, surfSealHdr)
+surfTag.setXY(-DOC_W / 2 + 14, -DOC_H / 2 + 10)
+surfText.setXY(-DOC_W / 2 + 14, -DOC_H / 2 + 30)
+
+let lockBoxes = {}
+let lockLabels = {}
+for _ = 0, CLUES_PER_DOC - 1 do
+    let box = px.RoundRect(120, 32, '#17213d').setLineColor('#304372')
+    let lbl = gtext('??? 봉인됨', '#586c99')
+    docContent.add(box, lbl)
+    lockBoxes:push(box)
+    lockLabels:push(lbl)
+end
+
+-- 안쪽 클립: 해독 렌즈 (클립 안의 클립 + 회전 가능 + 드래그)
+let lensClip = px.Group().setClip(lensSize, lensSize)
+docView.add(lensClip)
+
+class LensDragBg(px.Rect)
+    let dragId = -1
+    func init()
+        super.init(280, 280, LENS_BG)
+    end
+    func onTouch(e)
+        if e.phase == 'begin' then
+            if self.dragId < 0 then self.dragId = e.id end
+        elseif e.id ~= self.dragId then
+            return
+        elseif e.phase == 'move' then
+            let halfX = DOC_W / 2 - 22
+            let halfY = DOC_H / 2 - 22
+            lensX = math.clamp(lensX + e.dx, -halfX, halfX)
+            lensY = math.clamp(lensY + e.dy, -halfY, halfY)
+            syncLens()
+        else
+            self.dragId = -1
+        end
+    end
+end
+
+let lensBg = LensDragBg()
+lensClip.add(lensBg)
+
+-- 렌즈 안쪽 스캔라인 장식
+let scanBar = px.Rect(260, 4, '#21485e').setAlpha(0.55).setDy(52)
+lensClip.add(scanBar)
+
+-- 속문서 그룹 (렌즈 안에서만 보이는 진짜 한글 원문 + 누를 수 있는 비밀 인장 3개)
+let secretContent = px.Group()
+lensClip.add(secretContent)
+
+for i = 0, 14 do
+    let rule = px.Rect(DOC_W - 18, 1, '#1d3c4f')
+    secretContent.add(rule)
+    rule.setXY(0, -DOC_H / 2 + 28 + i * 28)
+end
+
+let secTag = gtext('[해독 원문 — 진실 복원]', MINT).setAnchor(0, 0)
+let secText = gtext('', '#fff4d4').setWidth(TEXT_W).setLineSpacing(lineSpacing).setAnchor(0, 0)
+let secSealHdr = gtext('비밀 인장 발견 — 빛나는 인장을 눌러 수집하세요!', GOLD).setAnchor(0, 0)
+secretContent.add(secTag, secText, secSealHdr)
+secTag.setXY(-DOC_W / 2 + 14, -DOC_H / 2 + 10)
+secText.setXY(-DOC_W / 2 + 14, -DOC_H / 2 + 30)
+
+class ClueChip(px.Group)
+    let idx = 0
+    let bg = nil
+    let txt = nil
+    func init(idx)
+        super.init()
+        self.idx = idx
+        self.bg = px.RoundRect(120, 32, '#4a3d14').setLineColor(GOLD).setLineWidth(2)
+        self.txt = gtext('', WHITE)
+        self.add(self.bg, self.txt)
+    end
+    func refresh()
+        let clue = DOCS[curDoc].clues[self.idx]
+        let ok = found[curDoc][self.idx]
+        if ok then
+            self.bg.setColor('#1d5e48').setLineColor(MINT)
+            self.txt.setText('완료 · {clue.label}').setColor('#d8fff0')
+        else
+            self.bg.setColor('#4d3c12').setLineColor(GOLD)
+            self.txt.setText(clue.label).setColor('#fff8d8')
+        end
+    end
+    func onTap(e)
+        let clue = DOCS[curDoc].clues[self.idx]
+        if found[curDoc][self.idx] then
+            self.bg.flash(MINT, 0.1)
+            ticker.say('이미 수집한 인장입니다: {clue.note}', MINT)
+            return
+        end
+        found[curDoc][self.idx] = true
+        self.refresh()
+        self.bg.flash(WHITE, 0.18)
+        self.wave({time = 0.24, scale = 1.14})
+        listWin.refreshCards()
+        updateProgress()
+        let all = countAllFound()
+        if all == TOTAL_CLUES then
+            ticker.say('축하합니다! 모든 고대 문서의 비밀 인장 {TOTAL_CLUES}개를 모두 해독했습니다!', GOLD)
+        elseif countDocFound(curDoc) == CLUES_PER_DOC then
+            ticker.say('{DOCS[curDoc].code} {DOCS[curDoc].title} 완전 해독! 왼쪽 보관함에서 다른 문서를 골라 보세요.', MINT)
+        else
+            ticker.say('인장 수집 [{clue.label}]: {clue.note}', GOLD)
+        end
+    end
+end
+
+let clueChips = {}
+for j = 0, CLUES_PER_DOC - 1 do
+    let chip = ClueChip(j)
+    secretContent.add(chip)
+    clueChips:push(chip)
+end
+
+-- 렌즈 테두리(시각 장식 — onTap/onTouch가 없어 안쪽 인장 클릭을 막지 않음)
+let lensFrame = px.Group()
+let lensBorder = px.Rect(lensSize, lensSize, nil).setLineColor(MINT).setLineWidth(2)
+let lensInnerBorder = px.Rect(lensSize - 6, lensSize - 6, nil).setLineColor('#2c6b7c')
+let lensCornerA = px.Rect(8, 2, GOLD)
+let lensCornerB = px.Rect(2, 8, GOLD)
+let lensTagBg = px.Rect(38, 9, '#0d1f2d').setLineColor(MINT)
+let lensTag = px.Text('UV LENS', MINT)
+lensFrame.add(lensBorder, lensInnerBorder, lensCornerA, lensCornerB, lensTagBg, lensTag)
+docView.add(lensFrame)
+
+func updateLensFrameVisual()
+    lensClip.setClip(lensSize, lensSize)
+    lensBorder.setWidth(lensSize).setHeight(lensSize)
+    lensInnerBorder.setWidth(lensSize - 6).setHeight(lensSize - 6)
+    let h = lensSize / 2
+    lensCornerA.setXY(-h + 4, -h + 1)
+    lensCornerB.setXY(-h + 1, -h + 4)
+    lensTagBg.setXY(0, -h)
+    lensTag.setXY(0, -h)
+end
+
+func reflowDoc()
+    let maxH = math.max(surfText.getHeight(), secText.getHeight())
+    let hdrY = -DOC_H / 2 + 30 + maxH + 14
+    let chipY = hdrY + 34
+    surfSealHdr.setXY(-DOC_W / 2 + 14, hdrY)
+    secSealHdr.setXY(-DOC_W / 2 + 14, hdrY)
+    for j = 0, CLUES_PER_DOC - 1 do
+        let cx = -130 + j * 130
+        lockBoxes[j].setXY(cx, chipY)
+        lockLabels[j].setXY(cx, chipY)
+        clueChips[j].setXY(cx, chipY)
+        let ok = found[curDoc][j]
+        lockLabels[j].setText(if ok then '해독됨' else '??? 봉인됨')
+        lockLabels[j].setColor(if ok then '#4a9e80' else '#586c99')
+    end
+    let totalH = (chipY + 26) - (-DOC_H / 2)
+    docMaxScroll = math.max(0, totalH - DOC_H)
+    docScroll = math.clamp(docScroll, 0, docMaxScroll)
+    syncLens()
+end
+
+func updateDocThumb()
+    let totalH = DOC_H + docMaxScroll
+    let th = math.max(24, math.round(DOC_H * DOC_H / totalH))
+    docThumb.setHeight(th)
+    let ratio = if docMaxScroll > 0 then docScroll / docMaxScroll else 0
+    let travel = DOC_H - th
+    docThumb.setY(DOC_Y - DOC_H / 2 + th / 2 + ratio * travel)
+end
+
+syncLens = func()
+    docContent.setY(-docScroll)
+    lensClip.setXY(lensX, lensY).setRot(lensRot)
+    lensFrame.setXY(lensX, lensY).setRot(lensRot)
+    let at = docView.getGlobalXY(0, -docScroll)
+    let q = lensClip.globalToLocal(at.x, at.y)
+    secretContent.setXY(q.x, q.y).setRot(-lensRot)
+    updateDocThumb()
+end
+
+loadDoc = func(idx)
+    curDoc = idx
+    let d = DOCS[idx]
+    docTitle.setText('{d.code} {d.title}')
+    surfText.setText(d.surface)
+    secText.setText(d.secret)
+    for j = 0, CLUES_PER_DOC - 1 do clueChips[j].refresh() end
+    docScroll = 0
+    reflowDoc()
+    listWin.refreshCards()
+    ticker.say('{d.code} {d.title} — 해독 렌즈를 끌어 숨은 원문과 봉인 인장을 살펴보세요.', '#d8e4ff')
+end
+
+-- 오른쪽 하단: 컨트롤 바 (슬라이더 onTouch + 버튼 onTap + 진행 막대 setClip) -----------------
+px.Rect(428, 72, PANEL).setLineColor(EDGE).setAnchor(0, 0).setXY(202, 294)
+
+-- 1) 렌즈 크기 슬라이더 (onTouch 포인터 그랩)
+const SL_X0 = 276
+const SL_W = 92
+const SL_Y = 312
+const LENS_MIN = 64
+const LENS_MAX = 164
+
+let lensSizeLabel = gtext('렌즈 {lensSize}', WHITE).setAnchor(0, 0.5).setXY(210, SL_Y)
+px.Rect(SL_W, 6, '#0b1122').setLineColor(EDGE).setXY(SL_X0 + SL_W / 2, SL_Y)
+let slFillGroup = px.Group().setXY(SL_X0 + SL_W / 2, SL_Y)
+slFillGroup.add(px.Rect(SL_W, 6, MINT))
+let slKnob = px.Circle(7, GOLD).setLineColor(WHITE).setXY(SL_X0, SL_Y)
+
+func setLensSize(v)
+    lensSize = math.round(math.clamp(v, LENS_MIN, LENS_MAX))
+    let r = (lensSize - LENS_MIN) / (LENS_MAX - LENS_MIN)
+    let fw = SL_W * r
+    slFillGroup.setClip(fw, 6, -SL_W / 2 + fw / 2, 0)
+    slKnob.setX(SL_X0 + fw)
+    lensSizeLabel.setText('렌즈 {lensSize}')
+    updateLensFrameVisual()
+end
+
+class LensSliderHit(px.Rect)
+    let dragId = -1
+    func init()
+        super.init(SL_W + 18, 22, nil)
+        self.setXY(SL_X0 + SL_W / 2, SL_Y)
+    end
+    func applyX(gx)
+        let r = math.clamp((gx - SL_X0) / SL_W, 0, 1)
+        setLensSize(LENS_MIN + r * (LENS_MAX - LENS_MIN))
+    end
+    func onTouch(e)
+        if e.phase == 'begin' then
+            if self.dragId < 0 then
+                self.dragId = e.id
+                self.applyX(e.x)
+            end
+        elseif e.id ~= self.dragId then
+            return
+        elseif e.phase == 'move' then
+            self.applyX(e.x)
+        else
+            self.dragId = -1
+        end
+    end
+end
+LensSliderHit()
+slKnob.toFront()
+
+-- 2) 회전 토글 / 글자 크기 / 줄 간격 버튼 (onTap)
+let spLabel = nil
+
+class CtrlBtn(px.RoundRect)
+    let action = ''
+    let lbl = nil
+    func init(action, text, w, x, y, color)
+        super.init(w, 22, color or '#26355c')
+        self.action = action
+        self.setLineColor(EDGE_HI).setXY(x, y)
+        self.lbl = gtext(text, WHITE).setXY(x, y)
+    end
+    func setLabel(text)
+        self.lbl.setText(text)
+    end
+    func onTap(e)
+        self.flash(WHITE, 0.12)
+        if self.action == 'spin' then
+            lensSpin = not lensSpin
+            if not lensSpin then
+                lensRot = 0
+                syncLens()
+            end
+            self.setColor(if lensSpin then '#256b58' else '#26355c')
+            self.setLabel(if lensSpin then '회전 켬' else '회전 끔')
+            ticker.say(if lensSpin then '회전 클립 모드 켜짐: 렌즈가 돌아도 안의 한글은 바르게 투시됩니다.' else '렌즈 회전을 멈추고 정면으로 맞췄습니다.', MINT)
+        elseif self.action == 'size' then
+            fontSize = if fontSize == 12 then 24 else 12
+            surfText.setFontSize(fontSize)
+            secText.setFontSize(fontSize)
+            self.setLabel('글자 {fontSize}')
+            reflowDoc()
+            ticker.say('글자 크기를 galmuri {fontSize}pt로 바꿨습니다 (본문·봉인 위치 자동 재배치).', GOLD)
+        elseif self.action == 'sp-' or self.action == 'sp+' then
+            let d = if self.action == 'sp+' then 2 else -2
+            lineSpacing = math.clamp(lineSpacing + d, -2, 12)
+            surfText.setLineSpacing(lineSpacing)
+            secText.setLineSpacing(lineSpacing)
+            spLabel.setText('줄 {lineSpacing}')
+            reflowDoc()
+            ticker.say('줄 간격을 {lineSpacing}pt로 조절했습니다.', '#d8e4ff')
+        end
+    end
+end
+
+let spinBtn = CtrlBtn('spin', '회전 끔', 68, 418, SL_Y, '#26355c')
+let sizeBtn = CtrlBtn('size', '글자 12', 64, 490, SL_Y, '#26355c')
+spLabel = gtext('줄 {lineSpacing}', WHITE).setXY(577, SL_Y)
+CtrlBtn('sp-', '-', 22, 542, SL_Y, '#26355c')
+CtrlBtn('sp+', '+', 22, 612, SL_Y, '#26355c')
+
+-- 3) 전체 해독 진행 막대 (setClip(w, h, dx, dy) + 광택 이동)
+const BAR_W = 266
+const BAR_H = 14
+const BAR_X = 416
+const BAR_Y = 347
+
+gtext('전체 해독률', SUB).setAnchor(0, 0.5).setXY(210, BAR_Y)
+px.Rect(BAR_W + 2, BAR_H + 2, '#0b1122').setLineColor(EDGE_HI).setXY(BAR_X, BAR_Y)
+let barClip = px.Group().setXY(BAR_X, BAR_Y)
+let barFill = px.Rect(BAR_W, BAR_H, GREEN)
+let barSheen = px.Rect(14, BAR_H, '#b8ffd8').setAlpha(0.55).setDx(96)
+barClip.add(barFill, barSheen)
+let pctText = gtext('0% (0/{TOTAL_CLUES})', GOLD).setAnchor(1, 0.5).setXY(622, BAR_Y)
+
+let barDisp = 0
+let barTarget = 0
+
+updateProgress = func()
+    let n = countAllFound()
+    barTarget = n / TOTAL_CLUES
+    let pct = math.round(barTarget * 100)
+    pctText.setText('{pct}% ({n}/{TOTAL_CLUES})')
+    totalText.setText('수집 단서 {n} / {TOTAL_CLUES}')
+    barFill.setColor(if n == TOTAL_CLUES then GOLD else GREEN)
+    for j = 0, CLUES_PER_DOC - 1 do
+        let ok = found[curDoc][j]
+        lockLabels[j].setText(if ok then '해독됨' else '??? 봉인됨')
+        lockLabels[j].setColor(if ok then '#4a9e80' else '#586c99')
+    end
+end
+
+resetAll = func()
+    for i = 0, DOC_COUNT - 1 do
+        for j = 0, CLUES_PER_DOC - 1 do found[i][j] = false end
+    end
+    lensX = 0
+    lensY = 26
+    lensRot = 0
+    lensSpin = false
+    spinBtn.setColor('#26355c').setLabel('회전 끔')
+    fontSize = 12
+    lineSpacing = 4
+    surfText.setFontSize(12).setLineSpacing(4)
+    secText.setFontSize(12).setLineSpacing(4)
+    sizeBtn.setLabel('글자 12')
+    spLabel.setText('줄 4')
+    setLensSize(112)
+    loadDoc(0)
+    updateProgress()
+    ticker.say('모든 문서의 봉인을 초기화했습니다. 렌즈를 끌어 다시 해독해 보세요!', GOLD)
+end
+
+-- 초기 상태 반영 -----------------------------------------------------------------------------
+setLensSize(lensSize)
+loadDoc(0)
+updateProgress()
+
+-- 매 프레임 갱신 (실시간 FPS + 휠 스크롤 + 렌즈 회전/광택) -----------------------------------
+let fpsFrames = 0
+let fpsLast = os.monotonic()
+
+px.run(func(dt)
+    -- 1. 실시간 FPS 측정 (0.25초마다 갱신)
+    fpsFrames += 1
+    let now = os.monotonic()
+    let span = now - fpsLast
+    if span >= 0.25 then
+        let fps = fpsFrames / span
+        fpsText.setText('FPS %.1f':format(fps))
+        fpsText.setColor(if fps >= 55 then GREEN elseif fps >= 30 then GOLD else RED)
+        fpsFrames = 0
+        fpsLast = now
+    end
+
+    -- 2. 마우스 휠: 커서 위치에 따라 보관함 또는 문서 본문 스크롤
+    let w = px.mouseWheel()
+    if w ~= 0 then
+        if px.mouseX() < 200 then
+            listWin.scroll(-w * 28)
+        else
+            scrollDoc(-w * 24)
+        end
+    end
+
+    -- 3. 렌즈 회전(회전 클립 시연) 및 내부 스캔선 순환
+    if lensSpin then
+        lensRot = (lensRot + 24 * dt) % 360
+        syncLens()
+    end
+    if scanBar.getY() > 110 then scanBar.setY(-110) end
+
+    -- 4. 진행 막대 부드럽게 보간 (setClip으로 왼쪽부터 채우기)
+    barDisp += (barTarget - barDisp) * math.min(1, dt * 10)
+    let fw = BAR_W * barDisp
+    barClip.setClip(fw, BAR_H, -BAR_W / 2 + fw / 2, 0)
+    if barSheen.getX() > BAR_W / 2 + 20 then barSheen.setX(-BAR_W / 2 - 20) end
+end)

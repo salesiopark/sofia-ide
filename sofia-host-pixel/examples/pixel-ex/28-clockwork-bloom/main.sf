@@ -1,0 +1,90 @@
+-- 시계태엽 꽃. 금색 핀은 움직이는 부품의 실제 회전축이다.
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const CX = WIDTH / 2
+const CY = HEIGHT / 2
+const TEAL = '#64dcc2'
+const BRASS = '#efbb70'
+const INK = '#132a39'
+const ARMS = 12
+
+px.Text('CLOCKWORK BLOOM', BRASS).setAnchor(0, 0).setXY(12, 10).setScale(2)
+let mode = px.Text('AUTO', TEAL).setAnchor(1, 0).setXY(WIDTH - 12, 12)
+px.Circle(121, nil).setLineColor('#36515d').setXY(CX, CY)
+-- 눈금은 같은 중심에 놓는다. 4점짜리 눈금의 위 끝이 중심에서 120점 떨어진다.
+for i = 0, 59 do
+    let color = i % 5 == 0 and BRASS or '#486471'
+    px.Rect(2, 4, color).setAnchor(0.5, 30).setXY(CX, CY).setRot(i * 6)
+end
+
+let arms = {}
+for _ = 0, ARMS - 1 do
+    -- 안쪽 링크의 축을 아래 끝보다 18점 밖에 두어 가운데에 허브 자리를 남긴다.
+    let link = px.Rect(8, 36, '#588589').setLineColor(TEAL)
+        .setAnchor(0.5, 1.5).setXY(CX, CY)
+    -- 꽃잎의 아래쪽 20%는 핀 뒤로 남는다. 길이를 바꿔도 그 핀은 움직이지 않는다.
+    let petal = px.RoundRect(12, 48, '#217e7e').setLineColor(TEAL).setAnchor(0.5, 0.8)
+    let tip = px.Rect(3, 15, BRASS).setAnchor(0.5, 1)
+    let pin = px.Circle(3, BRASS).setLineColor(INK)
+    let bead = px.Circle(2, '#fce9bc')
+    arms:push({link = link, petal = petal, tip = tip, pin = pin, bead = bead})
+end
+
+px.Circle(21, INK).setLineColor(BRASS).setXY(CX, CY)
+let needle = px.Rect(2, 18, BRASS).setAnchor(0.5, 0.82).setXY(CX, CY)
+px.Circle(3, TEAL).setXY(CX, CY)
+
+-- 두 막대의 맞닿는 끝이 고정된다. 같은 값으로 양쪽을 반대 방향으로 늘린다.
+let gaugeY = HEIGHT - 30
+px.Rect(124, 6, INK).setLineColor('#486471').setXY(CX, gaugeY)
+let leftBar = px.Rect(60, 2, TEAL).setAnchor(1, 0.5).setXY(CX, gaugeY)
+let rightBar = px.Rect(60, 2, TEAL).setAnchor(0, 0.5).setXY(CX, gaugeY)
+px.Text('Z: AUTO / MANUAL     LEFT / RIGHT: ADJUST', '#a4bbc3')
+    .setAnchor(0.5, 1).setXY(CX, HEIGHT - 6)
+
+func pose(opening, angle)
+    for i = 0, ARMS - 1 do
+        let arm = arms[i]
+        let heading = angle + i * 360 / ARMS
+        arm.link.setRot(heading)
+        -- 자기 좌표 원점이 anchor이므로 위쪽 끝은 -anchorY * 높이.
+        let joint = arm.link.getGlobalXY(0, -arm.link.getAnchorY() * arm.link.getHeight())
+        let bend = heading + 76 * (1 - opening)
+        arm.petal.setXY(joint.x, joint.y).setRot(bend).setScaleY(0.65 + opening * 0.55)
+        arm.pin.setXY(joint.x, joint.y)
+        -- getGlobalXY가 꽃잎의 배율과 회전을 모두 반영하므로 끝 장식이 떨어지지 않는다.
+        let socket = arm.petal.getGlobalXY(0, -arm.petal.getAnchorY() * arm.petal.getHeight())
+        arm.tip.setXY(socket.x, socket.y).setRot(bend + 35 * (1 - opening))
+        let endPoint = arm.tip.getGlobalXY(0, -arm.tip.getHeight())
+        arm.bead.setXY(endPoint.x, endPoint.y)
+    end
+    needle.setRot(-120 + opening * 240)
+    leftBar.setScaleX(opening)
+    rightBar.setScaleX(opening)
+end
+
+let phase = 0
+let angle = 0
+let opening = 0.5
+let autoMode = true
+pose(opening, angle)
+px.run(func(dt)
+    if px.pressed('a') then
+        autoMode = not autoMode
+        mode.setText(autoMode and 'AUTO' or 'MANUAL')
+        -- 수동으로 바꾼 개방도에서 자동 운동을 이어 간다.
+        if autoMode then phase = math.asin(opening * 2 - 1) end
+    end
+    if autoMode then
+        phase = (phase + 55 * dt) % 360
+        opening = (1 + math.sin(phase)) / 2
+    else
+        let direction = 0
+        if px.down('left') then direction -= 1 end
+        if px.down('right') then direction += 1 end
+        opening = math.max(0, math.min(1, opening + direction * dt * 0.7))
+    end
+    angle = (angle + 12 * dt) % 360
+    pose(opening, angle)
+end)

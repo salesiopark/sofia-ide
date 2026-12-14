@@ -1,0 +1,10 @@
+{
+  "id": "pixel",
+  "name": "Pixel",
+  "version": "0.1.2",
+  "description": "SofiaScript의 2D 픽셀 게임 호스트: 게임 창에서 실행하고, 도트·Shape·복합개체 편집기와 pixel 예제를 더한다",
+  "main": "ide/app/pixel-plugin.js",
+  "export": "createPixelPlugin",
+  "hosts": [{ "id": "pixel", "label": "Pixel 게임 창" }],
+  "libs": [{ "name": "pixel.ui", "description": "위젯 라이브러리: 메뉴, 버튼, 막대, 대화 상자" }]
+}

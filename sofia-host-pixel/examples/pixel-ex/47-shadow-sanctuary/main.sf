@@ -1,0 +1,621 @@
+-- 47-shadow-sanctuary: 3단계 조명(Normal Map × 2D 하드/소프트 동적 그림자 × Blinn-Phong 스페큘러) × Box2D 물리 통합 쇼케이스
+-- 조작:
+--   * 마우스 이동: 휴대 등불(PointLight, 실시간 소프트 그림자 + 노멀맵 조명) 이동
+--   * 챔버 클릭 / Space: 물리 충격파(Box2D 상자·구체들이 굴러다니며 실시간 그림자 & 회전 노멀맵 갱신)
+--   * E 또는 우클릭: 커서 자리에 그림자 횃불 설치 (최대 5개)
+--   * 1~5 또는 하단 버튼: 보기 모드 (1 최종 / 2 노멀맵 / 3 라이트맵 / 4 그림자 / 5 알베도)
+--   * F: 소프트/하드 그림자 전환  |  D: 방향광(DirLight, 오클루더 높이별 그림자) 토글
+--   * Q: 픽셀 계조화(quantize) 토글  |  S: 회전 스포트라이트 토글  |  R: 초기화  |  ` : 상태/물리선
+
+import pixel as px
+import config (WIDTH, HEIGHT)
+import os
+
+const SCENE_H = 344
+const CX = WIDTH / 2
+const CY = SCENE_H / 2
+
+func gtext(s, col, sz)
+    return px.Text(s, col or 0xffffffff).setFont('galmuri', sz or 12)
+end
+
+-- 절차적 석재 바닥 + 높이맵 생성 (160x86 @ scale 4 -> 640x344) ----------------------------------
+func buildFloor()
+    let fw = 160
+    let fh = 86
+    let dm = px.DotMap(fw, fh)
+    let hf = {}
+    for y = 0, fh - 1 do
+        let hrow = {}
+        for x = 0, fw - 1 do
+            let ty = y % 16
+            let stagger = (math.floor(y / 16) % 2) * 8
+            let sx = (x + stagger) % 16
+            let groove = (ty == 0) or (sx == 0)
+            let edgeD = math.min(math.min(ty, 16 - ty), math.min(sx, 16 - sx))
+            -- 중앙 제단 원형 룬 홈
+            let dx = x - fw * 0.5
+            let dy = y - fh * 0.5
+            let dist = math.sqrt(dx * dx + dy * dy)
+            let ring = (math.abs(dist - 19) < 1.1) or (math.abs(dist - 29) < 0.9)
+            let tileId = math.floor((x + stagger) / 16) * 13 + math.floor(y / 16) * 29
+            let shade = ((tileId * 17) % 9) - 4
+            let micro = (((x * 13 + y * 23) % 5) - 2) * 0.004
+            let h = 0.88 + micro
+            let r = 84 + shade * 2
+            let g = 92 + shade * 2
+            let b = 110 + shade * 2
+            if groove then
+                h = 0.14
+                r = 44
+                g = 50
+                b = 64
+            elseif edgeD <= 2 then
+                h = 0.55 + edgeD * 0.12
+                r = 68 + shade
+                g = 75 + shade
+                b = 92 + shade
+            end
+            if ring then
+                h = 0.22
+                r = 56
+                g = 112
+                b = 136
+            end
+            dm.point(x, y, px.rgb(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255)))
+            hrow:push(h)
+        end
+        hf:push(hrow)
+    end
+    let nm = px.normalFromHeight(hf, 1.8)
+    dm.setScale(4).setNormalMap(nm).setSpecular(0.28, 16)
+    return dm
+end
+
+-- 절차적 벽돌 기둥 (16x16 @ scale 2 -> 32x32, 텍스처와 노멀맵이 정확히 1:1 매칭!) ---------------
+func buildBrickNM()
+    let hf = {}
+    for y = 0, 15 do
+        let hrow = {}
+        for x = 0, 15 do
+            let border = (x == 0) or (y == 0) or (x == 15) or (y == 15)
+            let mortar = (y == 7) or (y == 8) or ((y < 7) and (x == 7 or x == 8)) or ((y > 8) and (x == 3 or x == 12))
+            let h = 0.92
+            if border then
+                h = 0.30
+            elseif mortar then
+                h = 0.16
+            end
+            hrow:push(h)
+        end
+        hf:push(hrow)
+    end
+    return px.normalFromHeight(hf, 2.6)
+end
+
+func makeBrickPillar(brickNM)
+    let dm = px.DotMap(16, 16)
+    for y = 0, 15 do
+        for x = 0, 15 do
+            let border = (x == 0) or (y == 0) or (x == 15) or (y == 15)
+            let mortar = (y == 7) or (y == 8) or ((y < 7) and (x == 7 or x == 8)) or ((y > 8) and (x == 3 or x == 12))
+            let grain = ((x * 29 + y * 53) % 7) - 3
+            let r = 148 + grain * 3
+            let g = 122 + grain * 2
+            let b = 102 + grain * 2
+            if border then
+                r = 96
+                g = 80
+                b = 68
+            elseif mortar then
+                r = 66
+                g = 58
+                b = 54
+            end
+            dm.point(x, y, px.rgb(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255)))
+        end
+    end
+    dm.setScale(2).setNormalMap(brickNM).setSpecular(0.65, 32)
+    return dm
+end
+
+-- 절차적 룬 금속 상자 DotMap + normalFromBevel (14x14 @ scale 2 -> 28x28) ----------------------
+func makeCrate(baseCol, trimCol, coreCol)
+    let lines = {
+        'TTTTTTTTTTTTTT',
+        'TBBBBBBBBBBBBT',
+        'TBTTBBBBBBTTBT',
+        'TBTBBBBBBBBTBT',
+        'TBBBBCCCCBBBBT',
+        'TBBBCBBBBCCBBT',
+        'TBBBCBBBBCCBBT',
+        'TBBBCCBBBBCBBT',
+        'TBBBCCBBBBCBBT',
+        'TBBBBCCCCBBBBT',
+        'TBTBBBBBBBBTBT',
+        'TBTTBBBBBBTTBT',
+        'TBBBBBBBBBBBBT',
+        'TTTTTTTTTTTTTT',
+    }
+    let pal = {T = trimCol, B = baseCol, C = coreCol}
+    let rows = {}
+    for line in lines do
+        let row = {}
+        for i = 0, len(line) - 1 do
+            row:push(pal:get(line:slice(i, i + 1)))
+        end
+        rows:push(row)
+    end
+    let dm = px.DotMap(rows).setScale(2)
+    let nm = px.normalFromBevel(dm, 3.5, 2.2)
+    dm.setNormalMap(nm).setSpecular(0.95, 32)
+    return dm
+end
+
+-- 메인 조명 월드 Group (Box2D 물리 세계 겸용: 모든 물리 몸은 world 직속 자식) ------------------
+px.setGravity(0, 0)
+let world = px.Group().setXY(0, 0)
+
+let dbgModes = {'none', 'normal', 'lightmap', 'shadow', 'albedo'}
+let dbgLabels = {'1 최종', '2 노멀', '3 라이트', '4 그림자', '5 알베도'}
+let dbgIdx = 0
+let softOn = true
+let dirOn = true
+let spotOn = true
+let quantOn = false
+let ambientCol = '#141a2e'
+
+func applyLighting()
+    world.setLighting({
+        ambient = ambientCol,
+        quantize = if quantOn then 6 else 0,
+        debug = dbgModes[dbgIdx]
+    })
+end
+applyLighting()
+
+-- 1) 바닥
+let floorObj = buildFloor()
+world.add(floorObj)
+floorObj.setXY(CX, CY)
+
+-- 2) 외벽 경계(Box2D 정적 벽 + occludersFromGrid 16px 격자 병합 세그먼트: 시각 벽 16px과 정확 일치!)
+let outerGrid = {}
+for gy = 0, 21 do
+    let row = {}
+    for gx = 0, 39 do
+        let isWall = (gy == 0) or (gy == 21) or (gx == 0) or (gx == 39)
+        row:push(isWall)
+    end
+    outerGrid:push(row)
+end
+let outerOcc = px.occludersFromGrid(outerGrid, 16, {height = 64})
+world.add(outerOcc)
+
+-- Box2D 외곽 정적 벽 4개 + 시각 테두리
+let wallDefs = {
+    {CX, 8, WIDTH, 16},
+    {CX, SCENE_H - 8, WIDTH, 16},
+    {8, CY, 16, SCENE_H},
+    {WIDTH - 8, CY, 16, SCENE_H},
+}
+for wd in wallDefs do
+    let w = px.Rect(wd[2], wd[3], '#3a4256').setBevel(4, 1.3).setSpecular(0.4, 16)
+    world.add(w)
+    w.setXY(wd[0], wd[1]).setBody('static', {bounce = 0.7, friction = 0.2})
+end
+
+-- 3) 성소 내부 석조 기둥 6개 (16x16 @ scale 2 = 32x32, normalFromHeight 1:1 매칭 + 윗면 밝게 유지!)
+let brickNM = buildBrickNM()
+
+let pillarPos = {
+    {136, 92}, {504, 92},
+    {136, 252}, {504, 252},
+    {228, 172}, {412, 172},
+}
+for pp in pillarPos do
+    let pil = makeBrickPillar(brickNM)
+    pil.setOccluder({height = 56, selfShadow = false})
+    world.add(pil)
+    pil.setXY(pp[0], pp[1]).setBody('static', {bounce = 0.8, friction = 0.3})
+end
+
+-- 원형 대리석 기둥 2개 (정확한 원 접선 그림자 + 돔 노멀)
+let roundPos = {{320, 68}, {320, 276}}
+for rp in roundPos do
+    let rc = px.Circle(17, '#7ca8a2').setDome(1.15).setSpecular(1.1, 48).setOccluder({height = 48})
+    world.add(rc)
+    rc.setXY(rp[0], rp[1]).setBody('static', {bounce = 0.85})
+end
+
+-- 4) 중앙 제단 + 회전 황금 별 유물 (normalFromBevel + 회전 그림자!)
+let altar = px.Circle(34, '#6b5542').setBevel(7, 1.5).setSpecular(0.9, 32)
+world.add(altar)
+altar.setXY(CX, CY)
+
+let relic = px.Star(22, '#e6be4c')
+let relicNM = px.normalFromBevel(relic, 5, 2.2)
+relic.setNormalMap(relicNM).setSpecular(1.5, 64).setOccluder({height = 42})
+world.add(relic)
+relic.setXY(CX, CY).setDrot(26).setBody('kinematic', {bounce = 0.9})
+
+let altarCore = px.Circle(5, '#4ef2ff').setEmissive(1.0)
+world.add(altarCore)
+altarCore.setXY(CX, CY)
+
+let altarGlow = px.Circle(20).setRadialGradient({{0, 0x38e8ffaa}, {0.5, 0x1090ff44}, {1, 0x0040ff00}}).setBlend('add')
+world.add(altarGlow)
+altarGlow.setXY(CX, CY)
+
+-- 5) Box2D 동적 물리 오브젝트 (회전 노멀맵 + 실시간 이동 그림자!)
+let crateSpecs = {
+    {220, 96,  '#8c7258', '#d4aa72', '#4ef2ff'},
+    {420, 96,  '#5c708a', '#9fc2e6', '#ffaa44'},
+    {220, 248, '#7a5c7e', '#cc9ad4', '#55ffaa'},
+    {420, 248, '#667c5c', '#a8cc8a', '#ff6699'},
+}
+let crates = {}
+for cs in crateSpecs do
+    let cr = makeCrate(cs[2], cs[3], cs[4])
+    cr.setOccluder({height = 30})
+    world.add(cr)
+    cr.setXY(cs[0], cs[1]).setRot(15)
+    cr.setBody('dynamic', {bounce = 0.78, friction = 0.15, damping = 0.85, rotate = true})
+    crates:push({obj = cr, hx = cs[0], hy = cs[1]})
+end
+
+let orbSpecs = {
+    {180, 172, '#d97736'},
+    {460, 172, '#38bdf8'},
+    {275, 118, '#34d399'},
+    {365, 226, '#f472b6'},
+}
+let orbs = {}
+for os_ in orbSpecs do
+    let ob = px.Circle(11, os_[2]).setDome(1.25).setSpecular(1.55, 64).setOccluder({height = 22})
+    world.add(ob)
+    ob.setXY(os_[0], os_[1])
+    ob.setBody('dynamic', {bounce = 0.88, friction = 0.08, damping = 0.55, rotate = true})
+    orbs:push({obj = ob, hx = os_[0], hy = os_[1]})
+end
+
+-- 6) 광원 시스템 (PointLight + SpotLight + DirLight + 장식 코너 화로)
+let cursorLight = px.PointLight(260, '#ffbe6b', {intensity = 1.65, height = 38, castShadow = true, softness = 10})
+world.add(cursorLight)
+cursorLight.setXY(272, 146)
+
+let spotLight = px.SpotLight(340, 52, '#5ce1ff', {innerCone = 24, intensity = 1.55, height = 42, castShadow = true, softness = 4})
+world.add(spotLight)
+spotLight.setXY(566, 62).setRot(148)
+
+let dirLight = px.DirLight(35, '#8cb8ff', {elevation = 42, intensity = 0.52, castShadow = true, softness = 3})
+world.add(dirLight)
+
+-- 중앙 제단 은은한 청록 점광원 (castShadow = false: 가벼운 장식 광원)
+let altarLight = px.PointLight(110, '#38e8ff', {intensity = 0.85, height = 24, castShadow = false})
+world.add(altarLight)
+altarLight.setXY(CX, CY)
+
+-- 코너 화로 4개 (장식용 따뜻한 점광원, castShadow = false)
+let cornerPos = {{40, 40}, {WIDTH - 40, 40}, {40, SCENE_H - 40}, {WIDTH - 40, SCENE_H - 40}}
+let braziers = {}
+for idx = 0, len(cornerPos) - 1 do
+    let cp = cornerPos[idx]
+    let bowl = px.Circle(7, '#4b3832').setDome(1.0)
+    let flame = px.Circle(4, '#ff9838').setEmissive(1.0)
+    let bl = px.PointLight(130, '#ff8833', {intensity = 0.95, height = 28, castShadow = false})
+    world.add(bowl, flame, bl)
+    bowl.setXY(cp[0], cp[1])
+    flame.setXY(cp[0], cp[1])
+    bl.setXY(cp[0], cp[1])
+    braziers:push({light = bl, phase = idx * 1.7})
+end
+
+-- 사용자 배치 그림자 횃불 (최대 5개)
+const MAX_TORCHES = 5
+let torches = {}
+let torchCols = {'#ffaa44', '#66eeff', '#ff66aa', '#77ff88', '#ffd84d'}
+let torchColIdx = 0
+
+func placeTorch(tx, ty)
+    if ty >= SCENE_H - 18 or ty <= 18 or tx <= 18 or tx >= WIDTH - 18 then
+        return
+    end
+    if len(torches) >= MAX_TORCHES then
+        let old = torches[0]
+        old.base.remove()
+        old.core.remove()
+        old.light.remove()
+        let nt = {}
+        for i = 1, len(torches) - 1 do
+            nt:push(torches[i])
+        end
+        torches = nt
+    end
+    let col = torchCols[torchColIdx % len(torchCols)]
+    torchColIdx = torchColIdx + 1
+    let base = px.Circle(6, '#3b3238').setDome(1.0)
+    let core = px.Circle(3, col).setEmissive(1.0)
+    let lt = px.PointLight(190, col, {intensity = 1.35, height = 34, castShadow = true, softness = if softOn then 8 else 0})
+    world.add(base, core, lt)
+    base.setXY(tx, ty)
+    core.setXY(tx, ty)
+    lt.setXY(tx, ty)
+    torches:push({base = base, core = core, light = lt, phase = px.time() * 3})
+end
+
+-- 후처리 블룸 레이어 (lit Group 밖 -> 조명 어둠에 묻히지 않는 등불 후광 & 충격파 링!) ------
+let bloom = px.Group().setXY(0, 0)
+let lanternHalo = px.Circle(18).setRadialGradient({{0, 0xfff4d0cc}, {0.4, 0xffaa4455}, {1, 0xff660000}}).setBlend('add')
+let lanternDot = px.Circle(3, 0xfff8e8ff)
+bloom.add(lanternHalo, lanternDot)
+lanternHalo.setXY(272, 146)
+lanternDot.setXY(272, 146)
+
+let rings = {}
+
+func triggerShockwave(sx, sy)
+    for item in crates do
+        let o = item.obj
+        let dx = o.getX() - sx
+        let dy = o.getY() - sy
+        let d = math.max(12, math.sqrt(dx * dx + dy * dy))
+        let f = math.min(340, 26000 / d)
+        o.setDx(o.getDx() + (dx / d) * f)
+        o.setDy(o.getDy() + (dy / d) * f)
+        o.setDrot(o.getDrot() + (if (dx - dy) > 0 then 240 else -240))
+    end
+    for item in orbs do
+        let o = item.obj
+        let dx = o.getX() - sx
+        let dy = o.getY() - sy
+        let d = math.max(12, math.sqrt(dx * dx + dy * dy))
+        let f = math.min(420, 32000 / d)
+        o.setDx(o.getDx() + (dx / d) * f)
+        o.setDy(o.getDy() + (dy / d) * f)
+    end
+    let ring = px.Circle(16, nil).setLineColor('#88eeff').setLineWidth(3).setBlend('add')
+    bloom.add(ring)
+    ring.setXY(sx, sy).setScale(0.4)
+    rings:push({obj = ring, age = 0})
+    cursorLight.setIntensity(2.4)
+end
+
+func resetAll()
+    for item in crates do
+        item.obj.setXY(item.hx, item.hy).setRot(15).setDx(0).setDy(0).setDrot(0)
+    end
+    for item in orbs do
+        item.obj.setXY(item.hx, item.hy).setDx(0).setDy(0).setDrot(0)
+    end
+    for t in torches do
+        t.base.remove()
+        t.core.remove()
+        t.light.remove()
+    end
+    torches = {}
+    dbgIdx = 0
+    softOn = true
+    dirOn = true
+    spotOn = true
+    quantOn = false
+    applyLighting()
+    syncFlags()
+end
+
+func syncFlags()
+    cursorLight.setSoftness(if softOn then 10 else 0)
+    spotLight.setSoftness(if softOn then 4 else 0)
+    dirLight.setSoftness(if softOn then 3 else 0)
+    for t in torches do
+        t.light.setSoftness(if softOn then 8 else 0)
+    end
+    if dirOn then dirLight.show() else dirLight.hide() end
+    if spotOn then spotLight.show() else spotLight.hide() end
+    if dbgIdx == 0 then bloom.show() else bloom.hide() end
+end
+
+-- 하단 UI 도크 (ui 층: 조명 그룹 밖이므로 언제나 또렷하게 유지) --------------------------------
+px.Rect(WIDTH, HEIGHT - SCENE_H, '#0b1020').setXY(CX, SCENE_H + (HEIGHT - SCENE_H) / 2).setLayer('ui')
+px.Rect(WIDTH, 1, '#263452').setXY(CX, SCENE_H).setLayer('ui')
+
+let btns = {}
+func makeBtn(x, y, w, h, label, onClick)
+    let bg = px.RoundRect(w, h, '#1a2540').setCornerRadius(4).setLineColor('#3b5280').setXY(x, y).setLayer('ui')
+    let txt = gtext(label, 0xe2e8f0ff, 12).setXY(x, y).setLayer('ui')
+    let b = {x = x, y = y, w = w, h = h, bg = bg, txt = txt, fn = onClick}
+    btns:push(b)
+    return b
+end
+
+let modeBtns = {}
+for i = 0, len(dbgLabels) - 1 do
+    let idx = i
+    let b = makeBtn(36 + i * 64, 360, 60, 22, dbgLabels[i], func()
+        dbgIdx = idx
+        applyLighting()
+        syncFlags()
+    end)
+    modeBtns:push(b)
+end
+
+let btnSoft = makeBtn(368, 360, 66, 22, '소프트 ON', func()
+    softOn = not softOn
+    syncFlags()
+end)
+let btnDir = makeBtn(438, 360, 64, 22, '달빛 ON', func()
+    dirOn = not dirOn
+    syncFlags()
+end)
+let btnQuant = makeBtn(506, 360, 62, 22, '계조 OFF', func()
+    quantOn = not quantOn
+    applyLighting()
+end)
+let btnWave = makeBtn(572, 360, 60, 22, '충격파!', func()
+    triggerShockwave(cursorLight.getX(), cursorLight.getY())
+end)
+
+gtext('마우스:등불  클릭/Space:충격파  E/우클릭:횃불  1~5:뷰  F/D/Q/S/R', 0x94a3b8ff, 12).setAnchor(0, 0.5).setXY(8, 386).setLayer('ui')
+
+let fpsTxt = px.Text('FPS --', 0x7dd3fcff).setFont('basic', 12).setAnchor(1, 0.5).setXY(WIDTH - 8, 386).setLayer('ui')
+let statTxt = gtext('횃불 0/5', 0xfcd34dff, 12).setAnchor(1, 0.5).setXY(WIDTH - 76, 386).setLayer('ui')
+
+func styleBtn(b, active)
+    if active then
+        b.bg.setColor('#2a4b7c').setLineColor('#7dd3fc')
+        b.txt.setColor(0xffffffff)
+    else
+        b.bg.setColor('#182238').setLineColor('#33466b')
+        b.txt.setColor(0xb8c7e0ff)
+    end
+end
+
+-- 초기 살짝 움직임 부여 (첫 프레임부터 살아있는 물리 × 그림자)
+crates[0].obj.setDx(45).setDy(25).setDrot(55)
+orbs[0].obj.setDx(55).setDy(-38)
+orbs[2].obj.setDx(-40).setDy(48)
+
+let fpsClock = os.monotonic()
+let fpsCount = 0
+let curLx = 272.0
+let curLy = 146.0
+let autoDemo = true
+
+px.run(func(dt)
+    let t = px.time()
+
+    -- FPS 갱신
+    fpsCount = fpsCount + 1
+    let now = os.monotonic()
+    if now - fpsClock >= 0.4 then
+        let fps = math.round(fpsCount / (now - fpsClock))
+        fpsTxt.setText('FPS {fps}')
+        fpsClock = now
+        fpsCount = 0
+    end
+
+    -- 키보드 조작
+    if px.keyPressed('1') then dbgIdx = 0
+        applyLighting()
+        syncFlags()
+    elseif px.keyPressed('2') then dbgIdx = 1
+        applyLighting()
+        syncFlags()
+    elseif px.keyPressed('3') then dbgIdx = 2
+        applyLighting()
+        syncFlags()
+    elseif px.keyPressed('4') then dbgIdx = 3
+        applyLighting()
+        syncFlags()
+    elseif px.keyPressed('5') then dbgIdx = 4
+        applyLighting()
+        syncFlags()
+    end
+    if px.keyPressed('f') then
+        softOn = not softOn
+        syncFlags()
+    end
+    if px.keyPressed('d') then
+        dirOn = not dirOn
+        syncFlags()
+    end
+    if px.keyPressed('s') then
+        spotOn = not spotOn
+        syncFlags()
+    end
+    if px.keyPressed('q') then
+        quantOn = not quantOn
+        applyLighting()
+    end
+    if px.keyPressed('space') then
+        triggerShockwave(curLx, curLy)
+    end
+    if px.keyPressed('e') then
+        placeTorch(curLx, curLy)
+    end
+    if px.keyPressed('r') then
+        resetAll()
+    end
+
+    -- 마우스 추적 (마우스가 창에 들어오기 전에는 부드러운 8자 자동 순회)
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if mx >= 0 and my >= 0 and my < SCENE_H then
+        autoDemo = false
+        curLx = math.clamp(mx, 20, WIDTH - 20)
+        curLy = math.clamp(my, 20, SCENE_H - 20)
+    elseif autoDemo then
+        curLx = CX + math.cos(t * 50) * 145
+        curLy = CY + math.sin(t * 82) * 76
+    end
+
+    -- 마우스 클릭 처리 (UI 버튼 우선, 아니면 챔버 충격파 / 우클릭 횃불 배치)
+    if px.mousePressed('left') then
+        let hitBtn = false
+        for b in btns do
+            if mx >= b.x - b.w / 2 and mx <= b.x + b.w / 2 and my >= b.y - b.h / 2 and my <= b.y + b.h / 2 then
+                b.fn()
+                hitBtn = true
+                break
+            end
+        end
+        if not hitBtn and my >= 0 and my < SCENE_H then
+            triggerShockwave(curLx, curLy)
+        end
+    end
+    if px.mousePressed('right') and my >= 0 and my < SCENE_H then
+        placeTorch(curLx, curLy)
+    end
+
+    -- 등불 위치 & 미세한 불꽃 흔들림 (Sofia 삼각함수는 도 단위)
+    let flick = 1.60 + math.sin(t * 520) * 0.08 + math.cos(t * 890) * 0.04
+    let curInt = cursorLight.getIntensity()
+    if curInt > flick + 0.05 then
+        cursorLight.setIntensity(curInt - (curInt - flick) * math.min(1, dt * 8))
+    else
+        cursorLight.setIntensity(flick)
+    end
+    cursorLight.setXY(curLx, curLy)
+    lanternHalo.setXY(curLx, curLy).setScale(0.92 + math.sin(t * 520) * 0.08)
+    lanternDot.setXY(curLx, curLy)
+
+    -- 스포트라이트 부드러운 좌우 스윕 + 방향광 미세 공전
+    spotLight.setRot(148 + math.sin(t * 42) * 38)
+    dirLight.setRot(35 + t * 8)
+
+    -- 코너 화로 & 설치 횃불 플리커
+    for br in braziers do
+        br.light.setIntensity(0.90 + math.sin(t * 430 + br.phase * 60) * 0.12)
+    end
+    for tr in torches do
+        tr.light.setIntensity(1.30 + math.sin(t * 500 + tr.phase * 60) * 0.14)
+    end
+    altarLight.setIntensity(0.80 + math.sin(t * 180) * 0.16)
+
+    -- 충격파 링 업데이트
+    let alive = {}
+    for rg in rings do
+        rg.age = rg.age + dt
+        if rg.age < 0.45 then
+            let p = rg.age / 0.45
+            rg.obj.setScale(0.4 + p * 7.5).setAlpha(1 - p)
+            alive:push(rg)
+        else
+            rg.obj.remove()
+        end
+    end
+    rings = alive
+
+    -- UI 버튼 상태 갱신
+    for i = 0, len(modeBtns) - 1 do
+        styleBtn(modeBtns[i], i == dbgIdx)
+    end
+    btnSoft.txt.setText(if softOn then '소프트 ON' else '하드 그림자')
+    styleBtn(btnSoft, softOn)
+    btnDir.txt.setText(if dirOn then '달빛 ON' else '달빛 OFF')
+    styleBtn(btnDir, dirOn)
+    btnQuant.txt.setText(if quantOn then '계조 ON' else '계조 OFF')
+    styleBtn(btnQuant, quantOn)
+    styleBtn(btnWave, false)
+    statTxt.setText('횃불 {len(torches)}/{MAX_TORCHES}')
+end)

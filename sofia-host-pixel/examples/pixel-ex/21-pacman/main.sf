@@ -1,0 +1,428 @@
+-- 팩맨: 방향을 미리 눌러 모퉁이를 돌고, 양쪽 터널로 건너간다.
+-- 큰 점을 먹으면 추격이 뒤집힌다. 파란 유령을 연속으로 잡으면 점수가 두 배씩 오른다.
+import pixel as px
+
+const MAZE = {
+    '#####################',
+    '#o.......#.#.......o#',
+    '#.##.###.#.#.###.##.#',
+    '#...................#',
+    '#.##.#.#####.#.#.##.#',
+    '#....#...#...#.#....#',
+    '####.###.#.###.###.##',
+    '#........ ..........#',
+    '.....##.     .##.....',
+    '#........ ..........#',
+    '##.###.###.###.###.##',
+    '#....#.... ....#....#',
+    '#.##.#.#######.#.##.#',
+    '#o.#.............#.o#',
+    '##.#.###.#.#.###.#.##',
+    '#........#.#........#',
+    '#####################',
+}
+const COLS = 21
+const TILE = 16
+const START = 241  -- 11행 10열 (0부터 센다)
+const STEP = 0.145
+const KEYS = {'right', 'down', 'left', 'up'}
+const DX = {1, 0, -1, 0}
+const DY = {0, 1, 0, -1}
+const GOLD = '#ffd356'
+const CYAN = '#75ebea'
+const WHITE = '#fff3d2'
+const BLUE = '#385de8'
+const GCOL = {'#ff597b', '#ff9acf', '#61e8d4', '#ffa756'}
+const HOMES = {176, 177, 179, 180}
+const COUNT = COLS * len(MAZE)
+
+func sx(cell) return 24 + cell % COLS * TILE end
+func sy(cell) return 53 + (cell // COLS) * TILE end
+func label(s, color, x, y, scale)
+    return px.Text(s, color).setXY(x, y).setScale(scale)
+end
+
+-- 이동 가능 칸과 이웃을 한 번 만든다. 유령 길찾기와 팩맨의 벽 판정이 같은 표를 쓴다.
+let tiles = {}
+let exits = {}
+let food = {}
+let walls = px.Group().setXY(0, 0)
+for row, line in MAZE do
+    for col = 0, COLS - 1 do
+        let cell = row * COLS + col
+        let tile = line[col]
+        tiles:push(tile)
+        let dot = nil
+        if tile == '.' then
+            dot = px.Rect(3, 3, '#ffe5a4').setXY(sx(cell), sy(cell))
+        elseif tile == 'o' then
+            dot = px.Circle(5, GOLD).setXY(sx(cell), sy(cell))
+            dot.wave({time = 0.8, scale = 1.3}, math.HUGE).flash(WHITE, 1.2, math.HUGE)
+        end
+        food:push(dot)
+    end
+end
+for cell, tile in tiles do
+    let neighbors = {}
+    for d = 0, 3 do
+        let x = (cell % COLS + DX[d] + COLS) % COLS
+        let y = cell // COLS + DY[d]
+        let n = y * COLS + x
+        neighbors:push(if y >= 0 and n < COUNT and tiles[n] ~= '#' then n else -1)
+    end
+    exits:push(neighbors)
+    if tile == '#' then
+        let x, y = sx(cell), sy(cell)
+        let brick = px.Rect(TILE, TILE, '#171940')
+        walls.add(brick)
+        brick.setXY(x, y)
+        for d, n in neighbors do
+            if n >= 0 then
+                let edge = px.Rect(if DX[d] == 0 then TILE else 2, if DY[d] == 0 then TILE else 2, '#786df3')
+                walls.add(edge)
+                edge.setXY(x + DX[d] * 7, y + DY[d] * 7)
+            end
+        end
+    end
+end
+
+label('PAC-MAN', GOLD, 95, 22, 4)
+label('AFTERGLOW ARCADE', CYAN, 273, 23, 2)
+px.Rect(1, 274, '#343050').setXY(366, 180)
+label('SCORE', CYAN, 440, 61, 2)
+let scoreText = label('0', WHITE, 440, 84, 3)
+label('LIVES', CYAN, 440, 116, 2)
+let hearts = {}
+for i = 0, 2 do hearts:push(px.Circle(5, GOLD).setXY(422 + i * 18, 137)) end
+label('DOTS LEFT', CYAN, 440, 172, 2)
+let dotsText = label('', WHITE, 440, 194, 3)
+let powerText = label('CHASE', '#bcb8de', 440, 242, 2)
+let meter = px.Rect(92, 5, CYAN).setXY(440, 262)
+px.Rect(488, 1, '#343050').setXY(260, 319)
+let footer = label('ARROWS TO STEER   /   Z TO START', WHITE, 260, 335, 2)
+
+-- 점 그림 두 장을 번갈아 보여 주어 방향을 틀 때도 입이 진행 방향을 향한다.
+func pacFace(open)
+    let shape = px.DotMap(15, 15)
+    for y = -7, 7 do
+        for x = -7, 7 do
+            let mouth = x > 0 and (if open then math.abs(y) <= x * 0.75 else y == 0 and x >= 4)
+            if x*x + y*y <= 52 and not mouth then shape.point(x+7, y+7, GOLD) end
+        end
+    end
+    return shape
+end
+let hero = px.Group()
+let jaw = pacFace(true)
+let closed = pacFace(false)
+hero.add(jaw, closed)
+closed.hide()
+let ghosts = {}
+for i, color in GCOL do
+    let body = px.Group()
+    let cap = px.Circle(6, color)
+    let skirt = px.Rect(13, 6, color)
+    body.add(cap, skirt)
+    cap.setY(-1)
+    skirt.setY(2)
+    let skin = {cap, skirt}
+    for j = -1, 1 do
+        let foot = px.Rect(3, 3, color)
+        body.add(foot)
+        foot.setXY(j * 5, 5)
+        skin:push(foot)
+    end
+    for j = 0, 1 do
+        let eye = px.Rect(4, 5, WHITE)
+        let pupil = px.Rect(2, 3, '#212447')
+        body.add(eye, pupil)
+        eye.setXY(-3 + j*6, -2)
+        pupil.setXY(-2 + j*6, -2)
+    end
+    body.wave({time=0.65 + i*0.08, y=-1.5, scaleY=1.08}, math.HUGE)
+    ghosts:push({view=body, skin=skin, cell=HOMES[i], prev=HOMES[i], sleep=0, dir=0})
+end
+
+let chomp = px.Sound('chomp.wav').setVolume(0.30)
+let charge = px.Sound('charge.wav').setVolume(0.5)
+let catchSound = px.Sound('catch.wav').setVolume(0.5)
+let crash = px.Sound('crash.wav').setVolume(0.5)
+let clearSound = px.Sound('clear.wav').setVolume(0.5)
+
+func burst(cell, color, count)
+    let x, y = sx(cell), sy(cell)
+    let ring = px.Circle(5, nil).setLineColor(color).setLineWidth(2).setXY(x, y)
+    ring.shift({time=0.38, scale=4, alpha=0}).removeAfter(0.4)
+    for i = 0, count-1 do
+        let angle = i * 6.283 / count
+        px.Rect(3, 3, color).setXY(x, y).setDx(46 * math.cos(angle)).setDy(46 * math.sin(angle))
+            .setDrot(160).setDalpha(-2.6).removeAfter(0.4)
+    end
+end
+
+let score = 0
+let lives = 3
+let left = 0
+let eaten = {}
+let cell = START
+let prev = START
+let direction = 2
+let wanted = 2
+let tick = 0
+let elapsed = 0
+let power = 0
+let chain = 0
+let state = 'title'
+let delay = 0
+
+func setGhostColors()
+    for i, g in ghosts do
+        for part in g.skin do part.setColor(if power > 0 then BLUE else GCOL[i]) end
+        g.view.stopFlash()
+        if power > 0 and power <= 2 then g.view.flash(WHITE, 0.5, 4) end
+    end
+    powerText.setText(if power > 0 then 'HUNT!' else 'CHASE')
+    if power > 0 then meter.show() else meter.hide() end
+end
+
+func placeActors()
+    cell = START
+    prev = START
+    wanted = 2
+    direction = 2
+    tick = 0
+    elapsed = 0
+    power = 0
+    chain = 0
+    hero.stopWave().stopBlink().setRot(180).setXY(sx(cell), sy(cell)).show()
+    for i, g in ghosts do
+        g.cell = HOMES[i]
+        g.prev = g.cell
+        g.dir = if i % 2 == 0 then 0 else 2
+        g.sleep = 3 + i * 5
+        g.view.stopBlink().setXY(sx(g.cell), sy(g.cell)).show()
+    end
+    setGhostColors()
+end
+
+func resetBoard()
+    score = 0
+    lives = 3
+    left = 0
+    eaten = {}
+    for dot in food do
+        eaten:push(false)
+        if dot ~= nil then
+            left += 1
+            dot.show()
+        end
+    end
+    for h in hearts do h.show() end
+    scoreText.setText('0')
+    dotsText.setText('{left}')
+    placeActors()
+end
+
+func addScore(points)
+    score += points
+    scoreText.setText('{score}')
+end
+
+func collect()
+    if food[cell] == nil or eaten[cell] then return end
+    eaten[cell] = true
+    food[cell].hide()
+    left -= 1
+    dotsText.setText('{left}')
+    if tiles[cell] == 'o' then
+        addScore(50)
+        power = 7
+        chain = 0
+        for g in ghosts do g.dir = (g.dir + 2) % 4 end
+        setGhostColors()
+        charge.play()
+        burst(cell, CYAN, 10)
+        powerText.wave({time=0.4, scale=1.2}, 2)
+    else
+        addScore(10)
+        chomp.play()
+        px.Circle(3, GOLD).setXY(sx(cell), sy(cell)).setDalpha(-6).removeAfter(0.17)
+    end
+    if left == 0 then
+        state = 'clear'
+        hero.setXY(sx(cell), sy(cell))
+        burst(cell, GOLD, 16)
+        clearSound.play()
+        walls.flash(CYAN, 0.65, 3)
+        footer.setText('MAZE CLEAR!   /   Z TO PLAY AGAIN')
+    end
+end
+
+-- 터널까지 포함한 최단 거리. 빨강은 추적, 분홍은 길목 선점, 나머지는 주기적으로 구석을 돈다.
+func distances(target)
+    let dist = {}
+    for _ = 1, COUNT do dist:push(-1) end
+    let queue = {target}
+    dist[target] = 0
+    let head = 0
+    while head < len(queue) do
+        let p = queue[head]
+        head += 1
+        for n in exits[p] do
+            if n >= 0 and dist[n] == -1 then
+                dist[n] = dist[p] + 1
+                queue:push(n)
+            end
+        end
+    end
+    return dist
+end
+
+let cornerA = distances(22)
+let cornerB = distances(COUNT-23)
+
+func moveGhost(g, i, dist)
+    let best = -9999
+    let pick = -1
+    for j = 0, 3 do
+        let d = (i+j) % 4
+        let n = exits[g.cell][d]
+        if n >= 0 then
+            let value = if power > 0 then dist[n] else -dist[n]
+            if d == (g.dir+2)%4 then value -= COUNT end
+            if value > best then
+                best = value
+                pick = d
+            end
+        end
+    end
+    if pick >= 0 then
+        g.dir = pick
+        g.cell = exits[g.cell][pick]
+    end
+end
+
+func contact(g, i)
+    if power > 0 then
+        let points = 200
+        for _ = 1, math.min(chain, 3) do points *= 2 end
+        chain += 1
+        addScore(points)
+        burst(cell, GCOL[i], 8)
+        label('+{points}', WHITE, sx(cell), sy(cell)-10, 2).setDy(-20).removeAfter(0.65)
+        catchSound.play()
+        g.cell = HOMES[i]
+        g.prev = g.cell
+        g.sleep = 20
+        g.view.blink(0.4, 7)
+    else
+        lives -= 1
+        hearts[lives].hide()
+        crash.play()
+        hero.setXY(sx(cell), sy(cell)).blink(0.23, 4).wave({time=0.2, rot=95, scale=0.6}, 3)
+        burst(cell, GOLD, 12)
+        if lives == 0 then
+            state = 'over'
+            footer.setText('GAME OVER   /   Z TO TRY AGAIN')
+        else
+            state = 'hit'
+            delay = 1.1
+            footer.setText('CAUGHT!')
+        end
+    end
+end
+
+func step()
+    tick += 1
+    prev = cell
+    if exits[cell][wanted] >= 0 then direction = wanted end
+    let nextCell = exits[cell][direction]
+    if nextCell >= 0 then
+        cell = nextCell
+        hero.setRot(direction * 90)
+        if math.abs(sx(cell)-sx(prev)) > TILE then
+            burst(prev, CYAN, 4)
+            burst(cell, CYAN, 4)
+        elseif power > 0 then
+            px.Circle(5, CYAN).setXY(sx(prev), sy(prev)).setAlpha(0.38)
+                .shift({time=0.23, scale=0.35, alpha=0}).removeAfter(0.25)
+        end
+        collect()
+    end
+    if state ~= 'play' then return end
+    let chase = distances(cell)
+    for i, g in ghosts do
+        g.prev = g.cell
+        if g.sleep > 0 then
+            g.sleep -= 1
+        else
+            if (tick+i) % (if power > 0 then 2 else 4) ~= 0 then
+                let route = chase
+                if power <= 0 then
+                    if i == 1 and exits[cell][direction] >= 0 then route = distances(exits[cell][direction]) end
+                    if i >= 2 and tick % 60 < 30 then route = if i == 2 then cornerA else cornerB end
+                end
+                moveGhost(g, i, route)
+            end
+            if cell == g.cell or (prev == g.cell and cell == g.prev) then
+                contact(g, i)
+                if state ~= 'play' then return end
+            end
+        end
+    end
+end
+
+func drawActor(view, a, b, t)
+    let x = sx(a) + (sx(b)-sx(a))*t
+    if math.abs(sx(b)-sx(a)) > TILE then x = if t < 0.5 then sx(a) else sx(b) end
+    view.setXY(x, sy(a) + (sy(b)-sy(a))*t)
+end
+
+func update(dt)
+    if state == 'title' or state == 'clear' or state == 'over' then
+        if px.pressed('a') then
+            resetBoard()
+            walls.stopFlash()
+            state = 'play'
+            footer.setText('EAT ALL DOTS   /   BIG DOTS TURN THE CHASE')
+        end
+        return
+    end
+    if state == 'hit' then
+        delay -= dt
+        if delay <= 0 then
+            placeActors()
+            state = 'play'
+            footer.setText('ARROWS TO STEER   /   EAT ALL DOTS')
+        end
+        return
+    end
+    for d, key in KEYS do
+        if px.pressed(key) or (tick == 0 and px.down(key)) then wanted = d end
+    end
+    if power > 0 then
+        let before = power
+        power = math.max(0, power-dt)
+        meter.setWidth(math.max(1, math.floor(92*power/7)))
+        if power == 0 or (before > 2 and power <= 2) then setGhostColors() end
+    end
+    elapsed += dt
+    while elapsed >= STEP do
+        elapsed -= STEP
+        step()
+        if state ~= 'play' then return end
+    end
+    let t = elapsed / STEP
+    drawActor(hero, prev, cell, t)
+    if t < 0.5 and cell ~= prev then
+        jaw.hide()
+        closed.show()
+    else
+        closed.hide()
+        jaw.show()
+    end
+    for g in ghosts do drawActor(g.view, g.prev, g.cell, t) end
+end
+
+resetBoard()
+px.run(update)

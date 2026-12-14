@@ -1,0 +1,85 @@
+-- 지뢰, 레일건, 아군 드론이 공유하는 레이저 연출. 빛줄기의 기본 방향은 위쪽이다.
+import pixel as px
+
+let WHITE = {
+    core = '#ffffff', ring = '#ffffff', halo = '#ffffff', haloEnd = '#ffffff00',
+    flare = {'#ffffff00', '#ffffff', '#ffffff00'},
+    haze = {'#ffffff00', '#ffffff66', '#ffffff00'},
+    edge = {'#ffffff16', '#ffffffdd', '#ffffff16'},
+    spark = {'#ffffff', '#ffffff00'},
+}
+let PINK = {
+    core = '#fffce2', ring = '#ffbdcb', halo = '#fff4c8', haloEnd = '#ff005000',
+    flare = {'#ff156000', '#fff9d4', '#ff156000'},
+    haze = {'#9400ff00', '#ff107b88', '#9400ff00'},
+    edge = {'#ff064466', '#ff3a64', '#ff064466'},
+    spark = {'#fffbc4', '#ff216000'},
+}
+
+func _flare(parent, size, colors)
+    let star = px.Group()
+    parent.add(star)
+    let halo = px.Circle(size, colors.halo).setRadialGradient(colors.halo, colors.haloEnd).setBlend('add')
+    let ray = px.Rect(size * 3, 2, '#ffffff')
+        .setGradient(colors.flare, 0).setBlend('add')
+    let gem = px.Rect(6, 6, colors.core).setRot(45).setBlend('add')
+    star.add(halo, ray, gem)
+    return star
+end
+
+func create(layer, colors)
+    let root = px.Group()
+    layer.add(root)
+    let beam = px.Group().hide()
+    let column = px.Group()
+    root.add(beam)
+    beam.add(column)
+    -- 발사점을 고정하고 후광, 외곽, 중심광을 겹친다.
+    let haze = px.Rect(36, 100, colors.core).setAnchor(0.5, 1)
+        .setGradient(colors.haze, 0).setBlend('add')
+    let edge = px.Rect(10, 100, colors.core).setAnchor(0.5, 1)
+        .setGradient(colors.edge, 0).setBlend('add')
+    let core = px.Rect(3, 100, colors.core).setAnchor(0.5, 1).setBlend('add')
+    column.add(haze, edge, core)
+    let rings = {}
+    for _ = 0, 2 do
+        let ring = px.Circle(12, nil).setLineColor(colors.ring).setLineWidth(2).setBlend('add')
+        beam.add(ring)
+        rings:push(ring)
+    end
+    let sparks = {}
+    for i = 0, 15 do
+        let ray = px.Rect(1 + i % 2, 6 + i % 5 * 4, '#ffffff')
+            .setGradient(colors.spark, 90).setBlend('add')
+        beam.add(ray)
+        sparks:push(ray)
+    end
+    return {root = root, beam = beam, column = column, edge = edge,
+        baseScale = 1, base = _flare(root, 15, colors), tip = _flare(beam, 14, colors), rings = rings, sparks = sparks}
+end
+
+-- t는 발사부터 소멸까지의 진행률. 크기를 바꿔도 선단은 목표 좌표에 맞춘다.
+func draw(p, sx, sy, tx, ty, scale, t)
+    let dx = tx - sx
+    let dy = ty - sy
+    let distance = math.sqrt(dx * dx + dy * dy)
+    let height = distance / scale * math.min(1, t * 5)
+    p.root.setXY(sx, sy).setRot(math.atan(dy, dx) + 90).setScale(scale)
+    let fade = math.min(1, (1 - t) * 2.6)
+    let pulse = 1 + 0.14 * math.sin(t * 1800)
+    p.root.setAlpha(fade).toFront()
+    p.base.setScale(pulse * p.baseScale)
+    p.beam.show()
+    p.column.setScaleY(height / 100).setScaleX(pulse * (0.3 + 0.7 * fade))
+    p.tip.setY(-height).setScale(1.4 - 0.7 * t)
+    for i = 0, len(p.rings) - 1 do
+        let f = (t * 1.6 + i / 3) % 1
+        let r = 0.55 + 0.8 * math.sin(f * 180)
+        p.rings[i].setY(-height * f).setScaleX(r).setScaleY(r * 0.3).setAlpha(1 - f)
+    end
+    for i = 0, len(p.sparks) - 1 do
+        let f = (i * 0.618 + t * (1.2 + i % 4 * 0.4)) % 1
+        let x = (if i % 2 == 0 then -1 else 1) * (6 + i % 7 * 2 + 5 * f)
+        p.sparks[i].setXY(x, -height * f).setAlpha(math.sin(f * 180))
+    end
+end

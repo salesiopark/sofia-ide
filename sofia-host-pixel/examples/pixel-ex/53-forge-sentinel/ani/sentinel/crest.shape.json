@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "color": "#f0b840",
+  "points": [
+    [5, 4],
+    [2, -3],
+    [-5, -7],
+    [-12, -3],
+    [-14, 4],
+    [-7, 2],
+    [-2, 4],
+    [2, 6]
+  ],
+  "hit": {
+    "mode": "none"
+  },
+  "body": {
+    "kind": "none",
+    "bounce": 0.3,
+    "friction": 0.4,
+    "damping": 0,
+    "rotate": true,
+    "sensor": false,
+    "gravityScale": 1,
+    "tag": ""
+  }
+}

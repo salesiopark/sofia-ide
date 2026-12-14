@@ -1,0 +1,650 @@
+-- lib/ui: pixel 게임의 위젯 (첫 판, 2026-12-05)
+--   ui.Panel, ui.Button, ui.Menu, ui.Bar, ui.Dialog, ui.Shade, ui.label, ui.setTheme, ui.theme
+--   설계: Sofia/discussion/pixel-위젯.md. 쓰는 법: 이 폴더의 README.md
+--
+-- 규칙
+--   - 위젯은 px.Group을 상속한 클래스다. 그래서 setXY, setLayer, hide, shift, wave, flash, remove가 그대로 된다.
+--   - 위젯의 (0, 0)은 가운데다(px.Rect처럼). 크기는 getWidth(), getHeight()로 묻는다.
+--   - 눌렸음은 만들 때 넘기는 함수로 받는다: ui.Button('시작', func() px.goto(Game) end).
+--   - 겉모양은 테마(ui.setTheme)를 만들 때 읽는다. 이미 만든 위젯은 바뀌지 않는다.
+--   - 키(위·아래, A, Start)는 한 위젯만 받는다: 지금 보이는 장면에 있는 것 가운데 가장 나중에 만들었거나 activate()한
+--     메뉴나 열린 대화 상자다. 그것이 빠지거나(remove, 대화 상자가 닫힘) 다른 장면으로 가면 그 앞의 것이 다시 받는다.
+import pixel as px
+
+-- 테마 -------------------------------------------------------------------------------------
+let _theme = {
+    font = 'galmuri', fontSize = false,                 -- false: 그 글꼴의 제 크기
+    text = '#f4f1e8', textDim = '#8a90a8',
+    panel = '#1f2647', panelLine = '#aab4e0',
+    button = '#3d55b0', buttonLine = '#9fb2ff', shadow = '#0b0e24',
+    focus = '#ffd84a',
+    barBack = '#141833', barTrail = '#ffffff',
+    panelSkin = false, buttonSkin = false,              -- 9-slice 그림: {path = 'frame.png', edge = 4}
+    clickSound = here('click.wav'), blipSound = here('blip.wav'), volume = 0.4,   -- false: 소리 없음
+    typeSpeed = 0.03, lineSpacing = 2, padding = 8,
+}
+
+let _sizes = {=}                                        -- 스킨 그림의 크기
+func _skinSize(path)
+    if not _sizes:has(path) then
+        let img = px.Image(path)
+        _sizes[path] = {img.getWidth(), img.getHeight()}
+        img.remove()
+    end
+    return _sizes[path]
+end
+
+-- 테마의 값을 바꾼다. 준 키만 바뀌고, 그 뒤에 만드는 위젯부터 쓴다.
+func setTheme(t)
+    if type(t) ~= 'dict' then error('ui.setTheme takes a dict of theme keys (got {type(t)})', 2) end
+    for k, v in t do
+        if not _theme:has(k) then error('ui.setTheme: unknown key \'{k}\'', 2) end
+        if k:endsWith('Skin') and v ~= false then
+            if type(v) ~= 'dict' or not v:has('path') or not v:has('edge') then
+                error('ui.setTheme: {k} must be false or a dict with path and edge (the corner size)', 2)
+            end
+            let size = _skinSize(v.path)
+            let e = v.edge
+            if type(e) ~= 'num' or e < 1 or e % 1 ~= 0 or size[0] - 2 * e < 1 or size[1] - 2 * e < 1 then
+                error('ui.setTheme: the edge of {k} must be a whole number from 1 that leaves a middle in the {size[0]} x {size[1]} picture (got {e})', 2)
+            end
+        end
+    end
+    for k, v in t do _theme[k] = v end
+end
+
+-- 테마의 값 하나(게임이 위젯과 같은 색을 쓸 때).
+func theme(key)
+    if not _theme:has(key) then error('ui.theme: unknown key \'{key}\'', 2) end
+    return _theme[key]
+end
+
+-- 테마의 글꼴로 쓴 px.Text.
+func label(s, color = nil)
+    let t = px.Text(s, color or _theme.text)
+    if _theme.fontSize then
+        t.setFont(_theme.font, _theme.fontSize)
+    else
+        t.setFont(_theme.font)
+    end
+    return t
+end
+
+-- 안에서 쓰는 것 ---------------------------------------------------------------------------
+const _DEPTH = 2                                        -- 버튼이 눌리면 내려가는 점
+
+let _sounds = {=}
+func _play(key)
+    let path = _theme[key]
+    if not path then return end
+    if not _sounds:has(path) then _sounds[path] = px.Sound(path) end
+    _sounds[path].setVolume(_theme.volume).play()
+end
+
+-- g 안에 왼쪽 위가 (x, y)인 w × h의 9-slice: 모서리는 그대로, 변과 가운데는 늘인다.
+func _nine(g, skin, x, y, w, h)
+    let e = skin.edge
+    let size = _skinSize(skin.path)
+    let mw = size[0] - 2 * e                            -- (setTheme saw that there is a middle)
+    let mh = size[1] - 2 * e
+    let w2 = math.max(w - 2 * e, 0)
+    let h2 = math.max(h - 2 * e, 0)
+    let cols = {{0, e, x, 1}, {e, mw, x + e, w2 / mw}, {size[0] - e, e, x + e + w2, 1}}
+    let rows = {{0, e, y, 1}, {e, mh, y + e, h2 / mh}, {size[1] - e, e, y + e + h2, 1}}
+    for r in rows do
+        for c in cols do
+            if c[3] > 0 and r[3] > 0 then
+                let part = px.ImageRegion(skin.path, c[0], r[0], c[1], r[1]).setAnchor(0, 0)
+                g.add(part)                             -- (add는 (0, 0)에 놓는다: 자리는 그다음에)
+                part.setXY(c[2], r[2]).setScaleX(c[3]).setScaleY(r[3])
+            end
+        end
+    end
+end
+
+-- 창의 바탕: 테마의 panelSkin이 있으면 그 그림, 없으면 둥근 사각형.
+func _frame(g, w, h)
+    let x = -(w // 2)
+    let y = -(h // 2)
+    if _theme.panelSkin then
+        _nine(g, _theme.panelSkin, x, y, w, h)
+    else
+        let r = px.RoundRect(w, h, _theme.panel).setLineColor(_theme.panelLine).setCornerRadius(3).setAnchor(0, 0)
+        g.add(r)
+        r.setXY(x, y)
+    end
+end
+
+-- 키를 받는 위젯의 차례: 보이는 장면에 있는 것 가운데 맨 뒤가 받는다. 바뀐 프레임에는 아무도 받지 않는다(같은 누름이 두 번 쓰이지 않게).
+let _keyStack = {}
+let _keyFrame = -1
+
+func _findKey(w)
+    for i, e in _keyStack do
+        if e.w == w then return i end
+    end
+    return nil
+end
+
+func _touch(w)
+    let i = _findKey(w)
+    if i == nil then return end
+    let e = _keyStack[i]
+    let f = px.frame()
+    if e.seen ~= f then
+        e.prev = e.seen
+        e.seen = f
+    end
+end
+
+func _alive(e, f)
+    let last = if e.seen == f then e.prev else e.seen
+    return last == f - 1
+end
+
+func _own(w)
+    let f = px.frame()
+    let i = _findKey(w)
+    if i ~= nil then _keyStack:remove(i) end
+    _keyStack:push({w = w, seen = f, prev = f - 1})
+    _keyFrame = f
+end
+
+func _release(w)
+    let i = _findKey(w)
+    if i ~= nil then
+        _keyStack:remove(i)
+        _keyFrame = px.frame()
+    end
+end
+
+func _hasKeys(w)
+    let f = px.frame()
+    let owner = nil
+    let i = len(_keyStack) - 1
+    while i >= 0 do
+        let e = _keyStack[i]
+        if e.w.getLayer() == nil then                   -- 뺀 것은 버린다
+            if e.seen == f then _keyFrame = f end
+            _keyStack:remove(i)
+        elseif owner == nil and _alive(e, f) then
+            owner = e.w
+        end
+        i -= 1
+    end
+    return owner == w and f > _keyFrame
+end
+
+-- 창 ---------------------------------------------------------------------------------------
+-- ui.Panel(w, h): 바탕만 있는 창. 안의 것은 panel.add(...)로 넣는다(가운데가 (0, 0)).
+-- 창은 누름을 막는다: 창 위를 눌러도 창 아래의 것은 눌리지 않는다.
+class Panel(px.Group)
+    let _w, _h = 0, 0
+
+    func init(w, h)
+        super.init()
+        self._w = w
+        self._h = h
+        _frame(self, w, h)
+    end
+
+    func getWidth() return self._w end
+    func getHeight() return self._h end
+
+    func onTap(e)
+    end
+end
+
+-- 버튼 -------------------------------------------------------------------------------------
+-- ui.Button(text, onPress [, w]): 누르고 안에서 떼면 onPress()를 부른다. 밖으로 끌어 떼면 부르지 않는다.
+-- 너비를 주지 않으면 글에 맞춘다. 높이는 글꼴의 줄 높이에 padding과 그림자(2점)를 더한 것이다.
+class Button(px.Group)
+    let _text = ''
+    let _onPress = nil
+    let _fixedW = 0
+    let _w, _h = 0, 0
+    let _body = nil                                     -- 눌리면 내려가는 그룹: 바탕, 글, 고른 테두리
+    let _face = nil
+    let _label = nil
+    let _ring = nil
+    let _enabled = true
+    let _down = false                                   -- 눌린 모양
+    let _held = false                                   -- 마우스·손가락이 잡고 있다
+    let _selected = false
+
+    func init(text, onPress = nil, w = 0)
+        super.init()
+        self._text = text
+        self._onPress = onPress
+        self._fixedW = w
+        self._build()
+    end
+
+    func _build()
+        self.clear()
+        let t = label(self._text)
+        let tw = t.getWidth()
+        let th = t.getHeight()
+        let pad = _theme.padding
+        let w = if self._fixedW > 0 then self._fixedW else math.max(tw + 2 * pad + 4, 40)
+        let bh = th + pad
+        self._w = w
+        self._h = bh + _DEPTH
+        let x = -(w // 2)
+        let y = -(self._h // 2)
+        if not _theme.buttonSkin then
+            let shadow = px.RoundRect(w, bh, _theme.shadow).setCornerRadius(3).setAnchor(0, 0)
+            self.add(shadow)
+            shadow.setXY(x, y + _DEPTH)
+        end
+        let body = px.Group()
+        self.add(body)
+        let face = nil
+        if _theme.buttonSkin then
+            face = px.Group()
+            body.add(face)
+            _nine(face, _theme.buttonSkin, x, y, w, bh)
+        else
+            face = px.RoundRect(w, bh, _theme.button).setLineColor(_theme.buttonLine).setCornerRadius(3).setAnchor(0, 0)
+            body.add(face)
+            face.setXY(x, y)
+        end
+        body.add(t)
+        t.setAnchor(0, 0).setXY(-(tw // 2), y + (bh - th) // 2)
+        let ring = px.RoundRect(w, bh).setLineColor(_theme.focus).setCornerRadius(3).setAnchor(0, 0)
+        body.add(ring)
+        ring.setXY(x, y)
+        self._body = body
+        self._face = face
+        self._label = t
+        self._ring = ring
+        self._look()
+    end
+
+    func _look()
+        self._body.setY(if self._down then _DEPTH else 0)
+        if self._selected and self._enabled then
+            self._ring.show()
+        else
+            self._ring.hide()
+        end
+        self._label.setColor(if self._enabled then _theme.text else _theme.textDim)
+        self._face.setAlpha(if self._enabled then 1 else 0.45)
+    end
+
+    func _fire()
+        _play('clickSound')
+        if self._onPress ~= nil then self._onPress() end
+    end
+
+    func onTouch(e)
+        self._held = self._enabled and (e.phase == 'begin' or e.phase == 'move')
+        self._down = self._held and e.inside
+        self._look()
+        if self._enabled and e.phase == 'end' and e.inside then self._fire() end
+    end
+
+    -- 키로 누르기(메뉴가 부른다): 잠깐 눌린 모양을 보이고 onPress()를 부른다.
+    func press()
+        if not self._enabled then return self end
+        self._down = true
+        self._look()
+        self.addTimer(0.1, func()
+            self._down = self._held
+            self._look()
+        end)
+        self._fire()
+        return self
+    end
+
+    func setText(s)
+        self._text = s
+        self._build()
+        return self
+    end
+    func getText() return self._text end
+    func setWidth(w)
+        self._fixedW = w
+        self._build()
+        return self
+    end
+    func getWidth() return self._w end
+    func getHeight() return self._h end
+    func setEnabled(b)
+        self._enabled = b
+        if not b then
+            self._down = false
+            self._held = false
+        end
+        self._look()
+        return self
+    end
+    func isEnabled() return self._enabled end
+    func isPressed() return self._held end             -- 마우스·손가락이 잡고 있는가(키로 누른 것은 아니다)
+    func setSelected(b)
+        self._selected = b
+        self._look()
+        return self
+    end
+    func isSelected() return self._selected end
+end
+
+-- 메뉴 -------------------------------------------------------------------------------------
+-- ui.Menu(buttons [, gap]): 버튼을 위에서 아래로 같은 너비로 놓고, 고른 버튼 옆에 커서를 둔다.
+-- 키: 위·아래로 고르고(끄인 버튼은 건너뛴다, 끝에서 처음으로), A나 Start로 누른다. 누르면 그 버튼을 고른다.
+class Menu(px.Group)
+    let _items = {}
+    let _sel = -1
+    let _cursor = nil
+    let _w, _h = 0, 0
+
+    func init(buttons, gap = 6)
+        super.init()
+        self._items = buttons
+        let w = 0
+        for b in buttons do w = math.max(w, b.getWidth()) end
+        let h = gap * math.max(len(buttons) - 1, 0)
+        for b in buttons do
+            b.setWidth(w)
+            h += b.getHeight()
+        end
+        self._w = w
+        self._h = h
+        let y = -(h // 2)
+        for b in buttons do
+            self.add(b)
+            b.setXY(0, y + b.getHeight() // 2)
+            y += b.getHeight() + gap
+        end
+        let c = px.Shape({{0, 0}, {4, 4}, {0, 8}}, _theme.focus).setAnchor(0, 0.5)
+        self.add(c)
+        c.wave({time = 0.6, x = 2}, math.HUGE)
+        self._cursor = c
+        self.select(self._next(-1, 1))
+        _own(self)
+    end
+
+    func _next(from, step)                              -- from에서 step쪽으로 다음 켜진 버튼(없으면 from)
+        let n = len(self._items)
+        for k = 1, n do
+            let j = (from + step * k) % n
+            if self._items[j].isEnabled() then return j end
+        end
+        return from
+    end
+
+    func select(i)
+        if i < 0 or i >= len(self._items) then return self end
+        for j, b in self._items do b.setSelected(j == i) end
+        self._sel = i
+        let b = self._items[i]
+        self._cursor.setXY(-(self._w // 2) - 9, b.getY() - _DEPTH // 2)
+        return self
+    end
+
+    func getSelected() return self._sel end
+
+    -- 이 메뉴가 키를 받게 한다(팝업을 닫고 앞의 메뉴로 돌아갈 때. 팝업을 remove()하면 저절로 돌아간다).
+    func activate()
+        _own(self)
+        return self
+    end
+
+    func getWidth() return self._w end
+    func getHeight() return self._h end
+
+    func update(dt)
+        _touch(self)
+        for i, b in self._items do
+            if b.isPressed() and i ~= self._sel then self.select(i) end
+        end
+        if not _hasKeys(self) or self._sel < 0 then return end
+        if px.pressed('up') then
+            self.select(self._next(self._sel, -1))
+        elseif px.pressed('down') then
+            self.select(self._next(self._sel, 1))
+        elseif px.pressed('a') or px.pressed('start') then
+            self._items[self._sel].press()
+        end
+    end
+end
+
+-- 막대 -------------------------------------------------------------------------------------
+-- ui.Bar(w, h [, color]): 0~1의 값. 줄면 흰 잔상이 0.3초 뒤에 따라 준다(맞은 양이 보인다). 늘면 바로.
+class Bar(px.Group)
+    let _w, _h = 0, 0
+    let _value, _trail = 1, 1
+    let _wait = 0
+    let _fill = nil
+    let _after = nil
+
+    func init(w, h, color = '#e04848')
+        super.init()
+        self._w = w
+        self._h = h
+        let x = -(w // 2)
+        let y = -(h // 2)
+        let back = px.Rect(w, h, _theme.barBack).setLineColor(_theme.panelLine).setAnchor(0, 0)
+        let after = px.Rect(w - 2, h - 2, _theme.barTrail).setAnchor(0, 0)
+        let fill = px.Rect(w - 2, h - 2, color).setAnchor(0, 0)
+        self.add(back, after, fill)
+        back.setXY(x, y)
+        after.setXY(x + 1, y + 1)
+        fill.setXY(x + 1, y + 1)
+        self._fill = fill
+        self._after = after
+    end
+
+    func _draw()
+        let inner = self._w - 2
+        self._fill.setWidth(math.round(inner * self._value))
+        self._after.setWidth(math.round(inner * self._trail))
+    end
+
+    func setValue(v)
+        v = math.clamp(v, 0, 1)
+        if v < self._value then
+            self._trail = math.max(self._trail, self._value)
+            self._wait = 0.3
+        end
+        self._value = v
+        if self._trail < v then self._trail = v end
+        self._draw()
+        return self
+    end
+
+    func getValue() return self._value end
+
+    func setColor(c)
+        self._fill.setColor(c)
+        return self
+    end
+
+    func getWidth() return self._w end
+    func getHeight() return self._h end
+
+    func update(dt)
+        if self._trail <= self._value then return end
+        if self._wait > 0 then
+            self._wait -= dt
+        else
+            self._trail = math.max(self._value, self._trail - 1.5 * dt)
+            self._draw()
+        end
+    end
+end
+
+-- 대화 상자 --------------------------------------------------------------------------------
+-- ui.Dialog(w, h): 처음에는 숨어 있다. say(pages [, onDone])로 연다: 글을 상자의 너비에서 미리 줄을 바꾸고
+-- (써 나가는 동안 낱말이 줄을 건너뛰지 않는다) 상자에 들어가는 줄 수씩 쪽으로 나눠 한 글자씩 쓴다.
+-- 누르거나 A·Start: 쓰는 중이면 그 쪽을 다 보이고, 다 보였으면 다음 쪽. 마지막 쪽 뒤에 닫고 onDone().
+class Dialog(px.Group)
+    let _w, _h = 0, 0
+    let _text = nil
+    let _ruler = nil
+    let _arrow = nil
+    let _pages = {}
+    let _page = 0
+    let _shown = 0
+    let _t = 0
+    let _onDone = nil
+    let _open = false
+    let _lines = 1
+
+    func init(w, h)
+        super.init()
+        self._w = w
+        self._h = h
+        _frame(self, w, h)
+        let pad = _theme.padding
+        let t = label('')
+        t.setLineSpacing(_theme.lineSpacing)
+        self.add(t)
+        t.setAnchor(0, 0).setXY(-(w // 2) + pad, -(h // 2) + pad)
+        let ruler = label('')
+        self.add(ruler)
+        ruler.hide()
+        let lh = ruler.setText('가').getHeight()
+        let a = px.Shape({{0, 0}, {8, 0}, {4, 4}}, _theme.focus).setAnchor(1, 1)
+        self.add(a)
+        a.setXY(w // 2 - pad, h // 2 - 3)
+        a.wave({time = 0.6, y = 2}, math.HUGE)
+        a.hide()
+        self._text = t
+        self._ruler = ruler
+        self._arrow = a
+        self._lines = math.max(1, (h - 2 * pad - lh) // (lh + _theme.lineSpacing) + 1)
+        self.hide()
+    end
+
+    func _fits(s, width) return self._ruler.setText(s).getWidth() <= width end
+
+    -- 글을 줄의 리스트로: Text.setWidth와 같은 규칙(들어가는 마지막 빈칸에서, 빈칸이 없는 긴 낱말은 글자에서).
+    func _wrap(s)
+        let width = self._w - 2 * _theme.padding
+        let lines = {}
+        for para in s:split('\n') do
+            let line = ''
+            for word in para:split(' ') do
+                let cand = if line == '' then word else '{line} {word}'
+                if self._fits(cand, width) then
+                    line = cand
+                else
+                    if line ~= '' then lines:push(line) end
+                    line = word
+                    while len(line) > 1 and not self._fits(line, width) do
+                        let k = 1
+                        while k < len(line) and self._fits(line:slice(0, k + 1), width) do k += 1 end
+                        lines:push(line:slice(0, k))
+                        line = line:slice(k)
+                    end
+                end
+            end
+            lines:push(line)
+        end
+        self._ruler.setText('')
+        return lines
+    end
+
+    func say(pages, onDone = nil)
+        if type(pages) == 'str' then pages = {pages} end
+        self._pages = {}
+        for s in pages do
+            let lines = self._wrap(s)
+            let i = 0
+            while i < len(lines) do
+                self._pages:push(lines:slice(i, i + self._lines):join('\n'))
+                i += self._lines
+            end
+        end
+        self._onDone = onDone
+        self._page = 0
+        self._open = true
+        self.show()
+        _own(self)
+        if len(self._pages) == 0 then
+            self._close()
+        else
+            self._start()
+        end
+        return self
+    end
+
+    func _start()
+        self._shown = 0
+        self._t = 0
+        self._text.setText('')
+        if len(self._pages[self._page]) == 0 then          -- 빈 쪽은 곧바로 다 보인 것이다
+            self._arrow.show()
+        else
+            self._arrow.hide()
+        end
+    end
+
+    func _close()
+        self._open = false
+        self.hide()
+        _release(self)
+        if self._onDone ~= nil then self._onDone() end
+    end
+
+    func next()
+        if not self._open then return self end
+        let s = self._pages[self._page]
+        if self._shown < len(s) then
+            self._shown = len(s)
+            self._text.setText(s)
+            self._arrow.show()
+        else
+            self._page += 1
+            if self._page < len(self._pages) then
+                self._start()
+            else
+                self._close()
+            end
+        end
+        return self
+    end
+
+    func isOpen() return self._open end
+    func getWidth() return self._w end
+    func getHeight() return self._h end
+
+    func onTap(e)
+        self.next()
+    end
+
+    func update(dt)
+        _touch(self)
+        if not self._open then return end
+        if _hasKeys(self) and (px.pressed('a') or px.pressed('start')) then
+            self.next()
+            return
+        end
+        let s = self._pages[self._page]
+        if self._shown >= len(s) then return end
+        self._t += dt
+        let before = self._shown
+        while self._t >= _theme.typeSpeed and self._shown < len(s) do
+            self._t -= _theme.typeSpeed
+            self._shown += 1
+        end
+        if self._shown == before then return end
+        self._text.setText(s:slice(0, self._shown))
+        if self._shown % 2 == 1 then _play('blipSound') end
+        if self._shown == len(s) then self._arrow.show() end
+    end
+end
+
+-- 가림막 -----------------------------------------------------------------------------------
+-- ui.Shade([alpha]): 화면을 덮는 반투명한 검정. 그 아래의 것은 눌리지 않는다(팝업 뒤에 둔다).
+-- alpha가 0이면 누름도 받지 않는다(pixel의 규칙: 보이는 것만 눌린다).
+class Shade(px.Rect)
+    func init(alpha = 0.6)
+        super.init(px.width(), px.height(), '#000000')
+        self.setAlpha(alpha).setXY(px.width() / 2, px.height() / 2)
+    end
+
+    func onTap(e)
+    end
+end

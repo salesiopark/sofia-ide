@@ -1,0 +1,7 @@
+-- 30-physics-storm: Box2D 대규모 물리 샌드박스 & 극한 스트레스 쇼케이스 (640x480, 최대 4,200 강체)
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 480
+const TITLE = '30 PHYSICS STORM (Box2D 4,200 Bodies)'
+const FPS = 60
+const BACKGROUND = '#070b1a'

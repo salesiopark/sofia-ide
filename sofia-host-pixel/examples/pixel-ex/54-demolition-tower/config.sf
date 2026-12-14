@@ -1,0 +1,8 @@
+-- 54-demolition-tower: 구조 모듈(96블록) + 충격 파쇄 + 노멀맵·3단계 광원 건물 철거 물리 예제 (480x270)
+-- SCALE을 두지 않아 모니터에 들어가는 가장 큰 정수 배로 보인다
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 270
+const TITLE = '54 Demolition Tower'
+const FPS = 60
+const BACKGROUND = '#0d1220'

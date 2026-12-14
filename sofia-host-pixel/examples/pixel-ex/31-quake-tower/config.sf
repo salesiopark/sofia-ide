@@ -1,0 +1,6 @@
+-- 31-quake-tower: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '31 흔들리는 탑 (물리 쌓기)'
+const BACKGROUND = '#1a2240'

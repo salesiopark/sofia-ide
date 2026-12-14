@@ -1,0 +1,146 @@
+-- 외벽과 골조는 부품 크기 그대로 높이와 색을 맞춘다. 같은 규격은 법선을 공유한다.
+import pixel as px
+
+let _surfaces = {=}
+
+-- 손상 단계에 따라 파인 선과 그 옆의 깨진 단면을 같은 좌표에 그린다.
+func _cut(hm, marks, x, y, w, h)
+    if x < 0 or x >= w or y < 0 or y >= h then return end
+    hm[y][x] = 0.01
+    marks:push({x, y, '#130f19'})
+    if x + 1 < w then
+        hm[y][x + 1] = 0.98
+        marks:push({x + 1, y, '#b8aa98'})
+    end
+end
+
+func _surface(kind, w, h, wear, seed)
+    let key = '{kind}/{w}/{h}/{wear}/{seed}'
+    if _surfaces:has(key) then return _surfaces[key] end
+    let hm = {}
+    let marks = {}
+    let glass = kind == 'glass'
+    let steel = kind == 'steel' or kind == 'armor'
+    let concrete = kind == 'slab' or kind == 'fascia'
+    let gear = kind == 'turret' or kind == 'gen' or kind == 'tnt'
+    for y = 0, h - 1 do
+        let row = {}
+        for x = 0, w - 1 do
+            let dx = math.min(x, w - 1 - x)
+            let dy = math.min(y, h - 1 - y)
+            let edge = math.min(dx, dy)
+            let grain = ((x * 23 + y * 37 + x * y * 3) % 19) / 19
+            let v = 0.72
+            let ink = nil
+            if glass then
+                -- 외벽 속으로 들어간 유리, 세로 창살과 가로 인방, 대각선 반사띠
+                let bar = x == math.floor(w / 2) or y == 6
+                if edge == 0 then
+                    v = 0.26
+                    ink = '#18243a'
+                elseif edge == 1 or bar then
+                    v = 0.94
+                    ink = if bar then '#394961' else '#697c94'
+                else
+                    v = 0.31 + 0.025 * math.sin(x * 11 + y * 3)
+                    if (x + math.floor(y * 0.65)) % 29 < 2 then v = v + 0.095 end
+                end
+            elseif steel or gear then
+                -- H형 철골의 플랜지, 눌린 강판 이음매와 돌출 리벳
+                v = 0.4 + grain * 0.045
+                if edge == 0 then v = 0.12
+                elseif dx <= 2 or dy == 1 then v = 0.92
+                elseif dx == 3 or dy == 2 then v = 0.15
+                elseif kind == 'armor' and (x + y * 2) % 14 < 3 then v = 0.67
+                elseif gear and dy == 4 then v = 0.78
+                end
+                if dx == 2 and dy == 3 then
+                    v = 1
+                    ink = '#d5dfef'
+                elseif dx == 3 or (gear and dy == 2) then
+                    ink = '#242b40'
+                end
+            elseif concrete then
+                v = 0.69 + grain * 0.17
+                if edge == 0 then v = 0.18
+                elseif dy == 1 then v = 0.97
+                elseif x % 18 == 0 then v = 0.26
+                elseif dy == 3 and x % 9 == 4 then
+                    v = 0.13
+                    ink = '#3a4355'
+                end
+            elseif kind == 'brick' then
+                v = if edge == 0 then 0.18 else 0.72 + grain * 0.18
+            else
+                let course = if kind == 'pier' then 5 else 4
+                let bx = (x + math.floor(y / course) * 4) % 9
+                if y % course == 0 or bx == 0 then
+                    v = 0.17
+                    ink = '#615455'
+                else
+                    v = 0.74 + grain * 0.15
+                    if bx == 1 or y % course == 1 then v = v - 0.18 end
+                end
+                if dx == 0 then v = v * 0.45 end
+            end
+            row:push(v)
+            if ink ~= nil then marks:push({x, y, ink}) end
+        end
+        hm:push(row)
+    end
+    if wear > 0 then
+        let mid = math.floor(w * (0.32 + seed * 0.16))
+        for y = 0, h - 1 do
+            let x = mid + math.floor((y - h / 2) * 0.45) + (math.floor(y / 2) % 2)
+            _cut(hm, marks, x, y, w, h)
+            if wear == 2 then
+                _cut(hm, marks, mid + math.floor((h / 2 - y) * 1.3) + y % 2, y, w, h)
+                _cut(hm, marks, x - 1, y, w, h)
+            end
+        end
+    end
+    let strength = if steel or gear then 4.8 elseif glass then 3.7 elseif concrete then 4.0 else 3.35
+    let result = {map = px.normalFromHeight(hm, strength), marks = marks}
+    _surfaces[key] = result
+    return result
+end
+
+func paintPanel(obj, kind, w, h, wear, seed)
+    let surface = _surface(kind, w, h, wear, seed)
+    for i = 0, len(surface.marks) - 1 do
+        let p = surface.marks[i]
+        obj.point(p[0], p[1], p[2])
+    end
+    return surface.map
+end
+
+func makePanel(kind, w, h, col)
+    let row = {}
+    for _ = 1, w do row:push(col) end
+    let rows = {}
+    for _ = 1, h do rows:push(row) end
+    let obj = px.DotMap(rows)
+    let map = paintPanel(obj, kind, w, h, 0, 0)
+    return obj, map
+end
+
+func brickMap(w, h)
+    return _surface('brick', w, h, 0, 0).map
+end
+
+func makeBevelNM(pts, depth, strength)
+    let tmp = px.Shape(pts, '#ffffff')
+    let nm = px.normalFromBevel(tmp, depth, strength)
+    tmp.remove()
+    return nm
+end
+
+-- 대형 건물 스케일에 맞춘 불규칙 볼록 파편 다각형 (중심 0,0 정렬, CCW)
+let PTS_RUBBLE_A  = {{-5.0, -3.5}, {4.5, -4.0}, {5.5, 2.0}, {1.5, 5.0}, {-4.5, 3.5}}
+let PTS_RUBBLE_B  = {{-4.5, -4.0}, {5.0, -2.0}, {3.5, 4.5}, {-3.5, 3.5}}
+let PTS_SHARD     = {{-3.5, -2.0}, {4.5, -1.2}, {2.0, 3.2}, {-3.0, 2.2}}
+let PTS_BEAM_HALF = {{-11.0, -3.6}, {10.5, -3.6}, {11.5, 3.6}, {-9.5, 3.6}}
+
+let NM_RUBBLE_A = makeBevelNM(PTS_RUBBLE_A, 2.8, 3.8)
+let NM_RUBBLE_B = makeBevelNM(PTS_RUBBLE_B, 2.4, 3.6)
+let NM_BEAM_H   = makeBevelNM(PTS_BEAM_HALF, 2.8, 4.0)

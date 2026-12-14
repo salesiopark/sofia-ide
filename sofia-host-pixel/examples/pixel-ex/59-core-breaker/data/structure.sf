@@ -1,0 +1,96 @@
+-- 층별로 기둥 두 단, 양 기둥에 걸친 바닥판, 그 사이의 벽과 창을 묶는다.
+-- 고정된 부재만 다음 층을 지탱한다. 떨어진 부재의 움직임은 Box2D가 맡는다.
+func index(blocks, spec, firstPostX)
+    let grid = {}
+    for _ = 0, spec.floors - 1 do
+        let row = {posts = {}, spans = {}}
+        for _ = 0, spec.bays do row.posts:push({}) end
+        for _ = 0, spec.bays - 1 do
+            row.spans:push({wall = {}, trim = {}, strain = 0})
+        end
+        grid:push(row)
+    end
+    for i = 0, len(blocks) - 1 do
+        let b = blocks[i]
+        if b.fixed then
+            let row = grid[b.story]
+            let x = (b.homeX - firstPostX) / spec.bayW
+            let span = row.spans[math.clamp(math.floor(x), 0, spec.bays - 1)]
+            if b.kind == 'slab' then
+                span.slab = b
+            elseif b.heavy or b.kind == 'turret' then
+                row.posts[math.floor(x + 0.5)]:push(b)  -- 생성 순서대로 아래, 위
+            elseif b.kind == 'fascia' or b.kind == 'glass' then
+                span.trim:push(b)
+            else
+                span.wall:push(b)
+            end
+        end
+    end
+    return grid
+end
+
+func _held(b)
+    return b.alive and b.fixed
+end
+
+func _drop(parts, side, release)
+    for i = 0, len(parts) - 1 do
+        if _held(parts[i]) then release(parts[i], side) end
+    end
+end
+
+-- 아래층부터 지지 경로를 추적한다. 양 끝을 잃으면 즉시 낙하하고,
+-- 한쪽만 잃으면 연결된 이웃 보, 윗층 수, 남은 단면에 따라 균열이 자란다.
+func step(grid, dt, release, crack)
+    -- 기둥과 연결된 바닥판만 남은 층으로 센다. 떨어진 잔해와 외장은 제외한다.
+    let standing = 0
+    for s = 0, len(grid) - 1 do
+        let row = grid[s]
+        let n = len(row.spans)
+        for p = 0, n do
+            let post = row.posts[p]
+            let foot = s == 0 or (p > 0 and _held(grid[s - 1].spans[p - 1].slab))
+                or (p < n and _held(grid[s - 1].spans[p].slab))
+            let side = if p < n / 2 then -1 else 1
+            if not foot and _held(post[0]) then release(post[0], side) end
+            if not _held(post[0]) and _held(post[1]) then release(post[1], side) end
+        end
+        for i = 0, n - 1 do
+            let span = row.spans[i]
+            let slab = span.slab
+            let left = _held(row.posts[i][1])
+            let right = _held(row.posts[i + 1][1])
+            let side = if left == right then 0 elseif not left then -1 else 1
+            if _held(slab) and not (left and right) then
+                if not left and not right then
+                    release(slab, 0)
+                else
+                    let j = i + side
+                    let bridge = j >= 0 and j < n and _held(row.spans[j].slab)
+                        and _held(row.posts[if side < 0 then j else j + 1][1])
+                    let load = (len(grid) - s) / len(grid)
+                    let reserve = slab.hp / slab.maxHp
+                    -- 이웃 보에 연결된 판은 단면의 절반까지 버틴다.
+                    if not bridge or reserve < 0.50 then
+                        span.strain = span.strain + dt * (0.45 + load * 0.69) / math.max(0.32, reserve)
+                        if span.strain >= 1 then
+                            release(slab, side)
+                        else
+                            let wear = if span.strain < 0.52 then 1 else 2
+                            crack(slab, wear)
+                            for panel in span.trim do
+                                if _held(panel) then crack(panel, wear) end
+                            end
+                        end
+                    end
+                end
+            end
+            if _held(slab) then standing = standing + 1 end
+            let floorGone = s > 0 and not _held(grid[s - 1].spans[i].slab)
+            if floorGone or not _held(slab) then _drop(span.trim, side, release) end
+            if floorGone or (not _held(slab) and not (left and right)) then _drop(span.wall, side, release) end
+        end
+    end
+    return standing
+end

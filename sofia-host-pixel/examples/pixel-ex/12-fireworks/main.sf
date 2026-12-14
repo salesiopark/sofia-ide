@@ -1,0 +1,323 @@
+-- 12-fireworks: shift(), 초당 변화량(setDx ...), Group, Timer만으로
+-- 수천 개의 객체를 끊임없이 생성·이동·회전·소멸시키는 대량 부하 예제 (객체별 update 메서드 없음)
+-- 조작: Z(a) 대형 불꽃 10연발, X(b) 중앙 링 shift 일시정지/재개, `(백틱) 객체 수/성능 표시, Esc 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+let PALETTES = {
+    {'#ff4d6d', '#ff8fa3', '#fff0f3', '#ffd166'},
+    {'#38bdf8', '#7dd3fc', '#e0f2fe', '#a78bfa'},
+    {'#4ade80', '#86efac', '#fef08a', '#ffffff'},
+    {'#fb923c', '#fde047', '#f43f5e', '#ffffff'},
+    {'#c084fc', '#e879f9', '#38bdf8', '#fdf4ff'},
+}
+
+let totalSpawned = 0
+let lastShownCount = -1
+let ringPaused = false
+let outerRing = nil
+let midRing = nil
+let innerRing = nil
+let hudGroup = nil
+let hudInfo = nil
+
+func pickColor(pal)
+    return pal[math.random(0, len(pal) - 1)]
+end
+
+func bumpCount(n)
+    totalSpawned += n
+end
+
+-- ---------------------------------------------------------------- 1. 배경 별빛 (d-특성 + removeAfter)
+
+func spawnStars()
+    for _ = 0, 23 do
+        let sz = math.random(1, 2)
+        let col = if sz == 2 then '#cbd5e1' else '#475569'
+        px.Rect(sz, sz, col)
+            .setX(math.random(4, WIDTH - 4))
+            .setY(-4)
+            .setAlpha(0.75)
+            .setDy(55 + sz * 40)
+            .setDrot(math.random(-150, 150))
+            .setDalpha(-0.24)
+            .removeAfter(3.0)
+    end
+    bumpCount(24)
+end
+
+-- ---------------------------------------------------------------- 2. 3중 회전 궤도 링 (Group + setDrot + 무한 shift)
+
+func buildOrbitalRings()
+    -- 외곽 링: 96개 도형
+    outerRing = px.Group().setX(WIDTH / 2).setY(HEIGHT / 2).setDrot(28)
+    let outerCount = 96
+    for i = 0, outerCount - 1 do
+        let ang = i * (360 / outerCount)
+        let rad = 128 + (i % 3) * 8
+        let dot = px.Rect(3, 3, if i % 2 == 0 then '#38bdf8' else '#a78bfa')
+        outerRing.add(dot)
+        dot.setX(math.cos(ang) * rad).setY(math.sin(ang) * rad)
+            .setAlpha(0.7)
+            .setDrot(140)
+            .shift({
+                {time = 0.8, alpha = 0.2, scaleX = 0.6, scaleY = 0.6},
+                {time = 0.8, alpha = 0.9, scaleX = 1.4, scaleY = 1.4},
+            }, math.HUGE)
+    end
+    outerRing.shift({
+        {time = 2.0, scaleX = 1.15, scaleY = 1.15},
+        {time = 2.0, scaleX = 0.85, scaleY = 0.85},
+    }, math.HUGE)
+
+    -- 중간 링: 64개 도형
+    midRing = px.Group().setX(WIDTH / 2).setY(HEIGHT / 2).setDrot(-42)
+    let midCount = 64
+    for i = 0, midCount - 1 do
+        let ang = i * (360 / midCount)
+        let rad = 88 + (i % 2) * 6
+        let dot = px.Rect(3, 3, if i % 2 == 0 then '#4ade80' else '#38bdf8')
+        midRing.add(dot)
+        dot.setX(math.cos(ang) * rad).setY(math.sin(ang) * rad)
+            .setAlpha(0.75)
+            .setDrot(-180)
+    end
+    midRing.shift({
+        {time = 1.8, x = WIDTH / 2 - 26, scaleX = 0.9, scaleY = 0.9},
+        {time = 1.8, x = WIDTH / 2 + 26, scaleX = 1.15, scaleY = 1.15},
+    }, math.HUGE)
+
+    -- 내곽 링: 40개 도형
+    innerRing = px.Group().setX(WIDTH / 2).setY(HEIGHT / 2).setDrot(68)
+    let innerCount = 40
+    for i = 0, innerCount - 1 do
+        let ang = i * (360 / innerCount)
+        let rad = 48 + (i % 2) * 5
+        let orb = px.Circle(2, if i % 2 == 0 then '#fde047' else '#fb7185')
+        innerRing.add(orb)
+        orb.setX(math.cos(ang) * rad).setY(math.sin(ang) * rad).setAlpha(0.85)
+    end
+    innerRing.shift({
+        {time = 1.4, y = HEIGHT / 2 - 22, scaleX = 0.8, scaleY = 0.8},
+        {time = 1.4, y = HEIGHT / 2 + 22, scaleX = 1.25, scaleY = 1.25},
+    }, math.HUGE)
+
+    bumpCount(outerCount + midCount + innerCount + 3)
+end
+
+-- ---------------------------------------------------------------- 3. 대형 불꽃놀이 폭발 그룹 (shift + d-특성 + Group 일괄 소멸)
+
+func explodeFirework(cx, cy, pal)
+    -- 1) 충격파 링
+    px.Circle(4, nil)
+        .setLineColor(pal[0])
+        .setLineWidth(1)
+        .setX(cx).setY(cy)
+        .setAlpha(0.9)
+        .shift({
+            time = 0.5,
+            scaleX = 7.0,
+            scaleY = 7.0,
+            alpha = 0,
+            onEnd = func(o) o.remove() end,
+        })
+
+    -- 2) 폭발 그룹: 회전 + 낙하 후 1.45초 뒤 자식째 일괄 소멸
+    let spin = if math.random(0, 1) == 0 then 70 else -70
+    let burst = px.Group()
+        .setX(cx).setY(cy)
+        .setDrot(spin)
+        .setDy(34)
+        .removeAfter(1.45)
+
+    -- 바깥 링 64개: 2단계 shift로 방사형 전개 후 소멸
+    let nOuter = 64
+    for i = 0, nOuter - 1 do
+        let ang = i * (360 / nOuter) + math.random(-4, 4)
+        let dist = math.random(36, 92)
+        let tx = math.cos(ang) * dist
+        let ty = math.sin(ang) * dist
+        let p = px.Rect(3, 3, pickColor(pal))
+        burst.add(p)
+        p.setDrot(math.random(-300, 300))
+            .shift({
+                {time = 0.45, x = tx, y = ty, scaleX = 1.25, scaleY = 1.25},
+                {time = 0.8, x = tx * 1.3, y = ty * 1.3 + 24, scaleX = 0.1, scaleY = 0.1, alpha = 0,
+                 onEnd = func(o) o.remove() end},
+            })
+    end
+
+    -- 안쪽 불티 48개: 순수 d-특성으로 확산하며 소멸
+    let nInner = 48
+    for _ = 0, nInner - 1 do
+        let ang = math.random(0, 359)
+        let spd = math.random(30, 130)
+        let sp = px.Circle(1, pickColor(pal))
+        burst.add(sp)
+        sp.setDx(math.cos(ang) * spd)
+            .setDy(math.sin(ang) * spd)
+            .setDalpha(-1.0)
+            .setDscaleX(-0.6)
+            .setDscaleY(-0.6)
+            .removeAfter(1.0)
+    end
+
+    bumpCount(nOuter + nInner + 2)
+end
+
+func launchRocket()
+    let sx = math.random(40, WIDTH - 40)
+    let tx = math.random(55, WIDTH - 55)
+    let ty = math.random(45, HEIGHT - 120)
+    let pal = PALETTES[math.random(0, len(PALETTES) - 1)]
+
+    let rocket = px.Circle(2, pal[0])
+        .setX(sx).setY(HEIGHT + 6)
+
+    -- 상승 중 로켓 꼬리 불티(3개씩 분출)
+    rocket.addTimer(0.035, func(n)
+        for _ = 0, 2 do
+            px.Rect(2, 2, pickColor(pal))
+                .setX(rocket.getX() + math.random(-4, 4))
+                .setY(rocket.getY() + 3)
+                .setDx(math.random(-28, 28))
+                .setDy(math.random(20, 70))
+                .setDalpha(-2.3)
+                .removeAfter(0.42)
+        end
+        bumpCount(3)
+    end, math.HUGE)
+
+    rocket.shift({
+        time = 0.5 + math.random(0, 20) * 0.01,
+        x = tx,
+        y = ty,
+        scaleX = 1.3,
+        scaleY = 1.3,
+        onEnd = func(o)
+            let ex = o.getX()
+            let ey = o.getY()
+            o.remove()
+            explodeFirework(ex, ey, pal)
+        end,
+    })
+
+    bumpCount(1)
+end
+
+-- ---------------------------------------------------------------- 4. 다단계 shift 비행 편대 (Group + addTimer 대량 잔상)
+
+func spawnCometSquad()
+    let fromLeft = math.random(0, 1) == 0
+    let y0 = math.random(45, HEIGHT - 65)
+    let y1 = math.random(45, HEIGHT - 65)
+    let y2 = math.random(45, HEIGHT - 65)
+    let xStart = if fromLeft then -24 else WIDTH + 24
+    let xMid1  = if fromLeft then WIDTH * 0.35 else WIDTH * 0.65
+    let xMid2  = if fromLeft then WIDTH * 0.70 else WIDTH * 0.30
+    let xEnd   = if fromLeft then WIDTH + 32 else -32
+    let pal = PALETTES[math.random(0, len(PALETTES) - 1)]
+
+    let squad = px.Group()
+        .setX(xStart).setY(y0)
+        .setDrot(if fromLeft then 200 else -200)
+
+    for i = 0, 11 do
+        let ang = i * 30
+        let rad = if i % 2 == 0 then 16 else 10
+        let wing = px.Rect(3, 3, pickColor(pal))
+        squad.add(wing)
+        wing.setX(math.cos(ang) * rad).setY(math.sin(ang) * rad)
+    end
+    let core = px.Circle(3, '#ffffff')
+    squad.add(core)
+
+    -- 비행 중 편대의 전역 좌표에 대량 잔상 분출 (7개씩)
+    squad.addTimer(0.04, func(n)
+        let pos = squad.getGlobalXY()
+        for _ = 0, 6 do
+            px.Rect(2, 2, pickColor(pal))
+                .setX(pos.x + math.random(-12, 12))
+                .setY(pos.y + math.random(-12, 12))
+                .setDx(math.random(-48, 48))
+                .setDy(math.random(-48, 48))
+                .setDrot(math.random(-240, 240))
+                .setDalpha(-1.5)
+                .setDscaleX(-0.9)
+                .setDscaleY(-0.9)
+                .removeAfter(0.65)
+        end
+        bumpCount(7)
+    end, math.HUGE)
+
+    squad.shift({
+        {time = 0.7, x = xMid1, y = y1, scaleX = 1.35, scaleY = 1.35},
+        {time = 0.7, x = xMid2, y = y2, scaleX = 0.8,  scaleY = 0.8},
+        {time = 0.7, x = xEnd,  y = y0, alpha = 0,
+         onEnd = func(o) o.remove() end},
+    })
+
+    bumpCount(14)
+end
+
+-- ---------------------------------------------------------------- 입력 및 초기화
+
+func update(dt)
+    if px.pressed('a') then
+        for _ = 0, 9 do
+            launchRocket()
+        end
+    end
+    if px.pressed('b') then
+        ringPaused = not ringPaused
+        if ringPaused then
+            outerRing.pauseShift()
+            midRing.pauseShift()
+            innerRing.pauseShift()
+        else
+            outerRing.resumeShift()
+            midRing.resumeShift()
+            innerRing.resumeShift()
+        end
+    end
+    -- HUD 텍스트는 프레임당 최대 1회만 갱신
+    if totalSpawned ~= lastShownCount then
+        lastShownCount = totalSpawned
+        hudInfo.setText('CREATED {totalSpawned}   Z:BURST  X:PAUSE  `:STATUS')
+        hudGroup.toFront()
+    end
+end
+
+func main()
+    -- 하단 안내 바 (좌상단 상태 표시와 겹치지 않게 아래에 배치)
+    hudGroup = px.Group().setX(0).setY(0)
+    let hudBg = px.Rect(WIDTH, 20, '#0f172a')
+    hudGroup.add(hudBg)
+    hudBg.setX(WIDTH / 2).setY(HEIGHT - 10).setAlpha(0.8)
+    hudInfo = px.Text('CREATED 0   Z:BURST  X:PAUSE  `:STATUS', '#e2e8f0')
+    hudGroup.add(hudInfo)
+    hudInfo.setX(WIDTH / 2).setY(HEIGHT - 10).setScaleX(1.5).setScaleY(1.5)
+
+    buildOrbitalRings()
+
+    -- 시작과 동시에 다수 발사
+    for _ = 0, 5 do
+        launchRocket()
+    end
+    spawnCometSquad()
+    spawnCometSquad()
+
+    -- 타이머들로 대량 객체 생성 (기존 대비 약 10배)
+    px.Timer(0.05, func(n) spawnStars() end, math.HUGE)
+    px.Timer(0.16, func(n)
+        launchRocket()
+        launchRocket()
+    end, math.HUGE)
+    px.Timer(0.5, func(n)
+        spawnCometSquad()
+        spawnCometSquad()
+    end, math.HUGE)
+
+    px.run(update)
+end

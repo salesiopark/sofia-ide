@@ -1,0 +1,866 @@
+-- 45-dungeon-lightmap: 1·2단계 광원 기능 통합 데모 (Group 격리 multiply 라이트맵 + add 방사형/스포트라이트 + DotMap setTintGradient)
+-- 조작:
+--   * 마우스 이동: 탐험가 손전등(다중 정지점 방사형 add 광원) 이동 -> 모든 도트 스프라이트·기둥·상자의 setTintGradient 음영이 실시간 반응!
+--   * 바닥 클릭: 새 등불 설치 (최대 12개, 현재 불꽃 색상으로 배치)  |  화로 클릭: 개별 화로 점화/소화
+--   * 1 / 2 / 3 또는 하단 칩: 보기 모드 전환 (1 최종합성 / 2 라이트맵 단독 검사 / 3 조명 끔)
+--   * ←·→ 또는 어둠 슬라이더: 던전 환경광 어둠 조절 (5% 칠흑 ~ 100% 밝음)
+--   * C: 손전등·설치 등불 색상 변경  |  S: 회전 스포트라이트 켜기/끄기  |  T: 도트 setTintGradient 음영 비교  |  R: 초기화
+
+import pixel as px
+import config (WIDTH, HEIGHT)
+import os
+
+const SCENE_H = 344
+const CX = WIDTH / 2
+const CY = SCENE_H / 2
+
+func withAlpha(col, a)
+    return px.tint(col, px.rgba(255, 255, 255, math.clamp(math.round(a), 0, 255)))
+end
+
+func gtext(s, col, sz)
+    return px.Text(s, col or 0xffffffff).setFont('galmuri', sz or 12)
+end
+
+-- 문자열 픽셀 아트 -> DotMap 변환 헬퍼
+func makeArt(lines, pal, scale)
+    let rows = {}
+    for line in lines do
+        let row = {}
+        for i = 0, len(line) - 1 do
+            let ch = line:slice(i, i + 1)
+            row:push(pal:get(ch))
+        end
+        rows:push(row)
+    end
+    return px.DotMap(rows).setScale(scale)
+end
+
+-- 5종 불꽃/광원 팔레트 (중심 백열 -> 중간 채도 -> 외곽 페이드) --------------------------------
+let LIGHT_COLORS = {
+    {name = '화염', core = 0xfff8dcff, mid = 0xffa63eff, outer = 0xe84810ff, chip = 0xffa63eff},
+    {name = '비전', core = 0xe8fcffff, mid = 0x38d9ffff, outer = 0x4f46e5ff, chip = 0x38d9ffff},
+    {name = '비취', core = 0xe8fff4ff, mid = 0x22ff99ff, outer = 0x059669ff, chip = 0x22ff99ff},
+    {name = '장미', core = 0xffe8f4ff, mid = 0xff4da6ff, outer = 0xbe123cff, chip = 0xff4da6ff},
+    {name = '백광', core = 0xffffffff, mid = 0xdbeafeff, outer = 0x60a5faff, chip = 0xe2e8f0ff},
+}
+
+-- 5스톱 비선형 역제곱 방사형 광원 정지점 생성 (중심은 강렬, 바깥은 부드럽고 길게 감쇠)
+func radialLightStops(lc, power)
+    let p = math.clamp(power, 0, 1.4)
+    return {
+        {0.00, withAlpha(lc.core,  255 * p)},
+        {0.18, withAlpha(lc.mid,   205 * p)},
+        {0.44, withAlpha(lc.mid,   102 * p)},
+        {0.74, withAlpha(lc.outer,  34 * p)},
+        {1.00, withAlpha(lc.outer,   0)},
+    }
+end
+
+-- 전역 상태 -----------------------------------------------------------------------------------
+let viewMode = 0            -- 0: 최종합성, 1: 라이트맵만, 2: 조명끔
+let ambientAmt = 0.17       -- 0.05 (칠흑) ~ 1.00 (완전 밝음)
+let colorIdx = 0            -- 0..4
+let spotOn = true
+let tintGradOn = true
+let elapsed = 0
+let cursorX = 210
+let cursorY = 190
+let mouseSeen = false
+let brazierClicked = false
+
+let setViewMode = nil
+let syncDock = nil
+let resetLights = nil
+let placeUserLight = nil
+
+-- =============================================================================================
+-- 1. 던전 장면 레이어 (worldGroup: 라이트맵 아래에 그려지는 픽셀 아트 던전)
+-- =============================================================================================
+let worldGroup = px.Group().setXY(0, 0)
+
+-- 1-1. 절차적 DotMap 석조 던전 바닥 + 중앙 붉은 양탄자 + 황금 마법진 타일 (160x86 @ scale 4 = 640x344)
+func buildFloor()
+    let fw = 160
+    let fh = 86
+    let rows = {}
+    for y = 0, fh - 1 do
+        let row = {}
+        for x = 0, fw - 1 do
+            let wall = x < 5 or x >= fw - 5 or y < 5 or y >= fh - 5
+            let dx = x - 80
+            let dy = y - 43
+            let dist = math.sqrt(dx * dx + dy * dy)
+            let col = 0x3b445cff
+            if wall then
+                -- 외곽 석재 성벽 블록
+                let mortar = (y % 4 == 0) or ((x + (y // 4) * 3) % 6 == 0)
+                col = if mortar then 0x202638ff elseif (x + y) % 3 == 0 then 0x454e68ff else 0x384158ff
+            elseif dist < 16.5 then
+                -- 중앙 제단 석판 원형 마법진
+                if dist > 15.0 or (dist > 10.2 and dist < 11.4) then
+                    col = 0x8ea6d4ff
+                elseif (x + y) % 2 == 0 then
+                    col = 0x465274ff
+                else
+                    col = 0x3b4666ff
+                end
+            elseif math.abs(x - 80) <= 10 or math.abs(y - 43) <= 8 then
+                -- 십자 붉은 왕실 양탄자 + 금색 테두리
+                let border = (math.abs(x - 80) == 10 and math.abs(y - 43) > 8)
+                    or (math.abs(y - 43) == 8 and math.abs(x - 80) > 10)
+                    or (math.abs(x - 80) == 8 and math.abs(y - 43) > 6)
+                    or (math.abs(y - 43) == 6 and math.abs(x - 80) > 8)
+                if border then
+                    col = 0xd9a84eff
+                elseif (x + y) % 4 == 0 then
+                    col = 0x8f243cff
+                else
+                    col = 0x7a1c34ff
+                end
+            else
+                -- 이끼 낀 석재 타일 바닥
+                let bx = x // 8
+                let by = y // 8
+                let seam = (x % 8 == 0) or (y % 8 == 0)
+                let h = (bx * 37 + by * 73) % 11
+                if seam then
+                    col = 0x262d42ff
+                elseif h == 0 then
+                    col = 0x3f5452ff     -- 은은한 이끼 석판
+                elseif h < 4 then
+                    col = 0x4b5572ff
+                elseif h < 8 then
+                    col = 0x434c68ff
+                else
+                    col = 0x525d7aff
+                end
+            end
+            row:push(col)
+        end
+        rows:push(row)
+    end
+    let dm = px.DotMap(rows).setScale(4).setAnchor(0, 0)
+    worldGroup.add(dm)
+    dm.setXY(0, 0)
+    return dm
+end
+buildFloor()
+
+-- 1-2. 도트 아트 스프라이트 정의 (모두 setTintGradient로 실시간 광원 방향 음영이 걸림!)
+let shadedProps = {}
+
+let PILLAR_ART = {
+    ' .OOOOOO. ',
+    '.OLLLLLLO.',
+    'OLLLLLLLLO',
+    ' .SMMMMS. ',
+    ' .SMLLMS. ',
+    ' .SMLLMS. ',
+    ' .SMLLMS. ',
+    ' .SMLLMS. ',
+    ' .SMLLMS. ',
+    ' .SMLLMS. ',
+    ' .SMLLMS. ',
+    'OLLLLLLLLO',
+    '.OSMMMMOS.',
+    ' .OOOOOO. ',
+}
+let PILLAR_PAL = {
+    O = 0x48526eff, S = 0x626e8eff, M = 0x8a97b8ff, L = 0xb8c5e2ff,
+}
+
+let KNIGHT_ART = {
+    '   RRRR   ',
+    '  .SSSS.  ',
+    ' .SLLLLS. ',
+    ' .SDDDDS. ',
+    '  .SSSS.  ',
+    ' .BSSSSBG ',
+    '.BBLLLLBGG',
+    '.BBSLLSBB ',
+    ' .BSSSSB. ',
+    '  .DDDD.  ',
+    '  .S..S.  ',
+    '  .O..O.  ',
+}
+let KNIGHT_PAL = {
+    R = 0xf43f5eff, S = 0x8fa0c0ff, L = 0xdbeafeff, D = 0x303a54ff,
+    B = 0x3b68c4ff, G = 0xf5c84cff, O = 0x475569ff,
+}
+
+let CHEST_ART = {
+    '  GGGGGGGG  ',
+    ' GWWWWWWWWG ',
+    'GWWGGGGGGWWG',
+    'GWWWWWWWWWWG',
+    'GGGGYGGYGGGG',
+    'GWWWRYYRWWWG',
+    'GWWWWWWWWWWG',
+    'GWWGGGGGGWWG',
+    ' GWWWWWWWWG ',
+    '  GGGGGGGG  ',
+}
+let CHEST_PAL = {
+    G = 0xf5c84cff, W = 0x9c5a2eff, Y = 0xfff099ff, R = 0xff3b5cff,
+}
+
+let SHELF_ART = {
+    'WWWWWWWWWWWW',
+    'W.CC.GG.RR.W',
+    'W.CC.GG.RR.W',
+    'WWWWWWWWWWWW',
+    'W.BB.PP.YY.W',
+    'W.BB.PP.YY.W',
+    'WWWWWWWWWWWW',
+    'W.CC.RR.GG.W',
+    'W.CC.RR.GG.W',
+    'WWWWWWWWWWWW',
+    'WW........WW',
+    'WW........WW',
+}
+let SHELF_PAL = {
+    W = 0x8a5430ff, C = 0x38e8ffff, G = 0x34f598ff, R = 0xff4d6dff,
+    B = 0x60a5faff, P = 0xc084fcff, Y = 0xfde047ff,
+}
+
+let STATUE_ART = {
+    '   .LL.   ',
+    '  .LLLL.  ',
+    '  .LSSL.  ',
+    ' .LLLLLL. ',
+    '.LLSSSSLL.',
+    '.L.LLLL.L.',
+    ' .L.LL.L. ',
+    '  .LLLL.  ',
+    '  .LSSL.  ',
+    ' .SSSSSS. ',
+    '.SSSSSSSS.',
+    'OOOOOOOOOO',
+}
+let STATUE_PAL = {
+    L = 0xcbd8f4ff, S = 0x8b99bcff, O = 0x566280ff,
+}
+
+let BRAZIER_ART = {
+    '  ......  ',
+    ' .OOOOOO. ',
+    'OOMMMMMMOO',
+    'OOGGGGGGOO',
+    ' .OOOOOO. ',
+    '  .OOOO.  ',
+    '  .O..O.  ',
+    ' .O....O. ',
+    ' O......O ',
+}
+let BRAZIER_PAL = {
+    O = 0x525d78ff, M = 0x7e8ba8ff, G = 0xe89640ff,
+}
+
+let LANTERN_ART = {
+    '  GGG  ',
+    ' GYYYG ',
+    'GYWWWYG',
+    'GYWWWYG',
+    ' GYYYG ',
+    '  GGG  ',
+    ' GGGGG ',
+}
+let LANTERN_PAL = {
+    G = 0xd4a44cff, Y = 0xffe488ff, W = 0xffffffff,
+}
+
+-- 석조 기둥 6개 (양쪽 회랑)
+let pillarPos = {
+    {x = 152, y = 84},  {x = 320, y = 66},  {x = 488, y = 84},
+    {x = 152, y = 258}, {x = 320, y = 278}, {x = 488, y = 258},
+}
+for pp in pillarPos do
+    let p = makeArt(PILLAR_ART, PILLAR_PAL, 3)
+    worldGroup.add(p)
+    p.setXY(pp.x, pp.y)
+    shadedProps:push({obj = p, x = pp.x, y = pp.y, dynamic = false})
+end
+
+-- 동쪽 보물상자, 서쪽 연금술 선반, 좌우 기사 석상 2기
+let chest = makeArt(CHEST_ART, CHEST_PAL, 3)
+let shelf1 = makeArt(SHELF_ART, SHELF_PAL, 3)
+let shelf2 = makeArt(SHELF_ART, SHELF_PAL, 3)
+let statue1 = makeArt(STATUE_ART, STATUE_PAL, 3)
+let statue2 = makeArt(STATUE_ART, STATUE_PAL, 3)
+worldGroup.add(chest, shelf1, shelf2, statue1, statue2)
+chest.setXY(562, 172)
+shelf1.setXY(78, 128)
+shelf2.setXY(78, 216)
+statue1.setXY(240, 114)
+statue2.setXY(400, 114)
+shadedProps:push({obj = chest, x = 562, y = 172, dynamic = false})
+shadedProps:push({obj = shelf1, x = 78, y = 128, dynamic = false})
+shadedProps:push({obj = shelf2, x = 78, y = 216, dynamic = false})
+shadedProps:push({obj = statue1, x = 240, y = 114, dynamic = false})
+shadedProps:push({obj = statue2, x = 400, y = 114, dynamic = false})
+
+-- 중앙 비전 제단 받침 + 회전 크리스탈
+let altarBase = px.Polygon(26, 8)
+    .setGradient(0x8899c0ff, 0x3b4462ff, 90)
+    .setLineColor(0xb8c8f0ff).setLineWidth(2)
+worldGroup.add(altarBase)
+altarBase.setXY(CX, CY)
+let altarGem = px.Shape({{0, -14}, {10, 0}, {0, 14}, {-10, 0}})
+    .setRadialGradient({{0, 0xffffffff}, {0.5, 0x38f9ffff}, {1, 0x4f46e5ff}}, -2, -3, 14)
+    .setLineColor(0xe0fcffff).setLineWidth(1)
+worldGroup.add(altarGem)
+altarGem.setXY(CX, CY - 4)
+altarGem.wave({time = 1.6, y = -5}, px.INF)
+
+-- 순찰하는 픽셀 아트 탐험가 기사 (DotMap + 실시간 setTintGradient!)
+let hero = makeArt(KNIGHT_ART, KNIGHT_PAL, 3)
+worldGroup.add(hero)
+hero.setXY(230, 210)
+shadedProps:push({obj = hero, x = 230, y = 210, dynamic = true})
+
+-- 사용자가 설치한 등불의 물리 오브젝트를 담는 그룹 (라이트맵 아래)
+let placedPropGroup = px.Group()
+worldGroup.add(placedPropGroup)
+
+-- 4개의 클릭 가능한 화로 (onTap으로 개별 점화/소화!)
+let braziers = {}
+let brazierPos = {
+    {x = 92,  y = 66},
+    {x = 548, y = 66},
+    {x = 92,  y = 278},
+    {x = 548, y = 278},
+}
+
+-- =============================================================================================
+-- 2. Stage 2 격리 2D 멀티라이트 라이트맵 (lightmap = px.Group().setBlend('multiply'))
+--    내부에 어두운 환경광 Rect + 다수의 'add' 방사형 광원 + 'add' 회전 원뿔 스포트라이트!
+-- =============================================================================================
+let lightmap = px.Group().setXY(0, 0).setBlend('multiply')
+
+-- 2-1. 던전 어둠 환경광 바탕
+let lmAmbient = px.Rect(WIDTH, SCENE_H, 0x242c48ff).setAnchor(0, 0)
+lightmap.add(lmAmbient)
+lmAmbient.setXY(0, 0)
+
+-- 2-2. 중앙 비전 크리스탈 광원 (쿨 시안-인디고)
+let lmAltar = px.Circle(130).setBlend('add')
+lightmap.add(lmAltar)
+lmAltar.setXY(CX, CY)
+
+-- 2-3. 회전 원뿔 스포트라이트 (Shape 삼각 부채꼴 + 꼭짓점 기준 setRadialGradient + add 블렌드!)
+let spotCone = px.Shape({{0, -90}, {108, 90}, {-108, 90}}).setAnchor(0.5, 0).setBlend('add')
+lightmap.add(spotCone)
+spotCone.setXY(CX, CY)
+
+-- 2-4. 2마리 요정 빛 (비취 & 장미)
+let wispLightA = px.Circle(78).setBlend('add')
+let wispLightB = px.Circle(78).setBlend('add')
+lightmap.add(wispLightA, wispLightB)
+
+-- 2-5. 화로 4개의 광원 + 클릭 가능한 화로 도트 오브젝트 등록
+class BrazierBtn(px.Circle)
+    let idx = 0
+    func init(i, bx, by)
+        self.idx = i
+        super.init(18, 0x00000001)
+        self.setXY(bx, by)
+    end
+    func onTap(e)
+        brazierClicked = true
+        let br = braziers[self.idx]
+        br.on = not br.on
+        if br.on then
+            br.lm.show()
+            br.bloom.show()
+            br.flame.show()
+        else
+            br.lm.hide()
+            br.bloom.hide()
+            br.flame.hide()
+        end
+    end
+end
+
+-- 2-6. 사용자 배치 등불 광원 전용 하위 그룹
+let placedLightGroup = px.Group()
+lightmap.add(placedLightGroup)
+
+-- 2-7. 탐험가 커서 손전등 광원
+let lmCursor = px.Circle(142).setBlend('add')
+lightmap.add(lmCursor)
+
+-- =============================================================================================
+-- 3. 라이트맵 위 가산(add) / 스크린(screen) 블룸 레이어 (어둠 속에서도 발광 코어가 선명!)
+-- =============================================================================================
+let bloomGroup = px.Group().setXY(0, 0)
+
+-- 제단 회전 마법진 (screen 블렌드)
+let runeRing = px.Circle(40, nil).setLineColor(0x38f9ff88).setLineWidth(2).setBlend('screen')
+let altarGlow = px.Circle(34).setBlend('add')
+bloomGroup.add(runeRing, altarGlow)
+runeRing.setXY(CX, CY)
+altarGlow.setXY(CX, CY)
+
+-- 요정 발광 코어 2개
+let wispCoreA = px.Circle(14).setBlend('add')
+    .setRadialGradient({{0, 0xffffffff}, {0.35, 0x22ff99cc}, {1, 0x05966900}})
+let wispCoreB = px.Circle(14).setBlend('add')
+    .setRadialGradient({{0, 0xffffffff}, {0.35, 0xff4da6cc}, {1, 0xbe123c00}})
+bloomGroup.add(wispCoreA, wispCoreB)
+
+-- 사용자 배치 등불 블룸 그룹
+let placedBloomGroup = px.Group()
+bloomGroup.add(placedBloomGroup)
+
+-- 화로 4개 생성 (world 도트 + lightmap 광원 + bloom 불꽃 + 클릭 히트영역)
+for i = 0, len(brazierPos) - 1 do
+    let bp = brazierPos[i]
+    let dm = makeArt(BRAZIER_ART, BRAZIER_PAL, 3)
+    worldGroup.add(dm)
+    dm.setXY(bp.x, bp.y)
+    shadedProps:push({obj = dm, x = bp.x, y = bp.y, dynamic = false})
+
+    let lm = px.Circle(118).setBlend('add')
+    lightmap.add(lm)
+    lm.setXY(bp.x, bp.y - 4)
+
+    let bl = px.Circle(28).setBlend('add')
+    let fl = px.Star(8).setSpikes(5).setRatio(0.42).setBlend('add')
+        .setRadialGradient({{0, 0xffffffff}, {0.5, 0xffcc44dd}, {1, 0xff440000}})
+    bloomGroup.add(bl, fl)
+    bl.setXY(bp.x, bp.y - 6)
+    fl.setXY(bp.x, bp.y - 6)
+
+    BrazierBtn(i, bp.x, bp.y)
+    braziers:push({x = bp.x, y = bp.y, on = true, lm = lm, bloom = bl, flame = fl, phase = i * 95})
+end
+
+-- 커서 손전등 발광 코어
+let cursorCore = px.Circle(18).setBlend('add')
+bloomGroup.add(cursorCore)
+
+-- 떠오르는 작은 불티 16개 (add 블렌드)
+let embers = {}
+math.randomSeed(450)
+for i = 0, 15 do
+    let em = px.Circle(2, 0xffd070cc).setBlend('add')
+    bloomGroup.add(em)
+    let bi = i % 4
+    let bp = brazierPos[bi]
+    let ex = bp.x + math.random(-6, 6)
+    let ey = bp.y - 6 - math.random(0, 32)
+    em.setXY(ex, ey)
+    embers:push({obj = em, bi = bi, x = ex, y = ey, vy = 16 + math.random(0, 18), phase = math.random(0, 360)})
+end
+
+-- 사용자 설치 등불 관리 (최대 12개)
+const MAX_PLACED = 12
+let placedLights = {}
+
+placeUserLight = func(x, y)
+    let lc = LIGHT_COLORS[colorIdx]
+    if len(placedLights) >= MAX_PLACED then
+        let old = placedLights[0]
+        old.prop.remove()
+        old.lm.remove()
+        old.bloom.remove()
+        let next = {}
+        for i = 1, len(placedLights) - 1 do next:push(placedLights[i]) end
+        placedLights = next
+    end
+    let prop = makeArt(LANTERN_ART, LANTERN_PAL, 2)
+    placedPropGroup.add(prop)
+    prop.setXY(x, y)
+    let lm = px.Circle(112).setBlend('add')
+    placedLightGroup.add(lm)
+    lm.setXY(x, y)
+    let bloom = px.Circle(20).setBlend('add')
+    placedBloomGroup.add(bloom)
+    bloom.setXY(x, y)
+    bloom.flash(0xffffffff, 0.12)
+    placedLights:push({x = x, y = y, prop = prop, lm = lm, bloom = bloom, lc = lc, phase = elapsed * 130 + x})
+end
+
+-- =============================================================================================
+-- 4. 상단 HUD (Text.setRadialGradient + 실시간 광원 수 & FPS)
+-- =============================================================================================
+let titleText = gtext('어둠 속 등불 던전', 0xffffffff, 24).setAnchor(0, 0).setXY(14, 10).setLayer('ui')
+titleText.setRadialGradient({{0, 0xfff8dcff}, {0.55, 0xffb84dff}, {1, 0x60a5faff}}, -20, 0, 130)
+px.Text('2D ISOLATED LIGHTMAP + TINT GRADIENT', 0x94a3b8ff).setAnchor(0, 0).setXY(15, 38).setLayer('ui')
+
+let hudPill = px.RoundRect(198, 22).setCornerRadius(5)
+    .setGradient(0x090f22e4, 0x121d3ce4, 90)
+    .setLineColor(0x3b5288bb).setLineWidth(1)
+    .setAnchor(1, 0).setXY(WIDTH - 10, 10).setLayer('ui')
+let lightCountText = gtext('광원 9개', 0xfde047ff, 12).setAnchor(0, 0.5).setXY(WIDTH - 198, 21).setLayer('ui')
+let fpsText = gtext('60.0 FPS', 0x4ade80ff, 12).setAnchor(1, 0.5).setXY(WIDTH - 18, 21).setLayer('ui')
+
+-- =============================================================================================
+-- 5. 하단 인터랙티브 조명 검사 도크 (y = 344..400, 56px, ui 층)
+-- =============================================================================================
+px.Rect(WIDTH, HEIGHT - SCENE_H).setGradient(0x090f22f2, 0x040712ff, 90)
+    .setAnchor(0, 0).setXY(0, SCENE_H).setLayer('ui')
+let dockTrim = px.Rect(WIDTH, 2).setGradient({{0, 0xffa63eff}, {0.5, 0x38d9ffff}, {1, 0xff4da6ff}}, 0)
+    .setAnchor(0, 0).setXY(0, SCENE_H).setLayer('ui')
+
+-- Row 1 (y = 358): 보기 모드 3칩 + 어둠 슬라이더 + 불꽃 색상 버튼
+const R1_Y = 358
+let modeNames = {'1 최종합성', '2 라이트맵', '3 조명 끔'}
+let modeBtns = {}
+
+class ModeChip(px.RoundRect)
+    let idx = 0
+    let lbl = nil
+    func init(i, x)
+        self.idx = i
+        super.init(74, 18)
+        self.setCornerRadius(4).setLineWidth(1).setXY(x, R1_Y).setLayer('ui')
+        self.lbl = gtext(modeNames[i], 0xffffffff, 12).setXY(x, R1_Y).setLayer('ui')
+    end
+    func sync()
+        if self.idx == viewMode then
+            self.setGradient(0x38bdf8ff, 0x1d4ed8ff, 90).setLineColor(0xffffffff)
+            self.lbl.setColor(0xffffffff)
+        else
+            self.setGradient(0x1e293bff, 0x0f172aff, 90).setLineColor(0x3b4d78ff)
+            self.lbl.setColor(0xcbd5f0ff)
+        end
+    end
+    func onTap(e)
+        self.flash(0xffffffff, 0.10)
+        setViewMode(self.idx)
+    end
+end
+for i = 0, 2 do
+    modeBtns:push(ModeChip(i, 49 + i * 78))
+end
+
+-- 어둠(환경광) 슬라이더
+const SL_X0 = 304
+const SL_W = 166
+gtext('밝기', 0x94a3b8ff, 12).setAnchor(0, 0.5).setXY(268, R1_Y).setLayer('ui')
+px.Rect(SL_W + 4, 10, 0x050814ff).setLineColor(0x3b4d78ff).setAnchor(0, 0.5).setXY(SL_X0 - 2, R1_Y).setLayer('ui')
+px.Rect(SL_W, 6).setGradient({{0, 0x0b1024ff}, {0.45, 0x3b4e82ff}, {1, 0xe2e8f0ff}}, 0)
+    .setAnchor(0, 0.5).setXY(SL_X0, R1_Y).setLayer('ui')
+let ambThumb = px.Circle(5).setRadialGradient(0xffffffff, 0x60a5faff).setLineColor(0x050814ff).setLineWidth(1)
+    .setXY(SL_X0 + ambientAmt * SL_W, R1_Y).setLayer('ui')
+let ambPctText = px.Text('17%', 0xe2e8f0ff).setAnchor(0, 0.5).setXY(478, R1_Y).setLayer('ui')
+
+class AmbTrack(px.Rect)
+    func init()
+        super.init(SL_W + 14, 20, 0x00000001)
+        self.setXY(SL_X0 + SL_W / 2, R1_Y).setLayer('ui')
+    end
+    func onTouch(e)
+        if e.phase == 'begin' or e.phase == 'move' then
+            ambientAmt = math.clamp((e.x - SL_X0) / SL_W, 0.05, 1.0)
+        end
+    end
+end
+AmbTrack()
+
+-- Row 2 (y = 384): 불꽃 색 / 스포트라이트 / 도트음영 / 초기화 버튼 + 안내
+const R2_Y = 384
+class LabBtn(px.RoundRect)
+    let act = ''
+    let lbl = nil
+    func init(act, text, w, x, y)
+        self.act = act
+        super.init(w, 19)
+        self.setCornerRadius(4).setLineWidth(1).setXY(x, y).setLayer('ui')
+        self.lbl = gtext(text, 0xffffffff, 12).setXY(x, y).setLayer('ui')
+    end
+    func onTap(e)
+        self.flash(0xffffffff, 0.10)
+        if self.act == 'color' then
+            colorIdx = (colorIdx + 1) % len(LIGHT_COLORS)
+            syncDock()
+        elseif self.act == 'spot' then
+            spotOn = not spotOn
+            if spotOn then spotCone.show() else spotCone.hide() end
+            syncDock()
+        elseif self.act == 'tintg' then
+            tintGradOn = not tintGradOn
+            if not tintGradOn then
+                for sp in shadedProps do sp.obj.setTintGradient(nil) end
+            end
+            syncDock()
+        elseif self.act == 'reset' then
+            resetLights()
+        end
+    end
+end
+
+let colorBtn = LabBtn('color', '불꽃:화염', 84, 580, R1_Y)
+let spotBtn  = LabBtn('spot',  '스포트 켬', 74, 49,  R2_Y)
+let tintBtn  = LabBtn('tintg', '도트음영 켬', 82, 131, R2_Y)
+let resetBtn = LabBtn('reset', '초기화', 54, 203, R2_Y)
+
+gtext('바닥 클릭: 등불 놓기 · 화로 클릭: 불 끄기 · 마우스: 손전등', 0x8ea2ccff, 12)
+    .setAnchor(0, 0.5).setXY(242, R2_Y).setLayer('ui')
+
+-- =============================================================================================
+-- 6. 상태 전환 핸들러
+-- =============================================================================================
+setViewMode = func(m)
+    viewMode = m
+    if viewMode == 0 then
+        worldGroup.show()
+        lightmap.show()
+        lightmap.setBlend('multiply')
+        bloomGroup.show()
+    elseif viewMode == 1 then
+        -- 라이트맵 버퍼 단독 검사!
+        worldGroup.hide()
+        lightmap.show()
+        lightmap.setBlend('normal')
+        bloomGroup.hide()
+    else
+        -- 조명 없이 원본 도트 + setTintGradient만 검사!
+        worldGroup.show()
+        lightmap.hide()
+        bloomGroup.hide()
+    end
+    syncDock()
+end
+
+resetLights = func()
+    for pl in placedLights do
+        pl.prop.remove()
+        pl.lm.remove()
+        pl.bloom.remove()
+    end
+    placedLights = {}
+    for br in braziers do
+        br.on = true
+        br.lm.show()
+        br.bloom.show()
+        br.flame.show()
+    end
+    ambientAmt = 0.17
+    spotOn = true
+    spotCone.show()
+    tintGradOn = true
+    setViewMode(0)
+end
+
+syncDock = func()
+    for mb in modeBtns do mb.sync() end
+    let lc = LIGHT_COLORS[colorIdx]
+    colorBtn.setGradient(px.tint(lc.chip, 0x909090ff), px.tint(lc.outer, 0x606060ff), 0)
+        .setLineColor(lc.chip)
+    colorBtn.lbl.setText('불꽃:{lc.name}')
+    if spotOn then
+        spotBtn.setGradient(0x0f766eff, 0x115e59ff, 90).setLineColor(0x5eead4ff)
+        spotBtn.lbl.setText('스포트 켬')
+    else
+        spotBtn.setGradient(0x1e293bff, 0x0f172aff, 90).setLineColor(0x475569ff)
+        spotBtn.lbl.setText('스포트 끔')
+    end
+    if tintGradOn then
+        tintBtn.setGradient(0x6d28d9ff, 0x4c1d95ff, 90).setLineColor(0xc4b5fdff)
+        tintBtn.lbl.setText('도트음영 켬')
+    else
+        tintBtn.setGradient(0x1e293bff, 0x0f172aff, 90).setLineColor(0x475569ff)
+        tintBtn.lbl.setText('도트음영 끔')
+    end
+    resetBtn.setGradient(0x334155ff, 0x1e293bff, 90).setLineColor(0x64748bff)
+end
+
+syncDock()
+
+-- =============================================================================================
+-- 7. 메인 루프: 다중 광원 갱신 + 도트 스프라이트 setTintGradient 방향성 음영 + 불티 애니메이션
+-- =============================================================================================
+let fpsFrames = 0
+let fpsLast = os.monotonic()
+
+px.run(func(dt)
+    elapsed += dt
+
+    -- 1) 실시간 FPS
+    fpsFrames += 1
+    let now = os.monotonic()
+    let span = now - fpsLast
+    if span >= 0.25 then
+        let fps = fpsFrames / span
+        fpsText.setText('%.1f FPS':format(fps))
+        if fps >= 55 then fpsText.setGradient(0x4ade80ff, 0x38bdf8ff, 0)
+        elseif fps >= 35 then fpsText.setGradient(0xfde047ff, 0xfb923cff, 0)
+        else fpsText.setGradient(0xfb7185ff, 0xf97316ff, 0)
+        end
+        fpsFrames = 0
+        fpsLast = now
+    end
+
+    -- 2) 입력 처리
+    if px.keyPressed('1') then setViewMode(0)
+    elseif px.keyPressed('2') then setViewMode(1)
+    elseif px.keyPressed('3') then setViewMode(2)
+    end
+    if px.keyPressed('c') then
+        colorIdx = (colorIdx + 1) % len(LIGHT_COLORS)
+        syncDock()
+    end
+    if px.keyPressed('s') then
+        spotOn = not spotOn
+        if spotOn then spotCone.show() else spotCone.hide() end
+        syncDock()
+    end
+    if px.keyPressed('t') then
+        tintGradOn = not tintGradOn
+        if not tintGradOn then
+            for sp in shadedProps do sp.obj.setTintGradient(nil) end
+        end
+        syncDock()
+    end
+    if px.keyPressed('r') then resetLights() end
+
+    if px.keyDown('left') then ambientAmt = math.clamp(ambientAmt - dt * 0.45, 0.05, 1.0) end
+    if px.keyDown('right') then ambientAmt = math.clamp(ambientAmt + dt * 0.45, 0.05, 1.0) end
+
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if mx >= 0 and my >= 0 and my < SCENE_H then
+        mouseSeen = true
+        cursorX += (mx - cursorX) * math.min(1, dt * 20)
+        cursorY += (my - cursorY) * math.min(1, dt * 20)
+        if px.mousePressed('left') and not brazierClicked and mx > 24 and mx < WIDTH - 24 and my > 24 and my < SCENE_H - 24 then
+            placeUserLight(mx, my)
+        end
+    elseif not mouseSeen then
+        -- 마우스 이동 전에는 탐험가 손전등이 던전 회랑을 천천히 순회
+        cursorX = CX + math.cos(elapsed * 40) * 175
+        cursorY = CY + math.sin(elapsed * 58) * 86
+    end
+    brazierClicked = false
+
+    -- 3) 탐험가 기사 순찰 이동
+    let hx = CX + math.cos(elapsed * 26 + 90) * 104
+    let hy = CY + math.sin(elapsed * 26 + 90) * 56
+    let hvx = -math.sin(elapsed * 26 + 90)
+    hero.setXY(hx, hy).setScaleX(if hvx < 0 then -3 else 3)
+
+    -- 4) 라이트맵 환경광 갱신 (차가운 남청색 밤 그림자 -> 밝음)
+    let ar = math.round(14 + (255 - 14) * ambientAmt)
+    let ag = math.round(18 + (255 - 18) * ambientAmt)
+    let ab = math.round(36 + (255 - 36) * ambientAmt)
+    lmAmbient.setColor(px.rgb(ar, ag, ab))
+
+    -- 5) 커서 손전등 (5스톱 비선형 방사형 + 미세한 촛불 흔들림)
+    let lc = LIGHT_COLORS[colorIdx]
+    let cFlick = 0.94 + 0.06 * math.sin(elapsed * 420) + 0.03 * math.cos(elapsed * 690)
+    lmCursor.setXY(cursorX, cursorY).setRadialGradient(radialLightStops(lc, cFlick))
+    cursorCore.setXY(cursorX, cursorY).setRadialGradient({
+        {0,    withAlpha(lc.core, 220)},
+        {0.35, withAlpha(lc.mid,  125)},
+        {1,    withAlpha(lc.outer, 0)},
+    })
+
+    -- 6) 중앙 비전 제단 광원 & 회전 원뿔 스포트라이트
+    let aPulse = 0.86 + 0.14 * math.sin(elapsed * 125)
+    let arcane = LIGHT_COLORS[1]
+    lmAltar.setRadialGradient(radialLightStops(arcane, aPulse))
+    altarGlow.setRadialGradient({
+        {0,    withAlpha(arcane.core, 165 * aPulse)},
+        {0.40, withAlpha(arcane.mid,   78 * aPulse)},
+        {1,    withAlpha(arcane.outer,  0)},
+    })
+    runeRing.setRot((elapsed * 32) % 360)
+
+    if spotOn then
+        let spAng = (elapsed * 38) % 360
+        spotCone.setRot(spAng).setRadialGradient({
+            {0.00, 0xe8fcffd8},
+            {0.35, 0x38d9ff88},
+            {0.72, 0x4f46e532},
+            {1.00, 0x4f46e500},
+        }, 0, -90, 185)
+    end
+
+    -- 7) 요정 빛 2마리 궤도
+    let waX = CX + math.cos(elapsed * 64) * 215
+    let waY = CY + math.sin(elapsed * 96) * 98
+    let wbX = CX + math.cos(-elapsed * 52 + 180) * 195
+    let wbY = CY + math.sin(elapsed * 78 + 60) * 106
+    wispLightA.setXY(waX, waY).setRadialGradient(radialLightStops(LIGHT_COLORS[2], 0.88))
+    wispLightB.setXY(wbX, wbY).setRadialGradient(radialLightStops(LIGHT_COLORS[3], 0.88))
+    wispCoreA.setXY(waX, waY)
+    wispCoreB.setXY(wbX, wbY)
+
+    -- 8) 화로 4개 불꽃 흔들림
+    let activeCount = 4 + len(placedLights) + (if spotOn then 1 else 0)   -- 커서+제단+요정2 + 배치 + 스포트
+    let fire = LIGHT_COLORS[0]
+    for br in braziers do
+        if br.on then
+            activeCount += 1
+            let flk = 0.88 + 0.12 * math.sin(elapsed * 380 + br.phase) + 0.05 * math.cos(elapsed * 610 + br.phase * 1.7)
+            br.lm.setRadialGradient(radialLightStops(fire, flk))
+            br.bloom.setRadialGradient({
+                {0,    withAlpha(fire.core, 175 * flk)},
+                {0.38, withAlpha(fire.mid,   84 * flk)},
+                {1,    withAlpha(fire.outer,  0)},
+            })
+            br.flame.setRot((elapsed * 90 + br.phase) % 360).setScale(0.85 + 0.25 * flk)
+        end
+    end
+
+    -- 9) 사용자 배치 등불 흔들림
+    for pl in placedLights do
+        let flk = 0.90 + 0.10 * math.sin(elapsed * 340 + pl.phase)
+        pl.lm.setRadialGradient(radialLightStops(pl.lc, flk))
+        pl.bloom.setRadialGradient({
+            {0,    withAlpha(pl.lc.core, 175 * flk)},
+            {0.40, withAlpha(pl.lc.mid,   88 * flk)},
+            {1,    withAlpha(pl.lc.outer,  0)},
+        })
+    end
+
+    -- 10) 떠오르는 불티
+    for em in embers do
+        let br = braziers[em.bi]
+        if not br.on then
+            em.obj.hide()
+        else
+            em.obj.show()
+            em.y -= em.vy * dt
+            let lift = (br.y - 6) - em.y
+            if lift > 38 then
+                em.y = br.y - 6
+                em.x = br.x + math.random(-6, 6)
+                lift = 0
+            end
+            let a = math.round(210 * (1.0 - lift / 38.0))
+            em.obj.setXY(em.x + math.sin(elapsed * 240 + em.phase) * 3, em.y)
+                .setTint(px.rgba(255, 220, 140, a))
+        end
+    end
+
+    -- 11) Stage 2 핵심: 모든 픽셀 아트 DotMap(기둥·석상·보물상자·선반·탐험가·화로)에 실시간 setTintGradient!
+    if tintGradOn then
+        for sp in shadedProps do
+            let sx = if sp.dynamic then hero.getX() else sp.x
+            let sy = if sp.dynamic then hero.getY() else sp.y
+            -- 커서 손전등 기준 방향성 음영 (가까울수록 강렬하고, 뒤쪽은 깊은 그림자!)
+            let dx = sx - cursorX
+            let dy = sy - cursorY
+            let dist = math.sqrt(dx * dx + dy * dy)
+            let prox = 1.0 / (1.0 + (dist / 165) * (dist / 165))
+            let ang = math.atan(dy, dx)
+            -- 좌우 뒤집힌 스프라이트(hero.getScaleX() < 0)는 로컬 x축이 반전이므로 각도 보정!
+            if sp.dynamic and hero.getScaleX() < 0 then
+                ang = (180 - ang + 360) % 360
+            end
+            let litCol = px.mix(0xd8e0f0ff, lc.core, 0.35 + 0.65 * prox)
+            let midCol = px.mix(0x8894b4ff, lc.mid, 0.25 + 0.45 * prox)
+            let shdCol = px.mix(0x3a4464ff, 0x627090ff, prox * 0.45)
+            sp.obj.setTintGradient({{0, litCol}, {0.42, midCol}, {1, shdCol}}, ang)
+        end
+    end
+
+    -- 12) HUD & 슬라이더 동기화
+    lightCountText.setText('광원 {activeCount}개')
+    ambThumb.setXY(SL_X0 + ambientAmt * SL_W, R1_Y)
+    ambPctText.setText('{math.round(ambientAmt * 100)}%')
+end)

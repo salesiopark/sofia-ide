@@ -1,0 +1,1660 @@
+-- 61-eclipse-engine: 《ECLIPSE ENGINE — 월식의 기관》
+-- 800x600 · 60FPS · 스팀펑크 천체시계 노멀맵 × 동적 조명/소프트 그림자 × Box2D 240Hz 물리 퍼즐 액션
+-- 조작:
+--   WASD / 방향키   : 중력 방향 8방향(360도) 조작
+--   Space / 좌클릭  : 전자기 충격파 펄스 (강체 뭉침 해소·틈새 돌파)
+--   Enter / Space   : 시작 · 다음 스테이지 · 재도전
+--   P               : 일시정지 / 재개
+--   R               : 현재 스테이지 즉시 재시작
+--   1 ~ 6           : 스테이지 1~6 바로 이동
+--   N               : 노멀맵 ON / OFF 실시간 비교
+--   V               : 렌더링 디버그 뷰 순환 (최종/노멀/라이트맵/그림자/알베도)
+--   S               : 그림자 모드 순환 (소프트/하드/끄기)
+--   L               : 부하 프리셋 전환 (HEAVY / BALANCED / TURBO)
+
+import os
+import pixel as px
+import config (WIDTH, HEIGHT)
+import data.stages as sdata
+let STAGES = sdata.STAGES
+
+const CX = 400
+const CY = 308
+const CHAMBER_R = 248
+const REACTOR_R = 24
+const GRAV_MAG = 470
+
+-- 결정론적 LCG 난수 (헤드리스 테스트·리플레이 동일성 보장)
+let rngState = 612026
+func rngNext()
+    rngState = (rngState * 1103515245 + 12345) % 2147483648
+    return rngState
+end
+func rngRange(lo, hi)
+    return lo + (rngNext() % 10000) / 10000 * (hi - lo)
+end
+
+func gtext(s, col, sz)
+    return px.Text(s, col or '#f4e6c8').setFont('galmuri', sz or 12)
+end
+
+func clamp(v, lo, hi)
+    return math.clamp(v, lo, hi)
+end
+
+-- =========================================================================
+-- 1. 사운드 로드 (tools/make_sounds.py 합성 WAV)
+-- =========================================================================
+let sfxClinkSoft  = px.Sound('sounds/clink_soft.wav').setVolume(0.24)
+let sfxClinkHard  = px.Sound('sounds/clink_hard.wav').setVolume(0.36)
+let sfxBumper     = px.Sound('sounds/bumper.wav').setVolume(0.46)
+let sfxPulse      = px.Sound('sounds/pulse.wav').setVolume(0.55)
+let sfxCoreIn     = px.Sound('sounds/core_in.wav').setVolume(0.62)
+let sfxStageClear = px.Sound('sounds/stage_clear.wav').setVolume(0.65)
+let sfxFail       = px.Sound('sounds/fail.wav').setVolume(0.55)
+let sfxGravity    = px.Sound('sounds/gravity.wav').setVolume(0.22)
+
+let clinkCd = 0
+let gravSfxCd = 0
+
+-- =========================================================================
+-- 2. 사전 베이킹 + 절차적 노멀맵 리소스 로드
+-- =========================================================================
+let NM_CHAMBER    = px.NormalMap('gfx/chamber_n.png')
+let NM_GEAR_BIG   = px.NormalMap('gfx/gear_big_n.png')
+let NM_GEAR_MED   = px.NormalMap('gfx/gear_med_n.png')
+let NM_GEAR_SMALL = px.NormalMap('gfx/gear_small_n.png')
+let NM_ORB_SOLAR  = px.NormalMap('gfx/orb_solar_n.png')
+let NM_ORB_LUNAR  = px.NormalMap('gfx/orb_lunar_n.png')
+let NM_BALL_BRASS = px.NormalMap('gfx/ball_brass_n.png')
+let NM_BALL_IRON  = px.NormalMap('gfx/ball_iron_n.png')
+let NM_HEX_COPPER = px.NormalMap('gfx/block_copper_n.png')
+let NM_REACTOR    = px.NormalMap('gfx/reactor_n.png')
+
+-- 절차적 px.normalFromBevel (수정 범퍼 별 + 회전 아크 블록용)
+let tmpBumper = px.Star(13, '#ffffff')
+let NM_BUMPER = px.normalFromBevel(tmpBumper, 3.6, 2.3)
+tmpBumper.remove()
+
+-- 절차적 px.normalFromHeight (좌측 패널 장식 황동 나침반 플레이트)
+func buildCompassPlate()
+    let sz = 44
+    let cols = {}
+    let hts = {}
+    let c = sz * 0.5
+    for y = 0, sz - 1 do
+        let crow = {}
+        let hrow = {}
+        for x = 0, sz - 1 do
+            let dx = x + 0.5 - c
+            let dy = y + 0.5 - c
+            let r = math.sqrt(dx * dx + dy * dy)
+            if r > 21 then
+                crow:push(nil)
+                hrow:push(0)
+            elseif r > 17.5 then
+                let t = (r - 17.5) / 3.5
+                let d = math.sin(t * 180)
+                crow:push(px.rgb(math.round(168 + 46 * d), math.round(126 + 38 * d), math.round(58 + 20 * d)))
+                hrow:push(0.55 + 0.42 * d)
+            else
+                let cross = (math.abs(dx) < 0.9 or math.abs(dy) < 0.9) and r > 3
+                let diag = (math.abs(math.abs(dx) - math.abs(dy)) < 0.9) and r > 5 and r < 14
+                if cross then
+                    crow:push('#c89c50')
+                    hrow:push(0.72)
+                elseif diag then
+                    crow:push('#7e653a')
+                    hrow:push(0.60)
+                else
+                    let k = 0.25 + (r / 17.5) * 0.22
+                    crow:push(px.rgb(math.round(28 + 26 * k), math.round(34 + 28 * k), math.round(48 + 26 * k)))
+                    hrow:push(0.22 + 0.16 * (r / 17.5))
+                end
+            end
+        end
+        cols:push(crow)
+        hts:push(hrow)
+    end
+    return {cols = cols, nm = px.normalFromHeight(hts, 2.8)}
+end
+let COMPASS_DATA = buildCompassPlate()
+
+-- 6각 구리 주괴 볼록 다각형 충돌 꼭짓점 (block_copper.png 18x18 정육각형 일치)
+let HEX_PTS = {}
+for i = 0, 5 do
+    let a = i * 60
+    HEX_PTS:push({math.cos(a) * 8.2, math.sin(a) * 8.2})
+end
+
+-- =========================================================================
+-- 3. 조명·렌더링 설정 및 노멀맵 레지스트리
+-- =========================================================================
+let dbgModes = {'none', 'normal', 'lightmap', 'shadow', 'albedo'}
+let dbgLabels = {'최종', '노멀', '라이트', '그림자', '알베도'}
+let dbgIdx = 0
+
+let shadowModes = {'soft', 'hard', 'off'}
+let shadowLabels = {'소프트', '하드', '끔'}
+let shadowIdx = 0
+
+let loadNames = {'HEAVY', 'BALANCED', 'TURBO'}
+let loadScales = {1.0, 0.70, 0.45}
+let loadMaxLights = {20, 16, 10}
+let loadIdx = 0
+
+let normalsOn = true
+let curAmbient = '#181410'
+
+let world = px.Group().setXY(0, 0)
+let bloom = px.Group().setXY(0, 0)
+let hud   = px.Group().setXY(0, 0)
+let overlay = px.Group().setXY(0, 0)
+
+let permNorms = {}
+let stageNorms = {}
+
+func applyNormRec(rec)
+    if not normalsOn then
+        rec.obj.clearNormal()
+    elseif rec.kind == 'map' then
+        rec.obj.setNormalMap(rec.a)
+    elseif rec.kind == 'bevel' then
+        rec.obj.setBevel(rec.a, rec.b)
+    elseif rec.kind == 'dome' then
+        rec.obj.setDome(rec.a)
+    end
+end
+
+func regPermNorm(obj, kind, a, b)
+    let rec = {obj = obj, kind = kind, a = a}
+    if b ~= nil then rec.b = b end
+    permNorms:push(rec)
+    applyNormRec(rec)
+    return obj
+end
+
+func regStageNorm(obj, kind, a, b)
+    let rec = {obj = obj, kind = kind, a = a}
+    if b ~= nil then rec.b = b end
+    stageNorms:push(rec)
+    applyNormRec(rec)
+    return obj
+end
+
+func refreshAllNormals()
+    for r in permNorms do applyNormRec(r) end
+    for r in stageNorms do applyNormRec(r) end
+end
+
+func applyWorldLighting()
+    world.setLighting({
+        ambient = curAmbient,
+        debug = dbgModes[dbgIdx],
+    })
+end
+applyWorldLighting()
+
+-- =========================================================================
+-- 4. 영구 아스트롤라베 챔버 배경 · 장식 대형 기어 · 외곽 원형 물리벽 · 동력로
+-- =========================================================================
+-- 배경 (400x280 @ scale 2 -> 800x560, y=28..588)
+let chamberBg = px.Image('gfx/chamber.png').setScale(2).setSpecular(0.68, 32)
+world.add(chamberBg)
+chamberBg.setXY(CX, CY)
+regPermNorm(chamberBg, 'map', NM_CHAMBER, nil)
+
+-- 배경 장식 대형 황동 기어 3기 (물리 없음, 회전 노멀맵 반사 + 깊이감)
+let bgGearA = px.Image('gfx/gear_big.png').setScale(1.35).setSpecular(1.45, 64).setAlpha(0.88)
+world.add(bgGearA)
+bgGearA.setXY(56, 92).setDrot(9)
+regPermNorm(bgGearA, 'map', NM_GEAR_BIG, nil)
+
+let bgGearB = px.Image('gfx/gear_big.png').setScale(1.55).setSpecular(1.45, 64).setAlpha(0.92)
+world.add(bgGearB)
+bgGearB.setXY(728, 492).setDrot(-7)
+regPermNorm(bgGearB, 'map', NM_GEAR_BIG, nil)
+
+let bgGearCore = px.Image('gfx/gear_big.png').setScale(1.15).setSpecular(1.25, 32).setAlpha(0.88)
+world.add(bgGearCore)
+bgGearCore.setXY(CX, CY).setDrot(-11)
+regPermNorm(bgGearCore, 'map', NM_GEAR_BIG, nil)
+
+-- 좌측 사이드 패널 상단 절차적 노멀맵 나침반 플레이트 (px.normalFromHeight 실증)
+let compassPlate = px.DotMap(COMPASS_DATA.cols).setScale(2.1).setSpecular(1.5, 64)
+world.add(compassPlate)
+compassPlate.setXY(72, 236)
+regPermNorm(compassPlate, 'map', COMPASS_DATA.nm, nil)
+
+-- 쌍둥이 서치라이트 황동 램프 하우징 (spotA / spotB 발원지 장식)
+let lampAHouse = px.Circle(9, '#b88642').setSpecular(1.8, 64)
+let lampALens  = px.Circle(4, '#ffe29c').setEmissive(1.0)
+world.add(lampAHouse, lampALens)
+lampAHouse.setXY(CX - 252, CY - 148)
+lampALens.setXY(CX - 249, CY - 146)
+regPermNorm(lampAHouse, 'dome', 1.4, nil)
+
+let lampBHouse = px.Circle(9, '#7a94b4').setSpecular(1.8, 64)
+let lampBLens  = px.Circle(4, '#8cf4ff').setEmissive(1.0)
+world.add(lampBHouse, lampBLens)
+lampBHouse.setXY(CX + 252, CY + 148)
+lampBLens.setXY(CX + 249, CY + 146)
+regPermNorm(lampBHouse, 'dome', 1.4, nil)
+
+-- 원형 외곽 물리벽 24분할 (두꺼운 56px 외벽으로 협착 터널링 원천 차단)
+const WALL_SEGS = 24
+for i = 0, WALL_SEGS - 1 do
+    let a = i * (360 / WALL_SEGS)
+    let wlen = math.round(2 * CHAMBER_R * math.sin(180 / WALL_SEGS) + 26)
+    let wallR = CHAMBER_R + 28
+    let seg = px.Rect(wlen, 56, '#6e5635').setSpecular(1.25, 48).setAlpha(0.01)
+    world.add(seg)
+    seg.setXY(CX + math.cos(a) * wallR, CY + math.sin(a) * wallR).setRot(a + 90)
+    seg.setBody('static', {friction = 0.24, bounce = 0.36}).setTag('wall')
+end
+
+-- 중앙 동력로 비주얼 (회전 노멀맵 + 발광 코어)
+let reactorVis = px.Image('gfx/reactor.png').setSpecular(1.8, 64).setEmissive(0.28)
+world.add(reactorVis)
+reactorVis.setXY(CX, CY).setDrot(14)
+regPermNorm(reactorVis, 'map', NM_REACTOR, nil)
+
+let reactorCoreDot = px.Circle(11, '#fff3c4').setEmissive(1.0)
+world.add(reactorCoreDot)
+reactorCoreDot.setXY(CX, CY)
+
+-- 중앙 동력로 가산 블룸 후광
+let reactorHalo = px.Circle(42).setRadialGradient({{0, 0xffe494bb}, {0.45, 0xffaa3855}, {1, 0x00000000}}).setBlend('add')
+bloom.add(reactorHalo)
+reactorHalo.setXY(CX, CY)
+
+-- 외곽 중력 방향 발광 비콘 (현재 중력이 끌어당기는 방향을 챔버 테두리에 표시)
+let gravBeaconHalo = px.Circle(24).setRadialGradient({{0, 0x7ef9ffaa}, {0.5, 0x38bdf844}, {1, 0x00000000}}).setBlend('add')
+let gravBeaconArrow = px.Shape({{11, 0}, {-6, -7}, {-2, 0}, {-6, 7}}, '#9cf6ff')
+bloom.add(gravBeaconHalo, gravBeaconArrow)
+
+-- 중앙 동력로 센서 (에너지 구슬 감지)
+let pendingCaptures = {}
+let reactorSensor = px.Circle(REACTOR_R, '#000000').setAlpha(0)
+world.add(reactorSensor)
+reactorSensor.setXY(CX, CY).setTag('reactor')
+reactorSensor.setBody('static', {
+    sensor = true,
+    onHit = func(me, other, nx, ny)
+        if other.getTag() == 'orb' then
+            pendingCaptures:push(other)
+        end
+    end,
+})
+
+-- =========================================================================
+-- 5. 동적 광원 리그 (20기 재사용 풀: 4 그림자광 + 16 추적/장식/섬광)
+-- =========================================================================
+let dirLight = px.DirLight(42, '#ffdfb0', {
+    intensity = 0.44,
+    elevation = 48,
+    castShadow = true,
+    softness = 2.6,
+})
+world.add(dirLight)
+
+let spotA = px.SpotLight(580, 44, '#ffc970', {
+    innerCone = 16,
+    intensity = 1.45,
+    height = 46,
+    castShadow = true,
+    softness = 4.2,
+})
+world.add(spotA)
+spotA.setXY(CX - 252, CY - 148).setRot(28)
+
+let spotB = px.SpotLight(580, 44, '#68c8ff', {
+    innerCone = 16,
+    intensity = 1.35,
+    height = 46,
+    castShadow = true,
+    softness = 4.2,
+})
+world.add(spotB)
+spotB.setXY(CX + 252, CY + 148).setRot(-152)
+
+let reactorLight = px.PointLight(320, '#ffbe48', {
+    intensity = 1.35,
+    height = 38,
+    falloff = 'quad',
+    castShadow = true,
+    softness = 4.5,
+})
+world.add(reactorLight)
+reactorLight.setXY(CX, CY)
+
+-- 4 코너 황동 벽등 (실내 깊이감 + 좌우 사이드 패널 나침반 조명)
+let sconceLights = {}
+let sconceCoords = {{72, 200}, {728, 120}, {72, 460}, {728, 490}}
+for i = 0, 3 do
+    let sc = sconceCoords[i]
+    let sl = px.PointLight(210, if i % 2 == 0 then '#ffb85c' else '#66b8ff', {
+        intensity = 0.72,
+        height = 34,
+        falloff = 'quad',
+    })
+    world.add(sl)
+    sl.setXY(sc[0], sc[1])
+    sconceLights:push(sl)
+end
+
+-- 최대 8개 에너지 구슬 실시간 추적 PointLight 풀
+let orbLights = {}
+for _ = 0, 7 do
+    let ol = px.PointLight(136, '#ffcb52', {intensity = 0, height = 26, falloff = 'quad'})
+    world.add(ol)
+    ol.setXY(-200, -200)
+    orbLights:push(ol)
+end
+
+-- 4개 충돌/범퍼/충격파 섬광 PointLight 풀
+let flashPool = {}
+for _ = 0, 3 do
+    let fl = px.PointLight(165, '#ffe89c', {intensity = 0, height = 34, falloff = 'quad'})
+    world.add(fl)
+    fl.setXY(-200, -200)
+    flashPool:push({light = fl, life = 0, maxLife = 0.25, maxInt = 1.6, baseRad = 165})
+end
+let flashCursor = 0
+
+func spawnFlash(x, y, col, rad, inten, dur)
+    let f = flashPool[flashCursor]
+    flashCursor = (flashCursor + 1) % 4
+    f.light.setXY(x, y).setColor(col).setRadius(rad)
+    f.maxInt = inten
+    f.maxLife = dur
+    f.life = dur
+    f.baseRad = rad
+end
+
+-- 가산 스파크 파티클 풀 (48개 O(1) 재활용)
+let sparks = {}
+for _ = 0, 47 do
+    let sp = px.Circle(3, '#ffe89c').setBlend('add').hide()
+    bloom.add(sp)
+    sparks:push({obj = sp, x = 0, y = 0, vx = 0, vy = 0, life = 0, maxLife = 0.3})
+end
+let sparkCursor = 0
+
+func spawnSparks(x, y, col, count, speed)
+    for _ = 0, count - 1 do
+        let s = sparks[sparkCursor]
+        sparkCursor = (sparkCursor + 1) % 48
+        let a = rngRange(0, 360)
+        let v = rngRange(speed * 0.4, speed)
+        s.x = x
+        s.y = y
+        s.vx = math.cos(a) * v
+        s.vy = math.sin(a) * v
+        s.life = rngRange(0.22, 0.48)
+        s.maxLife = s.life
+        s.obj.setColor(col).setXY(x, y).setAlpha(1).setScale(1).show()
+    end
+end
+
+-- 충격파 확장 링 (4개 풀)
+let pulseRings = {}
+for _ = 0, 3 do
+    let pr = px.Circle(16, nil).setLineWidth(3).setLineColor('#8cf4ff').setBlend('add').hide()
+    bloom.add(pr)
+    pulseRings:push({obj = pr, life = 0, maxLife = 0.42, maxScale = 11})
+end
+let pulseRingCursor = 0
+
+func spawnPulseRing(x, y, col, maxSc, dur)
+    let pr = pulseRings[pulseRingCursor]
+    pulseRingCursor = (pulseRingCursor + 1) % 4
+    pr.obj.setXY(x, y).setLineColor(col).setScale(0.6).setAlpha(1).show()
+    pr.life = dur
+    pr.maxLife = dur
+    pr.maxScale = maxSc
+end
+
+-- 떠오르는 점수 팝업 텍스트 풀 (8개)
+let popups = {}
+for _ = 0, 7 do
+    let pt = gtext('', '#ffe88a', 12).hide()
+    bloom.add(pt)
+    popups:push({obj = pt, x = 0, y = 0, life = 0, maxLife = 0.85})
+end
+let popupCursor = 0
+
+func spawnPopup(x, y, text, col)
+    let p = popups[popupCursor]
+    popupCursor = (popupCursor + 1) % 8
+    p.x = x
+    p.y = y
+    p.life = 0.85
+    p.maxLife = 0.85
+    p.obj.setText(text).setColor(col or '#ffe88a').setXY(x, y).setAlpha(1).show()
+end
+
+func applyShadowMode()
+    let mode = shadowModes[shadowIdx]
+    let cast = (mode ~= 'off')
+    let isSoft = (mode == 'soft')
+    if loadIdx == 2 and isSoft then
+        isSoft = false
+    end
+    dirLight.setCastShadow(cast).setSoftness(if isSoft then 2.6 else 0)
+    spotA.setCastShadow(cast).setSoftness(if isSoft then 4.2 else 0)
+    spotB.setCastShadow(cast and loadIdx < 2).setSoftness(if isSoft then 4.2 else 0)
+    reactorLight.setCastShadow(cast).setSoftness(if isSoft then 4.5 else 0)
+end
+
+-- =========================================================================
+-- 6. 게임 상태 및 스테이지 오브젝트 관리
+-- =========================================================================
+let gameState = 'title'    -- 'title' | 'play' | 'pause' | 'clear' | 'fail' | 'victory'
+let curStageIdx = 0
+let score = 0
+let stageStartScore = 0
+let practiceMode = false
+let clearedStages = {false, false, false, false, false, false}
+let combo = 0
+let comboTimer = 0
+let timeLeft = 75.0
+let charges = 4
+let maxCharges = 4
+let chargeRegen = 0.0
+const CHARGE_REGEN_SEC = 5.5
+let stateTimer = 0.0
+let elapsed = 0.0
+
+-- 중력 방향 상태 (기본 아래 90도)
+let gravAng = 90.0
+let targetGravAng = 90.0
+let gravX = 0.0
+let gravY = GRAV_MAG
+
+-- 스테이지 동적 컨테이너
+let stageObjs = {}
+let stageRings = {}      -- {r, speed, phase, curAng, segs: [{obj, baseAng}]}
+let stageGears = {}      -- {obj, speed}
+let stageArms = {}       -- {obj, r, ang, speed}
+let stageBumpers = {}    -- {obj, x, y, col, pulse}
+let stageOrbs = {}       -- {obj, halo, kind, lightIdx, scored, capturing, capT, sx, sy, gravScale}
+let stageClutter = {}    -- {obj, kind}
+let savedVels = {}       -- 일시정지 시 동적 강체 속도 보존
+let capturedCount = 0
+let totalOrbs = 0
+
+func applyLoadBudgetLive()
+    applyShadowMode()
+    for i = 0, 3 do
+        let on = (loadIdx == 0) or (i < 2)
+        sconceLights[i].setIntensity(if on then (if loadIdx == 2 then 0.62 else 0.72) else 0)
+    end
+    let orbCap = if loadIdx == 0 then 8 elseif loadIdx == 1 then 6 else 4
+    for i = 0, len(stageOrbs) - 1 do
+        let o = stageOrbs[i]
+        if not o.scored and not o.capturing then
+            orbLights[o.lightIdx].setIntensity(if i < orbCap then 1.18 else 0)
+        end
+    end
+end
+
+func clearStage()
+    for o in stageObjs do
+        o.remove()
+    end
+    stageObjs = {}
+    stageRings = {}
+    stageGears = {}
+    stageArms = {}
+    stageBumpers = {}
+    stageOrbs = {}
+    stageClutter = {}
+    stageNorms = {}
+    pendingCaptures = {}
+    savedVels = {}
+    for i = 0, 7 do
+        orbLights[i].setIntensity(0).setXY(-200, -200)
+    end
+end
+
+func isGap(gaps, idx)
+    for g in gaps do
+        if g == idx then return true end
+    end
+    return false
+end
+
+-- 볼록 사다리꼴 호 세그먼트 꼭짓점 생성 (객체 중심 기준)
+func makeArcPoly(wOuter, wInner, thick)
+    let hh = thick * 0.5
+    let ho = wOuter * 0.5
+    let hi = wInner * 0.5
+    return {{-ho, -hh}, {ho, -hh}, {hi, hh}, {-hi, hh}}
+end
+
+func isBlockedSpawn(x, y, minDist, stage)
+    let dx0 = x - CX
+    let dy0 = y - CY
+    let r0 = math.sqrt(dx0 * dx0 + dy0 * dy0)
+    if r0 < 46 or r0 > CHAMBER_R - 14 then return true end
+    for rg in stage.rings do
+        if math.abs(r0 - rg.r) < rg.thick * 0.5 + minDist + 3 then return true end
+    end
+    for gr in stage.gears do
+        let gx = CX + math.cos(gr.ang) * gr.r
+        let gy = CY + math.sin(gr.ang) * gr.r
+        let grR = if gr.size == 'med' then 26 else 16
+        let ddx = x - gx
+        let ddy = y - gy
+        if ddx * ddx + ddy * ddy < (grR + minDist + 4) * (grR + minDist + 4) then return true end
+    end
+    for bm in stage.bumpers do
+        let bx = CX + math.cos(bm.ang) * bm.r
+        let by = CY + math.sin(bm.ang) * bm.r
+        let ddx = x - bx
+        let ddy = y - by
+        if ddx * ddx + ddy * ddy < (16 + minDist + 4) * (16 + minDist + 4) then return true end
+    end
+    for ar in stage.arms do
+        let ax = CX + math.cos(ar.ang) * ar.r
+        let ay = CY + math.sin(ar.ang) * ar.r
+        let ddx = x - ax
+        let ddy = y - ay
+        if ddx * ddx + ddy * ddy < (ar.len * 0.5 + minDist + 5) * (ar.len * 0.5 + minDist + 5) then return true end
+    end
+    return false
+end
+
+func buildStage(idx)
+    clearStage()
+    curStageIdx = idx
+    let st = STAGES[idx]
+    rngState = 610000 + st.id * 7919
+
+    -- 조명 테마 적용
+    curAmbient = st.ambient
+    applyWorldLighting()
+    dirLight.setColor(st.dirCol).setIntensity(st.dirInt)
+    spotA.setColor(st.spotA)
+    spotB.setColor(st.spotB)
+    reactorLight.setColor(st.reactorCol).setIntensity(1.30)
+    applyLoadBudgetLive()
+
+    -- 스테이지 상태 초기화
+    timeLeft = st.timeLimit
+    maxCharges = st.charges
+    charges = st.charges
+    chargeRegen = 0.0
+    combo = 0
+    comboTimer = 0.0
+    capturedCount = 0
+    totalOrbs = len(st.orbs)
+    gravAng = 90.0
+    targetGravAng = 90.0
+    gravX = 0.0
+    gravY = GRAV_MAG
+    px.setGravity(gravX, gravY)
+    gravBeaconHalo.setXY(CX, CY + CHAMBER_R + 4)
+    gravBeaconArrow.setXY(CX, CY + CHAMBER_R + 4).setRot(gravAng)
+
+    -- 1) 동심원 회전 황동 링 (볼록 사다리꼴 세그먼트 + 베벨 노멀 + 오클루더 + kinematic 물리)
+    for rg in st.rings do
+        let step = 360 / rg.segs
+        let rOut = rg.r + rg.thick * 0.5
+        let rIn  = rg.r - rg.thick * 0.5
+        let wOut = math.max(12, 2 * rOut * math.sin(step * 0.44))
+        let wIn  = math.max(10, 2 * rIn  * math.sin(step * 0.44))
+        let pts = makeArcPoly(wOut, wIn, rg.thick)
+        let ringRec = {r = rg.r, speed = rg.speed, curAng = rg.phase, segs = {}}
+
+        for s = 0, rg.segs - 1 do
+            if not isGap(rg.gaps, s) then
+                let baseAng = s * step
+                let a = baseAng + rg.phase
+                let seg = px.Shape(pts, rg.col).setLineColor('#3a2914').setLineWidth(1)
+                seg.setSpecular(1.5, 64).setOccluder({height = 44, selfShadow = false})
+                world.add(seg)
+                seg.setXY(CX + math.cos(a) * rg.r, CY + math.sin(a) * rg.r).setRot(a + 90)
+                seg.setHitPolygon(pts)
+                seg.setBody('kinematic', {friction = 0.34, bounce = 0.30}).setTag('ring')
+                regStageNorm(seg, 'bevel', 3.5, 2.0)
+                stageObjs:push(seg)
+                ringRec.segs:push({obj = seg, baseAng = baseAng})
+            end
+        end
+        stageRings:push(ringRec)
+    end
+
+    -- 2) 회전 kinematic 황동/강철 기어
+    for gr in st.gears do
+        let isMed = (gr.size == 'med')
+        let imgPath = if isMed then 'gfx/gear_med.png' else 'gfx/gear_small.png'
+        let nmRef = if isMed then NM_GEAR_MED else NM_GEAR_SMALL
+        let hitR = if isMed then 22 else 13
+        let g = px.Image(imgPath).setSpecular(1.75, 64).setOccluder({height = 38, selfShadow = false})
+        world.add(g)
+        g.setXY(CX + math.cos(gr.ang) * gr.r, CY + math.sin(gr.ang) * gr.r)
+        g.setHitCircle(hitR)
+        g.setBody('kinematic', {friction = 0.78, bounce = 0.25}).setTag('gear')
+        g.setDrot(gr.speed)
+        regStageNorm(g, 'map', nmRef, nil)
+        stageObjs:push(g)
+        stageGears:push({obj = g, speed = gr.speed})
+    end
+
+    -- 3) 회전 진자 블레이드 암 (Stages 3, 6)
+    for ar in st.arms do
+        let arm = px.Rect(ar.len, ar.thick, ar.col).setLineColor('#4a3014').setLineWidth(1)
+        arm.setSpecular(1.65, 64).setOccluder({height = 40, selfShadow = false})
+        world.add(arm)
+        arm.setXY(CX + math.cos(ar.ang) * ar.r, CY + math.sin(ar.ang) * ar.r).setRot(ar.ang + 90)
+        arm.setBody('kinematic', {friction = 0.35, bounce = 0.45}).setTag('arm')
+        regStageNorm(arm, 'bevel', 3.0, 1.9)
+        stageObjs:push(arm)
+        stageArms:push({obj = arm, r = ar.r, ang = ar.ang, speed = ar.speed})
+    end
+
+    -- 4) 발광 수정 범퍼 (고반발 + onHit 섬광·스파크·차임)
+    for bm in st.bumpers do
+        let bx = CX + math.cos(bm.ang) * bm.r
+        let by = CY + math.sin(bm.ang) * bm.r
+        let bcol = bm.col
+        let bmp = px.Star(13, bcol).setSpecular(2.0, 128).setEmissive(0.45).setOccluder({height = 42, selfShadow = false})
+        world.add(bmp)
+        bmp.setXY(bx, by).setHitCircle(12).setDrot(28)
+        let rec = {obj = bmp, x = bx, y = by, col = bcol, pulse = 0}
+        bmp.setBody('kinematic', {
+            bounce = 1.22,
+            friction = 0.05,
+            onHit = func(me, other, nx, ny)
+                if gameState == 'play' and rec.pulse <= 0.05 then
+                    rec.pulse = 0.22
+                    spawnFlash(rec.x, rec.y, rec.col, 150, 2.0, 0.22)
+                    spawnSparks(rec.x, rec.y, rec.col, 6, 130)
+                    sfxBumper.play()
+                end
+            end,
+        }).setTag('bumper')
+        regStageNorm(bmp, 'map', NM_BUMPER, nil)
+        stageObjs:push(bmp)
+        stageBumpers:push(rec)
+    end
+
+    -- 5) 발광 에너지 구슬 (Solar 황금 / Lunar 반중력 청록)
+    let placed = {}
+    for i = 0, len(st.orbs) - 1 do
+        let od = st.orbs[i]
+        let ox = CX + math.cos(od.ang) * od.r
+        let oy = CY + math.sin(od.ang) * od.r
+        let isLunar = (od.kind == 'lunar')
+        let imgP = if isLunar then 'gfx/orb_lunar.png' else 'gfx/orb_solar.png'
+        let nmP  = if isLunar then NM_ORB_LUNAR else NM_ORB_SOLAR
+        let gScale = if isLunar then -0.78 else 1.0
+        let orb = px.Image(imgP).setSpecular(2.0, 128).setEmissive(0.75)
+        world.add(orb)
+        orb.setXY(ox, oy).setHitCircle(9.5).setTag('orb')
+        orb.setBody('dynamic', {
+            bounce = 0.50,
+            friction = 0.14,
+            damping = 0.16,
+            rotate = true,
+            gravityScale = gScale,
+            onHit = func(me, other, nx, ny)
+                if gameState == 'play' and clinkCd <= 0 then
+                    let sp = math.abs(me.getDx()) + math.abs(me.getDy())
+                    if sp > 140 then
+                        clinkCd = 0.08
+                        sfxClinkHard.play()
+                    end
+                end
+            end,
+        })
+        regStageNorm(orb, 'map', nmP, nil)
+        stageObjs:push(orb)
+
+        let haloCol0 = if isLunar then 0x7ef9ffaa else 0xffe484aa
+        let haloCol1 = if isLunar then 0x38bdf833 else 0xffaa3033
+        let halo = px.Circle(18).setRadialGradient({{0, haloCol0}, {0.5, haloCol1}, {1, 0x00000000}}).setBlend('add')
+        bloom.add(halo)
+        halo.setXY(ox, oy)
+        stageObjs:push(halo)
+
+        let lCol = if isLunar then '#5ceeff' else '#ffbe44'
+        let orbCap = if loadIdx == 0 then 8 elseif loadIdx == 1 then 6 else 4
+        orbLights[i].setColor(lCol).setXY(ox, oy).setIntensity(if i < orbCap then 1.18 else 0)
+        stageOrbs:push({
+            obj = orb, halo = halo, kind = od.kind, lightIdx = i,
+            scored = false, capturing = false, capT = 0, sx = ox, sy = oy, gravScale = gScale,
+        })
+        placed:push({x = ox, y = oy, r = 11})
+    end
+
+    -- 6) 대량 Box2D 동적 강체 장애물 (황동구 · 주철 베어링 · 육각 구리 주괴)
+    let scaleRatio = loadScales[loadIdx]
+    for band in st.clutter do
+        let nBrass = math.max(1, math.round(band.brass * scaleRatio))
+        let nIron  = math.max(1, math.round(band.iron  * scaleRatio))
+        let nHex   = math.max(1, math.round(band.hex   * scaleRatio))
+        let totalN = nBrass + nIron + nHex
+        let stepA = 360 / math.max(1, totalN)
+        let startOff = rngRange(0, 360)
+
+        for k = 0, totalN - 1 do
+            let kind = 'iron'
+            if k < nBrass then
+                kind = 'brass'
+            elseif k >= nBrass + nIron then
+                kind = 'hex'
+            end
+            let rad = if kind == 'brass' then 8.0 elseif kind == 'hex' then 9.0 else 7.0
+            let chosenX = nil
+            let chosenY = nil
+
+            -- 겹침 없는 안전 스폰 좌표 탐색
+            for tries = 0, 11 do
+                let a = startOff + k * stepA + (tries * 7.5)
+                let rr = band.ringR + ((tries % 3) - 1) * 7.5
+                let tx = CX + math.cos(a) * rr
+                let ty = CY + math.sin(a) * rr
+                if not isBlockedSpawn(tx, ty, rad, st) then
+                    let ok = true
+                    for p in placed do
+                        let ddx = tx - p.x
+                        let ddy = ty - p.y
+                        let md = rad + p.r + 1.5
+                        if ddx * ddx + ddy * ddy < md * md then
+                            ok = false
+                            break
+                        end
+                    end
+                    if ok then
+                        chosenX = tx
+                        chosenY = ty
+                        break
+                    end
+                end
+            end
+
+            if chosenX ~= nil then
+                let obj = nil
+                if kind == 'brass' then
+                    obj = px.Image('gfx/ball_brass.png').setSpecular(1.9, 64)
+                    world.add(obj)
+                    obj.setXY(chosenX, chosenY).setHitCircle(7.5).setTag('brass')
+                    obj.setBody('dynamic', {
+                        bounce = 0.34, friction = 0.28, damping = 0.12, rotate = true, gravityScale = 1.22,
+                        onHit = func(me, other, nx, ny)
+                            if gameState == 'play' and clinkCd <= 0 then
+                                let sp = math.abs(me.getDx()) + math.abs(me.getDy())
+                                if sp > 180 then
+                                    clinkCd = 0.09
+                                    sfxClinkSoft.play()
+                                end
+                            end
+                        end,
+                    })
+                    regStageNorm(obj, 'map', NM_BALL_BRASS, nil)
+                elseif kind == 'hex' then
+                    obj = px.Image('gfx/block_copper.png').setSpecular(1.75, 64)
+                    world.add(obj)
+                    obj.setXY(chosenX, chosenY).setRot(rngRange(0, 360)).setHitPolygon(HEX_PTS).setTag('ingot')
+                    obj.setBody('dynamic', {
+                        bounce = 0.22, friction = 0.44, damping = 0.15, rotate = true, gravityScale = 1.12,
+                    })
+                    regStageNorm(obj, 'map', NM_HEX_COPPER, nil)
+                else
+                    obj = px.Image('gfx/ball_iron.png').setSpecular(1.65, 64)
+                    world.add(obj)
+                    obj.setXY(chosenX, chosenY).setHitCircle(6.5).setTag('iron')
+                    obj.setBody('dynamic', {
+                        bounce = 0.44, friction = 0.20, damping = 0.10, rotate = true, gravityScale = 1.0,
+                    })
+                    regStageNorm(obj, 'map', NM_BALL_IRON, nil)
+                end
+                stageObjs:push(obj)
+                stageClutter:push({obj = obj, kind = kind})
+                placed:push({x = chosenX, y = chosenY, r = rad})
+            end
+        end
+    end
+
+    -- 상단 HUD 텍스트 갱신
+    updateHudStageInfo()
+end
+
+-- =========================================================================
+-- 7. HUD (상단 헤더 · 좌측 중력 나침반/충격파 게이지 · 우측 점수/성능 계기판)
+-- =========================================================================
+-- 상단 바
+let topBar = px.Rect(WIDTH, 36, '#0c0f18').setAlpha(0.92).setLineColor('#6b522c').setLineWidth(1)
+hud.add(topBar)
+topBar.setXY(WIDTH / 2, 18)
+
+let hudTitle = gtext('ECLIPSE ENGINE', '#ffd278', 12)
+hud.add(hudTitle)
+hudTitle.setAnchor(0, 0.5).setXY(12, 18)
+
+let hudStageName = gtext('', '#f0e4cc', 12)
+hud.add(hudStageName)
+hudStageName.setAnchor(0.5, 0.5).setXY(CX, 12)
+
+let hudStageSub = gtext('', '#a8b6cc', 12)
+hud.add(hudStageSub)
+hudStageSub.setAnchor(0.5, 0.5).setXY(CX, 27)
+
+let hudStageBadge = gtext('STAGE 1/6', '#7ef9ff', 12)
+hud.add(hudStageBadge)
+hudStageBadge.setAnchor(1, 0.5).setXY(WIDTH - 12, 18)
+
+-- 하단 상태 바
+let botBar = px.Rect(WIDTH, 22, '#0a0d15').setAlpha(0.92).setLineColor('#4b3a20').setLineWidth(1)
+hud.add(botBar)
+botBar.setXY(WIDTH / 2, HEIGHT - 11)
+
+let hudControls = gtext('WASD/방향키:중력  Space/클릭:충격파  N:노멀  V:뷰  F:그림자  L:부하  P:일시정지  R:재시작  1~6:스테이지', '#9aa8be', 12)
+hud.add(hudControls)
+hudControls.setAnchor(0.5, 0.5).setXY(WIDTH / 2, HEIGHT - 11)
+
+-- 좌측 계기판 (x = 8..136)
+let leftCardTop = px.Rect(126, 118, '#0e121d').setAlpha(0.84).setLineColor('#6b522c').setLineWidth(1)
+hud.add(leftCardTop)
+leftCardTop.setXY(72, 105)
+
+let hudOrbTitle = gtext('동력로 목표', '#ffd278', 12)
+hud.add(hudOrbTitle)
+hudOrbTitle.setAnchor(0.5, 0.5).setXY(72, 60)
+
+let hudOrbCount = gtext('0 / 4', '#fff2cc', 24)
+hud.add(hudOrbCount)
+hudOrbCount.setAnchor(0.5, 0.5).setXY(72, 86)
+
+let hudOrbLegend1 = gtext('● 태양: 정중력', '#ffbe48', 12)
+hud.add(hudOrbLegend1)
+hudOrbLegend1.setAnchor(0, 0.5).setXY(18, 120)
+
+let hudOrbLegend2 = gtext('● 월광: 반중력', '#5ceeff', 12)
+hud.add(hudOrbLegend2)
+hudOrbLegend2.setAnchor(0, 0.5).setXY(18, 140)
+
+let hudCompassLbl = gtext('중력 나침반', '#ffd278', 12)
+hud.add(hudCompassLbl)
+hudCompassLbl.setAnchor(0.5, 0.5).setXY(72, 178)
+
+-- 나침반 바늘 (좌측 플레이트 (72, 236) 위에서 회전)
+let compassNeedle = px.Shape({{30, 0}, {-8, -6}, {-3, 0}, {-8, 6}}, '#7ef9ff')
+hud.add(compassNeedle)
+compassNeedle.setXY(72, 236).setRot(90)
+let compassHub = px.Circle(4, '#ffd278')
+hud.add(compassHub)
+compassHub.setXY(72, 236)
+
+-- 좌측 하단 충격파 게이지
+let leftCardBot = px.Rect(126, 118, '#0e121d').setAlpha(0.84).setLineColor('#6b522c').setLineWidth(1)
+hud.add(leftCardBot)
+leftCardBot.setXY(72, 366)
+
+let hudPulseTitle = gtext('충격파 [SPACE]', '#7ef9ff', 12)
+hud.add(hudPulseTitle)
+hudPulseTitle.setAnchor(0.5, 0.5).setXY(72, 324)
+
+let chargePips = {}
+for i = 0, 5 do
+    let pip = px.Rect(14, 18, '#4ce8ff').setLineColor('#1d3b4a').setLineWidth(1)
+    hud.add(pip)
+    pip.setXY(27 + i * 18, 352)
+    chargePips:push(pip)
+end
+
+let regenBg = px.Rect(104, 8, '#1a2232').setLineColor('#4b5b76').setLineWidth(1)
+hud.add(regenBg)
+regenBg.setXY(72, 378)
+let regenFill = px.Rect(100, 4, '#5ceeff')
+hud.add(regenFill)
+regenFill.setAnchor(0, 0.5).setXY(22, 378)
+
+let hudPulseHint = gtext('클릭 위치에도 발사', '#8d9cb4', 12)
+hud.add(hudPulseHint)
+hudPulseHint.setAnchor(0.5, 0.5).setXY(72, 402)
+
+-- 우측 계기판 (x = 666..792)
+let rightCardTop = px.Rect(126, 142, '#0e121d').setAlpha(0.82).setLineColor('#6b522c').setLineWidth(1)
+hud.add(rightCardTop)
+rightCardTop.setXY(728, 120)
+
+let hudTimeLbl = gtext('남은 시간', '#ffd278', 12)
+hud.add(hudTimeLbl)
+hudTimeLbl.setAnchor(0.5, 0.5).setXY(728, 62)
+
+let hudTimeVal = gtext('75.0s', '#ffffff', 24)
+hud.add(hudTimeVal)
+hudTimeVal.setAnchor(0.5, 0.5).setXY(728, 88)
+
+let hudScoreLbl = gtext('점수', '#ffd278', 12)
+hud.add(hudScoreLbl)
+hudScoreLbl.setAnchor(0.5, 0.5).setXY(728, 124)
+
+let hudScoreVal = gtext('0', '#fff0c2', 12)
+hud.add(hudScoreVal)
+hudScoreVal.setAnchor(0.5, 0.5).setXY(728, 144)
+
+let hudComboVal = gtext('COMBO x1', '#68e8ff', 12)
+hud.add(hudComboVal)
+hudComboVal.setAnchor(0.5, 0.5).setXY(728, 168)
+
+-- 우측 하단 실시간 엔진 텔레메트리 (노멀맵·물리·조명·FPS 모니터링)
+let rightCardBot = px.Rect(126, 200, '#0e121d').setAlpha(0.84).setLineColor('#6b522c').setLineWidth(1)
+hud.add(rightCardBot)
+rightCardBot.setXY(728, 326)
+
+let hudTechTitle = gtext('엔진 모니터', '#ffd278', 12)
+hud.add(hudTechTitle)
+hudTechTitle.setAnchor(0.5, 0.5).setXY(728, 242)
+
+let hudFps     = gtext('FPS: 60', '#7eff9a', 12)
+let hudBodies  = gtext('강체: 60', '#e6d8bc', 12)
+let hudLights  = gtext('광원: 20', '#ffe082', 12)
+let hudNormSt  = gtext('노멀[N]: ON', '#68f0ff', 12)
+let hudViewSt  = gtext('뷰[V]: 최종', '#d4c4ff', 12)
+let hudShadSt  = gtext('그림자[F]: 소프트', '#ffd09c', 12)
+let hudLoadSt  = gtext('부하[L]: HEAVY', '#ff9c78', 12)
+let techLabels = {hudFps, hudBodies, hudLights, hudNormSt, hudViewSt, hudShadSt, hudLoadSt}
+for i = 0, len(techLabels) - 1 do
+    hud.add(techLabels[i])
+    techLabels[i].setAnchor(0, 0.5).setXY(674, 268 + i * 24)
+end
+
+-- =========================================================================
+-- 8. 오버레이 패널 (타이틀 · 일시정지 · 스테이지 클리어 · 실패 · 최종 승리)
+-- =========================================================================
+let ovShade = px.Rect(WIDTH, HEIGHT, '#05070e').setAlpha(0.68)
+let ovCard  = px.Rect(460, 290, '#101420').setAlpha(0.95).setLineColor('#d4a356').setLineWidth(2)
+let ovTitle = gtext('ECLIPSE ENGINE', '#ffd67a', 24)
+let ovSub   = gtext('월식의 기관 — 스팀펑크 물리 × 노멀맵 액션 퍼즐', '#8cecff', 12)
+let ovBody1 = gtext('', '#f0e4cc', 12)
+let ovBody2 = gtext('', '#cfd8e8', 12)
+let ovBody3 = gtext('', '#a8b8d0', 12)
+let ovHint  = gtext('[ENTER / SPACE] 기관 가동 시작', '#ffe88a', 12)
+
+overlay.add(ovShade, ovCard, ovTitle, ovSub, ovBody1, ovBody2, ovBody3, ovHint)
+ovShade.setXY(WIDTH / 2, HEIGHT / 2)
+ovCard.setXY(CX, CY)
+ovTitle.setAnchor(0.5, 0.5).setXY(CX, CY - 92)
+ovSub.setAnchor(0.5, 0.5).setXY(CX, CY - 54)
+ovBody1.setAnchor(0.5, 0.5).setXY(CX, CY - 10)
+ovBody2.setAnchor(0.5, 0.5).setXY(CX, CY + 18)
+ovBody3.setAnchor(0.5, 0.5).setXY(CX, CY + 46)
+ovHint.setAnchor(0.5, 0.5).setXY(CX, CY + 96)
+
+func showOverlay(title, sub, b1, b2, b3, hint, titleCol)
+    ovTitle.setText(title).setColor(titleCol or '#ffd67a')
+    ovSub.setText(sub)
+    ovBody1.setText(b1)
+    ovBody2.setText(b2)
+    ovBody3.setText(b3)
+    ovHint.setText(hint)
+    overlay.show()
+end
+
+func showTitleOverlay()
+    showOverlay(
+        'ECLIPSE ENGINE',
+        '월식의 기관 — Box2D 물리 × 노멀맵 × 동적 조명 퍼즐 액션',
+        'WASD / 방향키로 천체시계의 중력을 360도 돌려 구슬을 조종하세요',
+        '빛나는 태양(황금)·월광(청록 반중력) 구슬을 중앙 동력로에 넣으세요',
+        'Space(충격파) · N(노멀맵 비교) · V(디버그 뷰) · L(부하 프리셋)',
+        '[ENTER 또는 SPACE] 눌러 제1기관 가동!',
+        '#ffd67a'
+    )
+end
+
+func updateHudStageInfo()
+    let st = STAGES[curStageIdx]
+    hudStageName.setText(st.name)
+    hudStageSub.setText(st.sub)
+    let badge = if practiceMode then "[연습] STAGE {st.id}/{len(STAGES)}" else "STAGE {st.id}/{len(STAGES)}"
+    hudStageBadge.setText(badge)
+    hudStageBadge.setColor(if practiceMode then '#ffb86c' else '#7ef9ff')
+    compassNeedle.setRot(gravAng)
+end
+
+func countActiveLights()
+    let n = 4 -- dir + spotA + spotB + reactor
+    for i = 0, 3 do
+        if sconceLights[i].getIntensity() > 0.01 then n += 1 end
+    end
+    for o in stageOrbs do
+        if not o.scored and orbLights[o.lightIdx].getIntensity() > 0.01 then n += 1 end
+    end
+    for f in flashPool do
+        if f.life > 0 then n += 1 end
+    end
+    return n
+end
+
+-- FPS 측정
+let fpsFrames = 0
+let fpsLastT = os.monotonic()
+let curFps = 60
+
+func updateHudDynamic()
+    hudOrbCount.setText("{capturedCount} / {totalOrbs}")
+    let tDisp = math.floor(math.max(0, timeLeft) * 10) / 10
+    hudTimeVal.setText("{tDisp}s")
+    if timeLeft < 15 then
+        hudTimeVal.setColor('#ff5e68')
+    else
+        hudTimeVal.setColor('#ffffff')
+    end
+    hudScoreVal.setText("{score}")
+    hudComboVal.setText("COMBO x{math.max(1, combo)}")
+    hudComboVal.setColor(if combo >= 3 then '#ffcf54' elseif combo >= 2 then '#7ef9ff' else '#8fa4bf')
+
+    for i = 0, 5 do
+        if i < maxCharges then
+            chargePips[i].show()
+            if i < charges then
+                chargePips[i].setColor('#5ceeff')
+            else
+                chargePips[i].setColor('#1d283a')
+            end
+        else
+            chargePips[i].hide()
+        end
+    end
+    let frac = if charges >= maxCharges then 1.0 else clamp(chargeRegen / CHARGE_REGEN_SEC, 0, 1)
+    regenFill.setScaleX(math.max(0.01, frac))
+
+    let dynBodies = len(stageClutter) + (totalOrbs - capturedCount)
+    let normTag = if normalsOn then 'ON' else 'OFF'
+    hudFps.setText("FPS: {curFps}")
+    hudBodies.setText("동적강체: {dynBodies}")
+    hudLights.setText("광원: {countActiveLights()}")
+    hudNormSt.setText("노멀[N]: {normTag}")
+    hudNormSt.setColor(if normalsOn then '#68f0ff' else '#ff7b7b')
+    hudViewSt.setText("뷰[V]: {dbgLabels[dbgIdx]}")
+    hudShadSt.setText("그림자[F]: {shadowLabels[shadowIdx]}")
+    hudLoadSt.setText("부하[L]: {loadNames[loadIdx]}")
+end
+
+-- =========================================================================
+-- 9. 일시정지 / 재개 · 충격파 발동 · 에너지 구슬 회수
+-- =========================================================================
+func pausePhysics()
+    savedVels = {}
+    for o in stageOrbs do
+        if not o.scored then
+            savedVels:push({obj = o.obj, dx = o.obj.getDx(), dy = o.obj.getDy(), dr = o.obj.getDrot()})
+            o.obj.setDx(0).setDy(0).setDrot(0)
+        end
+    end
+    for c in stageClutter do
+        savedVels:push({obj = c.obj, dx = c.obj.getDx(), dy = c.obj.getDy(), dr = c.obj.getDrot()})
+        c.obj.setDx(0).setDy(0).setDrot(0)
+    end
+    for gr in stageGears do gr.obj.setDrot(0) end
+    px.setGravity(0, 0)
+end
+
+func resumePhysics()
+    px.setGravity(gravX, gravY)
+    for sv in savedVels do
+        if sv.obj.getBody() == 'dynamic' then
+            sv.obj.setDx(sv.dx).setDy(sv.dy).setDrot(sv.dr)
+        end
+    end
+    savedVels = {}
+    for gr in stageGears do gr.obj.setDrot(gr.speed) end
+end
+
+func triggerShockwave(ex, ey)
+    if charges <= 0 then return end
+    charges -= 1
+    sfxPulse.play()
+    spawnFlash(ex, ey, '#84f4ff', 280, 2.5, 0.34)
+    spawnPulseRing(ex, ey, '#7ef9ff', 13, 0.42)
+    spawnSparks(ex, ey, '#8cf4ff', 18, 220)
+
+    const RAD = 195
+    -- 동적 장애물 강하게 방사형 분출 (뭉침 해소!)
+    for c in stageClutter do
+        let dx = c.obj.getX() - ex
+        let dy = c.obj.getY() - ey
+        let d = math.sqrt(dx * dx + dy * dy)
+        if d < RAD then
+            let ux = if d > 1 then dx / d else rngRange(-1, 1)
+            let uy = if d > 1 then dy / d else rngRange(-1, 1)
+            let k = (1 - d / RAD) * 340 + 70
+            c.obj.setDx(c.obj.getDx() + ux * k).setDy(c.obj.getDy() + uy * k)
+        end
+    end
+    -- 에너지 구슬: 뭉침을 벗어나 중앙 동력로 방향으로 향하는 전자기 유도 임펄스
+    for o in stageOrbs do
+        if not o.scored then
+            let dx = o.obj.getX() - ex
+            let dy = o.obj.getY() - ey
+            let d = math.sqrt(dx * dx + dy * dy)
+            if ex == CX and ey == CY then
+                -- Space 중앙 펄스: 구슬을 동력로 쪽으로 당기며 링 틈으로 유도
+                let cd = math.max(1, d)
+                let ix = (CX - o.obj.getX()) / cd
+                let iy = (CY - o.obj.getY()) / cd
+                let k = clamp(1.15 - cd / 270, 0.45, 1.0) * 265
+                o.obj.setDx(o.obj.getDx() * 0.45 + ix * k).setDy(o.obj.getDy() * 0.45 + iy * k)
+            elseif d < RAD + 30 then
+                -- 마우스 클릭 펄스: 클릭 위치에서 바깥으로 정확히 튕겨냄
+                let ux = if d > 1 then dx / d else 0
+                let uy = if d > 1 then dy / d else -1
+                let k = (1 - d / (RAD + 30)) * 290 + 70
+                o.obj.setDx(o.obj.getDx() + ux * k).setDy(o.obj.getDy() + uy * k)
+            end
+        end
+    end
+end
+
+func allCampaignCleared()
+    if practiceMode then return false end
+    for ok in clearedStages do
+        if not ok then return false end
+    end
+    return true
+end
+
+func startCampaign()
+    practiceMode = false
+    clearedStages = {false, false, false, false, false, false}
+    score = 0
+    stageStartScore = 0
+    overlay.hide()
+    gameState = 'play'
+    buildStage(0)
+end
+
+func startPractice(idx)
+    practiceMode = true
+    score = 0
+    stageStartScore = 0
+    overlay.hide()
+    gameState = 'play'
+    buildStage(idx)
+end
+
+func retryCurrentStage()
+    score = stageStartScore
+    overlay.hide()
+    gameState = 'play'
+    buildStage(curStageIdx)
+end
+
+func advanceNextStage()
+    stageStartScore = score
+    overlay.hide()
+    gameState = 'play'
+    buildStage(curStageIdx + 1)
+end
+
+func processPendingCaptures()
+    if len(pendingCaptures) == 0 then return end
+    for hitObj in pendingCaptures do
+        for o in stageOrbs do
+            if not o.scored and o.obj == hitObj then
+                o.scored = true
+                o.capturing = true
+                o.capT = 0
+                o.sx = o.obj.getX()
+                o.sy = o.obj.getY()
+                o.obj.removeBody()
+                o.obj.setDx(0).setDy(0).setDrot(0)
+
+                capturedCount += 1
+                combo += 1
+                comboTimer = 5.5
+                let pts = 500 * combo
+                score += pts
+                if charges < maxCharges then
+                    charges += 1
+                end
+
+                let col = if o.kind == 'lunar' then '#7ef9ff' else '#ffda68'
+                sfxCoreIn.play()
+                spawnFlash(CX, CY, col, 290, 2.8, 0.40)
+                spawnPulseRing(CX, CY, col, 9.5, 0.36)
+                spawnSparks(CX, CY, col, 22, 240)
+                let popTxt = if combo > 1 then "+{pts} x{combo}" else "+{pts}"
+                spawnPopup(CX, CY - 28, popTxt, col)
+
+                -- 스테이지 클리어 판정
+                if capturedCount >= totalOrbs then
+                    let timeBonus = math.round(timeLeft * 25)
+                    score += timeBonus
+                    if not practiceMode then
+                        clearedStages[curStageIdx] = true
+                    end
+                    sfxStageClear.play()
+                    spawnFlash(CX, CY, '#fff0a8', 380, 3.2, 0.65)
+                    spawnPulseRing(CX, CY, '#ffe078', 16, 0.55)
+                    if curStageIdx >= len(STAGES) - 1 and allCampaignCleared() then
+                        gameState = 'victory'
+                        pausePhysics()
+                        showOverlay(
+                            '월식의 기관 완전 점화!',
+                            '정규 캠페인 6개 천체 기관을 모두 재가동했습니다!',
+                            "최종 점수: {score}점 (시간 보너스 +{timeBonus})",
+                            '노멀맵과 Box2D 물리 엔진으로 월식의 시계가 다시 움직입니다',
+                            '숫자키 1~6으로 원하는 스테이지를 연습할 수 있습니다',
+                            '[ENTER / R] 제1기관부터 다시 도전',
+                            '#ffe066'
+                        )
+                    elseif curStageIdx >= len(STAGES) - 1 then
+                        gameState = 'clear'
+                        pausePhysics()
+                        showOverlay(
+                            "{STAGES[curStageIdx].name} 연습 클리어!",
+                            '연습 모드 완료 (정규 1~6 연속 클리어 시 최종 승리)',
+                            "시간 보너스: +{timeBonus}점   |   연습 점수: {score}점",
+                            '타이틀 또는 제1기관부터 전 구간을 클리어해 대기관을 완성하세요',
+                            '숫자키 1~6으로 다른 기관을 계속 연습할 수 있습니다',
+                            '[ENTER / SPACE] 제1기관부터 정규 도전   |   [R] 재연습',
+                            '#8cf4ff'
+                        )
+                    else
+                        gameState = 'clear'
+                        pausePhysics()
+                        let modeLbl = if practiceMode then '연습 클리어!' else '점화 완료!'
+                        let nextHint = if practiceMode then '[ENTER / SPACE] 다음 기관 연습   |   [R] 재연습' else '[ENTER / SPACE] 다음 스테이지 진행   |   [R] 재도전'
+                        showOverlay(
+                            "{STAGES[curStageIdx].name} {modeLbl}",
+                            if practiceMode then '연습 모드 — 다음 기관으로 이동합니다' else '다음 기관으로 동력이 전달되었습니다',
+                            "시간 보너스: +{timeBonus}점   |   누적 점수: {score}점",
+                            "다음 스테이지: {STAGES[curStageIdx + 1].name}",
+                            STAGES[curStageIdx + 1].sub,
+                            nextHint,
+                            '#7effa8'
+                        )
+                    end
+                end
+                break
+            end
+        end
+    end
+    pendingCaptures = {}
+end
+
+-- =========================================================================
+-- 10. 초기 스테이지 구축 및 타이틀 표시
+-- =========================================================================
+buildStage(0)
+showTitleOverlay()
+updateHudDynamic()
+
+-- =========================================================================
+-- 11. 메인 프레임 업데이트 루프 (60 FPS)
+-- =========================================================================
+func update(dt)
+    elapsed += dt
+
+    -- FPS 측정 (0.4초 간격)
+    fpsFrames += 1
+    let nowT = os.monotonic()
+    if nowT - fpsLastT >= 0.4 then
+        curFps = math.round(fpsFrames / (nowT - fpsLastT))
+        fpsFrames = 0
+        fpsLastT = nowT
+    end
+
+    -- 글로벌 기술 토글 키 (어느 상태에서든 동작)
+    if px.keyPressed('n') then
+        normalsOn = not normalsOn
+        refreshAllNormals()
+    end
+    if px.keyPressed('v') then
+        dbgIdx = (dbgIdx + 1) % len(dbgModes)
+        applyWorldLighting()
+    end
+    -- 그림자 토글: F 또는 (Shift+S, 또는 비플레이 시 S) — 단일 분기로 이중 토글 방지
+    if px.keyPressed('f') or (px.keyPressed('s') and (px.keyDown('shift') or gameState ~= 'play')) then
+        shadowIdx = (shadowIdx + 1) % len(shadowModes)
+        applyShadowMode()
+    end
+    -- 부하 프리셋 전환: 진행 상황·점수·구슬·물리 위치는 보존하고 광원/그림자만 즉시 반영 (강체 수는 다음 스테이지 반영)
+    if px.keyPressed('l') then
+        loadIdx = (loadIdx + 1) % len(loadNames)
+        applyLoadBudgetLive()
+        spawnPopup(CX, 76, "부하: {loadNames[loadIdx]} (강체 수는 다음 스테이지 반영)", '#8cf4ff')
+    end
+
+    -- 숫자키 1~6 스테이지 직접 이동 (연습 모드)
+    let numKeys = {'1', '2', '3', '4', '5', '6'}
+    for k = 0, 5 do
+        if px.keyPressed(numKeys[k]) then
+            startPractice(k)
+        end
+    end
+
+    -- 공통 배경 조명 애니메이션 (스포트라이트 스윕 + 동력로 숨쉬기)
+    let sweepA = 28 + math.sin(elapsed * 42) * 26
+    let sweepB = -152 + math.cos(elapsed * 37) * 26
+    spotA.setRot(sweepA)
+    spotB.setRot(sweepB)
+    let ratio = if totalOrbs > 0 then capturedCount / totalOrbs else 0
+    let rPulse = 1.25 + ratio * 0.75 + math.sin(elapsed * 180) * 0.14
+    reactorLight.setIntensity(rPulse)
+    reactorHalo.setScale(0.95 + ratio * 0.45 + math.sin(elapsed * 180) * 0.08)
+
+    -- 섬광 풀 감쇠
+    for f in flashPool do
+        if f.life > 0 then
+            f.life = math.max(0, f.life - dt)
+            let k = f.life / f.maxLife
+            f.light.setIntensity(f.maxInt * k * k).setRadius(f.baseRad * (0.7 + 0.4 * (1 - k)))
+        end
+    end
+
+    -- 스파크 파티클 업데이트
+    for s in sparks do
+        if s.life > 0 then
+            s.life -= dt
+            if s.life <= 0 then
+                s.obj.hide()
+            else
+                s.x += s.vx * dt
+                s.y += s.vy * dt
+                s.vx *= 0.94
+                s.vy *= 0.94
+                let k = s.life / s.maxLife
+                s.obj.setXY(s.x, s.y).setAlpha(k).setScale(0.5 + 0.8 * k)
+            end
+        end
+    end
+
+    -- 충격파 확장 링 업데이트
+    for pr in pulseRings do
+        if pr.life > 0 then
+            pr.life -= dt
+            if pr.life <= 0 then
+                pr.obj.hide()
+            else
+                let t = 1 - pr.life / pr.maxLife
+                pr.obj.setScale(0.8 + t * pr.maxScale).setAlpha((1 - t) * 0.85)
+            end
+        end
+    end
+
+    -- 점수 팝업 텍스트 업데이트
+    for p in popups do
+        if p.life > 0 then
+            p.life -= dt
+            if p.life <= 0 then
+                p.obj.hide()
+            else
+                p.y -= 28 * dt
+                p.obj.setXY(p.x, p.y).setAlpha(p.life / p.maxLife)
+            end
+        end
+    end
+
+    -- 상태별 분기
+    if gameState == 'title' then
+        -- 타이틀 뒤에서 기구들이 살아 움직이게 링만 회전
+        for ring in stageRings do
+            ring.curAng += ring.speed * 0.55 * dt
+            for seg in ring.segs do
+                let a = seg.baseAng + ring.curAng
+                seg.obj.setXY(CX + math.cos(a) * ring.r, CY + math.sin(a) * ring.r).setRot(a + 90)
+            end
+        end
+        for o in stageOrbs do
+            let ox = o.obj.getX()
+            let oy = o.obj.getY()
+            o.halo.setXY(ox, oy)
+            orbLights[o.lightIdx].setXY(ox, oy)
+        end
+        if px.keyPressed('enter') or px.keyPressed('space') or px.mousePressed('left') then
+            startCampaign()
+            sfxStageClear.play()
+        end
+        updateHudDynamic()
+        return
+    end
+
+    if gameState == 'pause' then
+        if px.keyPressed('p') or px.keyPressed('enter') then
+            overlay.hide()
+            gameState = 'play'
+            resumePhysics()
+        elseif px.keyPressed('r') then
+            retryCurrentStage()
+        end
+        updateHudDynamic()
+        return
+    end
+
+    if gameState == 'clear' then
+        if px.keyPressed('enter') or px.keyPressed('space') then
+            if curStageIdx >= len(STAGES) - 1 then
+                startCampaign()
+            else
+                advanceNextStage()
+            end
+        elseif px.keyPressed('r') then
+            retryCurrentStage()
+        end
+        updateHudDynamic()
+        return
+    end
+
+    if gameState == 'fail' then
+        if px.keyPressed('enter') or px.keyPressed('space') or px.keyPressed('r') then
+            retryCurrentStage()
+        end
+        updateHudDynamic()
+        return
+    end
+
+    if gameState == 'victory' then
+        if px.keyPressed('enter') or px.keyPressed('space') or px.keyPressed('r') then
+            startCampaign()
+        end
+        updateHudDynamic()
+        return
+    end
+
+    -- =====================================================================
+    -- 플레이 상태 ('play')
+    -- =====================================================================
+    if px.keyPressed('p') then
+        gameState = 'pause'
+        pausePhysics()
+        showOverlay(
+            '일시 정지',
+            STAGES[curStageIdx].name,
+            'WASD / 방향키: 중력 방향  |  Space / 좌클릭: 충격파',
+            'N: 노멀맵 비교  |  V: 디버그 뷰  |  F: 그림자  |  L: 부하 프리셋',
+            'R: 스테이지 재시작  |  1~6: 스테이지 이동',
+            '[P / ENTER] 계속하기   |   [R] 재시작',
+            '#8cecff'
+        )
+        updateHudDynamic()
+        return
+    end
+
+    if px.keyPressed('r') then
+        retryCurrentStage()
+        updateHudDynamic()
+        return
+    end
+
+    -- 쿨다운 및 타이머
+    if clinkCd > 0 then clinkCd -= dt end
+    if gravSfxCd > 0 then gravSfxCd -= dt end
+    if comboTimer > 0 then
+        comboTimer -= dt
+        if comboTimer <= 0 then combo = 0 end
+    end
+    if charges < maxCharges then
+        chargeRegen += dt
+        if chargeRegen >= CHARGE_REGEN_SEC then
+            chargeRegen -= CHARGE_REGEN_SEC
+            charges += 1
+        end
+    else
+        chargeRegen = 0
+    end
+
+    timeLeft -= dt
+    if timeLeft <= 0 then
+        timeLeft = 0
+        gameState = 'fail'
+        pausePhysics()
+        sfxFail.play()
+        showOverlay(
+            '동력 고갈 — 기관 정지',
+            STAGES[curStageIdx].name,
+            "목표 달성: {capturedCount} / {totalOrbs} 에너지 구슬",
+            '팁: 회전 링의 틈새가 다가올 때 Space 충격파로 뭉친 강체를 날려 보세요!',
+            '월광 구슬(청록)은 중력 반대 방향으로 떠오릅니다',
+            '[ENTER / SPACE / R] 스테이지 재도전',
+            '#ff6b72'
+        )
+        updateHudDynamic()
+        return
+    end
+
+    -- 1) 8방향(WASD / 화살표) 중력 조작
+    let ix = 0
+    let iy = 0
+    if px.keyDown('left')  or px.keyDown('a') then ix -= 1 end
+    if px.keyDown('right') or px.keyDown('d') then ix += 1 end
+    if px.keyDown('up')    or px.keyDown('w') then iy -= 1 end
+    if px.keyDown('down')  or (px.keyDown('s') and not px.keyDown('shift')) then iy += 1 end
+
+    if ix ~= 0 or iy ~= 0 then
+        let newAng = math.atan(iy, ix)
+        let diff = ((newAng - targetGravAng + 540) % 360) - 180
+        if math.abs(diff) > 20 and gravSfxCd <= 0 then
+            gravSfxCd = 0.16
+            sfxGravity.play()
+        end
+        targetGravAng = newAng
+    end
+
+    -- 부드럽지만 즉각적인 중력 벡터 보간
+    let dAng = ((targetGravAng - gravAng + 540) % 360) - 180
+    gravAng += dAng * math.min(1, dt * 16)
+    gravX = math.cos(gravAng) * GRAV_MAG
+    gravY = math.sin(gravAng) * GRAV_MAG
+    px.setGravity(gravX, gravY)
+
+    -- 나침반 바늘 및 외곽 중력 비콘 갱신
+    compassNeedle.setRot(gravAng)
+    let bx = CX + math.cos(gravAng) * (CHAMBER_R + 4)
+    let by = CY + math.sin(gravAng) * (CHAMBER_R + 4)
+    gravBeaconHalo.setXY(bx, by)
+    gravBeaconArrow.setXY(bx, by).setRot(gravAng)
+
+    -- 2) 충격파 입력 (Space: 중앙 기준 / 좌클릭: 챔버 내 커서 기준)
+    if px.keyPressed('space') then
+        triggerShockwave(CX, CY)
+    elseif px.mousePressed('left') then
+        let mx = px.mouseX()
+        let my = px.mouseY()
+        let md = math.sqrt((mx - CX) * (mx - CX) + (my - CY) * (my - CY))
+        if md <= CHAMBER_R + 12 then
+            triggerShockwave(mx, my)
+        end
+    end
+
+    -- 3) 동심원 회전 황동 링 kinematic 이동 (Box2D가 접선 속도로 구슬을 물리적으로 밀어냄!)
+    for ring in stageRings do
+        ring.curAng += ring.speed * dt
+        for seg in ring.segs do
+            let a = seg.baseAng + ring.curAng
+            seg.obj.setXY(CX + math.cos(a) * ring.r, CY + math.sin(a) * ring.r).setRot(a + 90)
+        end
+    end
+
+    -- 4) 궤도 진자 블레이드 암 kinematic 이동
+    for ar in stageArms do
+        ar.ang += ar.speed * dt
+        ar.obj.setXY(CX + math.cos(ar.ang) * ar.r, CY + math.sin(ar.ang) * ar.r).setRot(ar.ang + 90)
+    end
+
+    -- 5) 범퍼 펄스 복귀
+    for bm in stageBumpers do
+        if bm.pulse > 0 then
+            bm.pulse = math.max(0, bm.pulse - dt)
+            let k = bm.pulse / 0.22
+            bm.obj.setScale(1.0 + 0.35 * k).setEmissive(0.45 + 0.55 * k)
+        end
+    end
+
+    -- 6) 동력로 센서 포획 처리 + 구슬 추적 광원·후광·흡수 애니메이션 갱신
+    processPendingCaptures()
+
+    for i = 0, len(stageOrbs) - 1 do
+        let o = stageOrbs[i]
+        if o.capturing then
+            o.capT += dt * 3.8
+            if o.capT >= 1 then
+                o.capturing = false
+                o.obj.hide()
+                o.halo.hide()
+                orbLights[o.lightIdx].setIntensity(0).setXY(-200, -200)
+            else
+                let k = 1 - o.capT
+                let nx = CX + (o.sx - CX) * k
+                let ny = CY + (o.sy - CY) * k
+                o.obj.setXY(nx, ny).setScale(k).setRot(o.capT * 540)
+                o.halo.setXY(nx, ny).setScale(1.2 * k).setAlpha(k)
+                orbLights[o.lightIdx].setXY(nx, ny).setIntensity(1.5 * k)
+            end
+        elseif not o.scored then
+            let ox = o.obj.getX()
+            let oy = o.obj.getY()
+            -- 챔버 외벽 이탈 방지 가드레일 (기어·암 협착 시에도 탈출 불가능)
+            let odx = ox - CX
+            let ody = oy - CY
+            let odist = math.sqrt(odx * odx + ody * ody)
+            if odist > CHAMBER_R - 10 then
+                let nx = odx / odist
+                let ny = ody / odist
+                ox = CX + nx * (CHAMBER_R - 12)
+                oy = CY + ny * (CHAMBER_R - 12)
+                o.obj.setXY(ox, oy).setDx(-nx * 90).setDy(-ny * 90)
+            end
+            -- 중앙 동력로 코어 자력 흡인 (안쪽 고리 진입 시 자연스럽게 동력로 중심으로 유도)
+            let rdx = CX - ox
+            let rdy = CY - oy
+            let rd = math.sqrt(rdx * rdx + rdy * rdy)
+            if rd > 4 and rd < 96 then
+                let pull = (1 - rd / 96) * 520 * dt
+                o.obj.setDx(o.obj.getDx() + (rdx / rd) * pull).setDy(o.obj.getDy() + (rdy / rd) * pull)
+            end
+            o.halo.setXY(ox, oy).setScale(0.95 + math.sin(elapsed * 260 + i * 75) * 0.12)
+            let orbCap = if loadIdx == 0 then 8 elseif loadIdx == 1 then 6 else 4
+            if i < orbCap then
+                orbLights[o.lightIdx].setXY(ox, oy).setIntensity(1.18)
+            else
+                orbLights[o.lightIdx].setIntensity(0)
+            end
+        end
+    end
+
+    -- 동적 강체 챔버 외벽 이탈 방지 가드레일
+    for c in stageClutter do
+        let cx0 = c.obj.getX() - CX
+        let cy0 = c.obj.getY() - CY
+        let d2 = cx0 * cx0 + cy0 * cy0
+        let maxR = CHAMBER_R - 8
+        if d2 > maxR * maxR then
+            let dd = math.sqrt(d2)
+            let nx = cx0 / dd
+            let ny = cy0 / dd
+            c.obj.setXY(CX + nx * (maxR - 2), CY + ny * (maxR - 2)).setDx(-nx * 60).setDy(-ny * 60)
+        end
+    end
+
+    updateHudDynamic()
+end
+
+px.run(update)

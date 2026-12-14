@@ -1,0 +1,599 @@
+-- 복합개체 편집기가 만든 모듈입니다. 고치지 말고 편집기에서 다시 내보내세요.
+-- 쓰기: import ani.aria.aria   let h = aria.spawn(x, y)   h.play('idle')
+-- 부품 16개, 클립 4개, 원본 ani-aria.json (60 FPS로 만들었습니다)
+import pixel as px
+
+let SHEET_EYES = px.ImageSheet(here('eyes.png'), 36, 14, 4)
+let SHEET_MOUTH = px.ImageSheet(here('mouth.png'), 16, 10, 5)
+let SHEET_BROOCH = px.ImageSheet(here('brooch.png'), 12, 12, 4)
+
+class Aria(px.Group)
+    let parts = nil
+    let clock = nil
+    let clipName = nil
+    let onEvent = nil
+    let gen = 0
+    func init()
+        super.init()
+        self.parts = {=}
+        let p_root = px.Group()
+        self.add(p_root)
+        self.parts['root'] = p_root
+        let p_cape_back = px.Shape({{-22, -20}, {22, -20}, {34, 18}, {-34, 18}}, '#4a1b2f')
+        p_root.add(p_cape_back)
+        self.parts['cape_back'] = p_cape_back
+        let p_hair_back = px.Image(here('hair_back.png'))
+        p_root.add(p_hair_back)
+        self.parts['hair_back'] = p_hair_back
+        let p_body_piv = px.Group()
+        p_root.add(p_body_piv)
+        self.parts['body_piv'] = p_body_piv
+        let p_torso = px.Image(here('torso.png'))
+        p_body_piv.add(p_torso)
+        self.parts['torso'] = p_torso
+        let p_head_piv = px.Group()
+        p_body_piv.add(p_head_piv)
+        self.parts['head_piv'] = p_head_piv
+        let p_face = px.Image(here('face.png'))
+        p_head_piv.add(p_face)
+        self.parts['face'] = p_face
+        let p_eyes = px.Sprite(SHEET_EYES)
+        p_head_piv.add(p_eyes)
+        self.parts['eyes'] = p_eyes
+        let p_brows = px.Image(here('brows.png'))
+        p_head_piv.add(p_brows)
+        self.parts['brows'] = p_brows
+        let p_mouth = px.Sprite(SHEET_MOUTH)
+        p_head_piv.add(p_mouth)
+        self.parts['mouth'] = p_mouth
+        let p_hair_l = px.Image(here('hair_l.png'))
+        p_head_piv.add(p_hair_l)
+        self.parts['hair_l'] = p_hair_l
+        let p_hair_r = px.Image(here('hair_r.png'))
+        p_head_piv.add(p_hair_r)
+        self.parts['hair_r'] = p_hair_r
+        let p_hair_front = px.Image(here('hair_front.png'))
+        p_head_piv.add(p_hair_front)
+        self.parts['hair_front'] = p_hair_front
+        let p_ahoge = px.Image(here('ahoge.png'))
+        p_head_piv.add(p_ahoge)
+        self.parts['ahoge'] = p_ahoge
+        let p_scarf = px.Image(here('scarf.png'))
+        p_body_piv.add(p_scarf)
+        self.parts['scarf'] = p_scarf
+        let p_brooch = px.Sprite(SHEET_BROOCH)
+        p_body_piv.add(p_brooch)
+        self.parts['brooch'] = p_brooch
+        self.clock = px.Group()
+        self.add(self.clock)
+        self.reset()
+    end
+
+    -- 부품 하나(이름은 편집기의 부품 이름)
+    func part(id)
+        return self.parts[id]
+    end
+
+    -- 움직임을 멈추고 모든 부품을 처음 자세로 되돌린다
+    func reset()
+        self.stop()
+        let p_root = self.parts['root']
+        p_root.setXY(0, 0)
+        p_root.setRot(0)
+        p_root.setScaleX(1)
+        p_root.setScaleY(1)
+        p_root.setAlpha(1)
+        p_root.show()
+        p_root.stopMove()
+        let p_cape_back = self.parts['cape_back']
+        p_cape_back.setAnchor(0.5, 0.2)
+        p_cape_back.setXY(0, -18)
+        p_cape_back.setRot(0)
+        p_cape_back.setScaleX(1)
+        p_cape_back.setScaleY(1)
+        p_cape_back.setAlpha(1)
+        p_cape_back.show()
+        p_cape_back.stopMove()
+        let p_hair_back = self.parts['hair_back']
+        p_hair_back.setAnchor(0.5, 0.18)
+        p_hair_back.setXY(0, -56)
+        p_hair_back.setRot(0)
+        p_hair_back.setScaleX(1)
+        p_hair_back.setScaleY(1)
+        p_hair_back.setAlpha(1)
+        p_hair_back.show()
+        p_hair_back.stopMove()
+        let p_body_piv = self.parts['body_piv']
+        p_body_piv.setXY(0, -22)
+        p_body_piv.setRot(0)
+        p_body_piv.setScaleX(1)
+        p_body_piv.setScaleY(1)
+        p_body_piv.setAlpha(1)
+        p_body_piv.show()
+        p_body_piv.stopMove()
+        let p_torso = self.parts['torso']
+        p_torso.setXY(0, 0)
+        p_torso.setRot(0)
+        p_torso.setScaleX(1)
+        p_torso.setScaleY(1)
+        p_torso.setAlpha(1)
+        p_torso.show()
+        p_torso.stopMove()
+        let p_head_piv = self.parts['head_piv']
+        p_head_piv.setXY(0, -20)
+        p_head_piv.setRot(0)
+        p_head_piv.setScaleX(1)
+        p_head_piv.setScaleY(1)
+        p_head_piv.setAlpha(1)
+        p_head_piv.show()
+        p_head_piv.stopMove()
+        let p_face = self.parts['face']
+        p_face.setAnchor(0.5, 0.72)
+        p_face.setXY(0, -10)
+        p_face.setRot(0)
+        p_face.setScaleX(1)
+        p_face.setScaleY(1)
+        p_face.setAlpha(1)
+        p_face.show()
+        p_face.stopMove()
+        let p_eyes = self.parts['eyes']
+        p_eyes.setXY(0, -18)
+        p_eyes.setRot(0)
+        p_eyes.setScaleX(1)
+        p_eyes.setScaleY(1)
+        p_eyes.setAlpha(1)
+        p_eyes.show()
+        p_eyes.stopMove()
+        p_eyes.play({time = 1, frames = {0, 0}}, px.INF)
+        let p_brows = self.parts['brows']
+        p_brows.setXY(0, -26)
+        p_brows.setRot(0)
+        p_brows.setScaleX(1)
+        p_brows.setScaleY(1)
+        p_brows.setAlpha(1)
+        p_brows.show()
+        p_brows.stopMove()
+        let p_mouth = self.parts['mouth']
+        p_mouth.setXY(0, -7)
+        p_mouth.setRot(0)
+        p_mouth.setScaleX(1)
+        p_mouth.setScaleY(1)
+        p_mouth.setAlpha(1)
+        p_mouth.show()
+        p_mouth.stopMove()
+        p_mouth.play({time = 1, frames = {0, 0}}, px.INF)
+        let p_hair_l = self.parts['hair_l']
+        p_hair_l.setAnchor(0.55, 0.12)
+        p_hair_l.setXY(-20, -27)
+        p_hair_l.setRot(0)
+        p_hair_l.setScaleX(1)
+        p_hair_l.setScaleY(1)
+        p_hair_l.setAlpha(1)
+        p_hair_l.show()
+        p_hair_l.stopMove()
+        let p_hair_r = self.parts['hair_r']
+        p_hair_r.setAnchor(0.45, 0.12)
+        p_hair_r.setXY(20, -27)
+        p_hair_r.setRot(0)
+        p_hair_r.setScaleX(1)
+        p_hair_r.setScaleY(1)
+        p_hair_r.setAlpha(1)
+        p_hair_r.show()
+        p_hair_r.stopMove()
+        let p_hair_front = self.parts['hair_front']
+        p_hair_front.setAnchor(0.5, 0.18)
+        p_hair_front.setXY(0, -36)
+        p_hair_front.setRot(0)
+        p_hair_front.setScaleX(1)
+        p_hair_front.setScaleY(1)
+        p_hair_front.setAlpha(1)
+        p_hair_front.show()
+        p_hair_front.stopMove()
+        let p_ahoge = self.parts['ahoge']
+        p_ahoge.setAnchor(0.45, 0.88)
+        p_ahoge.setXY(1, -39)
+        p_ahoge.setRot(0)
+        p_ahoge.setScaleX(1)
+        p_ahoge.setScaleY(1)
+        p_ahoge.setAlpha(1)
+        p_ahoge.show()
+        p_ahoge.stopMove()
+        let p_scarf = self.parts['scarf']
+        p_scarf.setAnchor(0.5, 0.45)
+        p_scarf.setXY(0, -15)
+        p_scarf.setRot(0)
+        p_scarf.setScaleX(1)
+        p_scarf.setScaleY(1)
+        p_scarf.setAlpha(1)
+        p_scarf.show()
+        p_scarf.stopMove()
+        let p_brooch = self.parts['brooch']
+        p_brooch.setXY(0, -11)
+        p_brooch.setRot(0)
+        p_brooch.setScaleX(1)
+        p_brooch.setScaleY(1)
+        p_brooch.setAlpha(1)
+        p_brooch.show()
+        p_brooch.stopMove()
+        p_brooch.play({time = 1, frames = {0, 1, 2, 1}}, px.INF)
+    end
+
+    -- 모든 부품의 움직임을 멈춘다(자세는 그대로)
+    func stop()
+        self.gen = self.gen + 1
+        self.clock.stopShift()
+        self.clipName = nil
+        for _, p in self.parts do
+            p.stopShift()
+        end
+        self.parts['eyes'].stop()
+        self.parts['mouth'].stop()
+        self.parts['brooch'].stop()
+    end
+
+    -- 일시 정지와 이어가기(클립, 부품의 움직임, 스프라이트)
+    func pause()
+        self.clock.pauseShift()
+        for _, p in self.parts do
+            p.pauseShift()
+        end
+        self.parts['eyes'].pause()
+        self.parts['mouth'].pause()
+        self.parts['brooch'].pause()
+    end
+
+    func resume()
+        self.clock.resumeShift()
+        for _, p in self.parts do
+            p.resumeShift()
+        end
+        self.parts['eyes'].resume()
+        self.parts['mouth'].resume()
+        self.parts['brooch'].resume()
+    end
+
+    -- 지금 돌고 있는 클립의 이름(없으면 nil)
+    func playing()
+        return self.clipName
+    end
+
+    -- 클립을 처음 자세에서 시작한다. loops: 되풀이 횟수(없으면 편집기에서 정한 대로), onEnd(h): 끝났을 때
+    func play(name, loops = nil, onEnd = nil)
+        self.reset()
+        self.clipName = name
+        if name == 'idle' then
+            self.play_idle(loops, onEnd)
+        elseif name == 'blink' then
+            self.play_blink(loops, onEnd)
+        elseif name == 'talk' then
+            self.play_talk(loops, onEnd)
+        elseif name == 'happy' then
+            self.play_happy(loops, onEnd)
+        else
+            self.clipName = nil
+            error('모르는 클립: {name}', 2)
+        end
+    end
+
+    func play_idle(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then math.HUGE else loops
+        let p_hair_back = self.parts['hair_back']
+        let p_body_piv = self.parts['body_piv']
+        let p_head_piv = self.parts['head_piv']
+        let p_eyes = self.parts['eyes']
+        let p_brows = self.parts['brows']
+        let p_mouth = self.parts['mouth']
+        let p_hair_l = self.parts['hair_l']
+        let p_hair_r = self.parts['hair_r']
+        let p_ahoge = self.parts['ahoge']
+        let p_brooch = self.parts['brooch']
+        p_hair_back.setY(-56)
+        p_hair_back.setRot(0.8)
+        p_body_piv.setY(-22)
+        p_body_piv.setScaleY(1)
+        p_head_piv.setY(-20.1)
+        p_head_piv.setRot(-1.2)
+        p_brows.setY(-26)
+        p_hair_l.setRot(1.4)
+        p_hair_r.setRot(-1.4)
+        p_ahoge.setRot(-3.5)
+        p_eyes.play({time = 1, frames = {0, 0}}, px.INF)
+        p_mouth.play({time = 1, frames = {0, 0}}, px.INF)
+        p_brooch.play({time = 1, frames = {0, 1, 2, 1}}, px.INF)
+        p_hair_back.shift({{time = 2 / 60, y = -56.0019, rot = 0.8172}, {time = 2 / 60, y = -56.0076, rot = 0.8625}, {time = 2 / 60, y = -56.0168, rot = 0.9266}, {time = 2 / 60, y = -56.0295, rot = 1}, {time = 2 / 60, y = -56.0454, rot = 1.0734}, {time = 2 / 60, y = -56.0645, rot = 1.1375}, {time = 2 / 60, y = -56.0864, rot = 1.1828}, {time = 2 / 60, y = -56.1111, rot = 1.2}, {time = 8 / 60, y = -56.2344, rot = 1.142}, {time = 0.05, y = -56.2892, rot = 1.093}, {time = 0.15, y = -56.4746, rot = 0.8719}, {time = 0.05, y = -56.5415, rot = 0.7774}, {time = 0.15, y = -56.75, rot = 0.4477}, {time = 2 / 60, y = -56.7968, rot = 0.3672}, {time = 10 / 60, y = -57.0254, rot = -0.0567}, {time = 1 / 60, y = -57.0472, rot = -0.1}, {time = 11 / 60, y = -57.2656, rot = -0.5672}, {time = 0.2, y = -57.4355, rot = -1.0099}, {time = 11 / 60, y = -57.4995, rot = -1.293}, {time = 1 / 60, y = -57.5, rot = -1.3108}, {time = 10 / 60, y = -57.4413, rot = -1.4}, {time = 1 / 60, y = -57.4296, rot = -1.3988}, {time = 8 / 60, y = -57.3045, rot = -1.3103}, {time = 2 / 60, y = -57.2656, rot = -1.2686}, {time = 8 / 60, y = -57.0871, rot = -1.0394}, {time = 0.05, y = -57.0128, rot = -0.9323}, {time = 0.1, y = -56.8568, rot = -0.6934}, {time = 4 / 60, y = -56.75, rot = -0.5216}, {time = 5 / 60, y = -56.6167, rot = -0.3}, {time = 0.1, y = -56.4621, rot = -0.0348}, {time = 0.05, y = -56.3889, rot = 0.0934}, {time = 7 / 60, y = -56.2344, rot = 0.369}, {time = 0.05, y = -56.1771, rot = 0.4728}, {time = 8 / 60, y = -56.0587, rot = 0.6903}, {time = 1 / 60, y = -56.048, rot = 0.7103}, {time = 0.15, y = -56, rot = 0.8}}, laps)
+        p_body_piv.shift({{time = 11 / 60, y = -22.0617, scaleY = 1.0007}, {time = 0.2, y = -22.2438, scaleY = 1.0029}, {time = 11 / 60, y = -22.4805, scaleY = 1.0058}, {time = 11 / 60, y = -22.75, scaleY = 1.009}, {time = 11 / 60, y = -23.0195, scaleY = 1.0122}, {time = 0.2, y = -23.2749, scaleY = 1.0153}, {time = 11 / 60, y = -23.4383, scaleY = 1.0173}, {time = 11 / 60, y = -23.5, scaleY = 1.018}, {time = 11 / 60, y = -23.4383, scaleY = 1.0173}, {time = 0.2, y = -23.2562, scaleY = 1.0151}, {time = 11 / 60, y = -23.0195, scaleY = 1.0122}, {time = 11 / 60, y = -22.75, scaleY = 1.009}, {time = 11 / 60, y = -22.4805, scaleY = 1.0058}, {time = 0.2, y = -22.2251, scaleY = 1.0027}, {time = 11 / 60, y = -22.0617, scaleY = 1.0007}, {time = 11 / 60, y = -22, scaleY = 1}}, laps)
+        p_head_piv.shift({{time = 1 / 60, y = -20.0972, rot = -1.199}, {time = 2 / 60, y = -20.0784, rot = -1.1915}, {time = 1 / 60, y = -20.0648, rot = -1.185}, {time = 1 / 60, y = -20.05, rot = -1.1768}, {time = 1 / 60, y = -20.0352, rot = -1.1669}, {time = 2 / 60, y = -20.0104, rot = -1.142}, {time = 1 / 60, y = -20.0028, rot = -1.1272}, {time = 1 / 60, y = -20, rot = -1.1108}, {time = 1 / 60, y = -20.0004, rot = -1.093}, {time = 10 / 60, y = -20.0412, rot = -0.8414}, {time = 2 / 60, y = -20.0566, rot = -0.7774}, {time = 10 / 60, y = -20.1625, rot = -0.4077}, {time = 1 / 60, y = -20.1754, rot = -0.3672}, {time = 10 / 60, y = -20.3203, rot = 0.0567}, {time = 1 / 60, y = -20.3361, rot = 0.1}, {time = 10 / 60, y = -20.5, rot = 0.5262}, {time = 1 / 60, y = -20.5167, rot = 0.5672}, {time = 10 / 60, y = -20.6797, rot = 0.9439}, {time = 2 / 60, y = -20.7106, rot = 1.0099}, {time = 10 / 60, y = -20.85, rot = 1.2737}, {time = 1 / 60, y = -20.8621, rot = 1.293}, {time = 10 / 60, y = -20.9588, rot = 1.399}, {time = 1 / 60, y = -20.9657, rot = 1.4}, {time = 10 / 60, y = -21, rot = 1.3108}, {time = 1 / 60, y = -20.9996, rot = 1.293}, {time = 0.15, y = -20.9613, rot = 1.0719}, {time = 0.05, y = -20.9364, rot = 0.9774}, {time = 7 / 60, y = -20.8594, rot = 0.7259}, {time = 4 / 60, y = -20.8056, rot = 0.5672}, {time = 0.1, y = -20.7152, rot = 0.3158}, {time = 5 / 60, y = -20.6339, rot = 0.1}, {time = 5 / 60, y = -20.55, rot = -0.1158}, {time = 0.1, y = -20.4495, rot = -0.3672}, {time = 4 / 60, y = -20.3848, rot = -0.5259}, {time = 8 / 60, y = -20.2668, rot = -0.8099}, {time = 2 / 60, y = -20.2406, rot = -0.8719}, {time = 0.15, y = -20.1464, rot = -1.093}, {time = 1 / 60, y = -20.1387, rot = -1.1108}, {time = 10 / 60, y = -20.1, rot = -1.2}}, laps)
+        p_brows.shift({{time = 118 / 60}, {time = 1 / 60, y = -25.475}, {time = 1 / 60, y = -25.1}, {time = 1 / 60, y = -24.875}, {time = 1 / 60, y = -24.8}, {time = 1 / 60, y = -24.8336}, {time = 2 / 60, y = -25.0592}, {time = 1 / 60, y = -25.2224}, {time = 1 / 60, y = -25.4}, {time = 1 / 60, y = -25.5776}, {time = 2 / 60, y = -25.8752}, {time = 1 / 60, y = -25.9664}, {time = 1 / 60, y = -26}, {time = 0.8}}, laps)
+        p_hair_l.shift({{time = 0.2, rot = 1.2678}, {time = 13 / 60, rot = 0.8815}, {time = 0.2, rot = 0.376}, {time = 0.2, rot = -0.2}, {time = 0.2, rot = -0.776}, {time = 13 / 60, rot = -1.3182}, {time = 0.2, rot = -1.6678}, {time = 0.2, rot = -1.8}, {time = 10 / 60, rot = -1.6688}, {time = 11 / 60, rot = -1.2779}, {time = 10 / 60, rot = -0.7738}, {time = 10 / 60, rot = -0.2}, {time = 10 / 60, rot = 0.3738}, {time = 11 / 60, rot = 0.9218}, {time = 10 / 60, rot = 1.2688}, {time = 10 / 60, rot = 1.4}}, laps)
+        p_hair_r.shift({{time = 0.2, rot = -1.2678}, {time = 13 / 60, rot = -0.8815}, {time = 0.2, rot = -0.376}, {time = 0.2, rot = 0.2}, {time = 0.2, rot = 0.776}, {time = 13 / 60, rot = 1.3182}, {time = 0.2, rot = 1.6678}, {time = 0.2, rot = 1.8}, {time = 10 / 60, rot = 1.6688}, {time = 11 / 60, rot = 1.2779}, {time = 10 / 60, rot = 0.7738}, {time = 10 / 60, rot = 0.2}, {time = 10 / 60, rot = -0.3738}, {time = 11 / 60, rot = -0.9218}, {time = 10 / 60, rot = -1.2688}, {time = 10 / 60, rot = -1.4}}, laps)
+        p_ahoge.shift({{time = 0.2, rot = -3.1695}, {time = 13 / 60, rot = -2.2038}, {time = 0.2, rot = -0.94}, {time = 0.2, rot = 0.5}, {time = 0.2, rot = 1.94}, {time = 13 / 60, rot = 3.2956}, {time = 0.2, rot = 4.1695}, {time = 0.2, rot = 4.5}, {time = 10 / 60, rot = 4.1721}, {time = 11 / 60, rot = 3.1947}, {time = 10 / 60, rot = 1.9344}, {time = 10 / 60, rot = 0.5}, {time = 10 / 60, rot = -0.9344}, {time = 11 / 60, rot = -2.3044}, {time = 10 / 60, rot = -3.1721}, {time = 10 / 60, rot = -3.5}}, laps)
+        func ev0(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_eyes.play({time = 0.22, frames = {1, 2, 2, 1, 0}}, 1)
+        end
+        func ev1(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('blink')
+            end
+        end
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                p_eyes.play({time = 1, frames = {0, 0}}, px.INF)
+                p_mouth.play({time = 1, frames = {0, 0}}, px.INF)
+                p_brooch.play({time = 1, frames = {0, 1, 2, 1}}, px.INF)
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 118 / 60, onEnd = ev0}, {time = 2 / 60, onEnd = ev1}, {time = 1, onEnd = lapEnd}}, laps)
+    end
+
+    func play_blink(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then 1 else loops
+        let p_head_piv = self.parts['head_piv']
+        let p_eyes = self.parts['eyes']
+        let p_brows = self.parts['brows']
+        let p_mouth = self.parts['mouth']
+        let p_ahoge = self.parts['ahoge']
+        let p_brooch = self.parts['brooch']
+        p_head_piv.setY(-20)
+        p_brows.setY(-26)
+        p_ahoge.setRot(0)
+        p_eyes.play({time = 0.22, frames = {1, 2, 2, 1, 0}}, 1)
+        p_mouth.play({time = 1, frames = {0, 0}}, px.INF)
+        p_brooch.play({time = 1, frames = {0, 1, 2, 1}}, px.INF)
+        p_head_piv.shift({{time = 1 / 60, y = -19.712}, {time = 1 / 60, y = -19.488}, {time = 1 / 60, y = -19.328}, {time = 1 / 60, y = -19.232}, {time = 1 / 60, y = -19.2}, {time = 1 / 60, y = -19.2186}, {time = 2 / 60, y = -19.3461}, {time = 1 / 60, y = -19.4404}, {time = 2 / 60, y = -19.6544}, {time = 1 / 60, y = -19.7596}, {time = 1 / 60, y = -19.8539}, {time = 2 / 60, y = -19.9814}, {time = 1 / 60, y = -20}}, laps)
+        p_brows.shift({{time = 1 / 60, y = -25.3}, {time = 1 / 60, y = -24.8}, {time = 1 / 60, y = -24.5}, {time = 1 / 60, y = -24.4}, {time = 2 / 60, y = -24.5185}, {time = 1 / 60, y = -24.65}, {time = 2 / 60, y = -25.0019}, {time = 1 / 60, y = -25.2}, {time = 2 / 60, y = -25.5852}, {time = 1 / 60, y = -25.75}, {time = 2 / 60, y = -25.9685}, {time = 1 / 60, y = -26}}, laps)
+        p_ahoge.shift({{time = 1 / 60, rot = 1.8333}, {time = 1 / 60, rot = 3.3333}, {time = 1 / 60, rot = 4.5}, {time = 1 / 60, rot = 5.3333}, {time = 1 / 60, rot = 5.8333}, {time = 1 / 60, rot = 6}, {time = 1 / 60, rot = 5.832}, {time = 2 / 60, rot = 4.704}, {time = 1 / 60, rot = 3.888}, {time = 1 / 60, rot = 3}, {time = 1 / 60, rot = 2.112}, {time = 2 / 60, rot = 0.624}, {time = 1 / 60, rot = 0.168}, {time = 1 / 60, rot = 0}}, laps)
+        func ev0(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('eye_close')
+            end
+        end
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                p_eyes.play({time = 0.22, frames = {1, 2, 2, 1, 0}}, 1)
+                p_mouth.play({time = 1, frames = {0, 0}}, px.INF)
+                p_brooch.play({time = 1, frames = {0, 1, 2, 1}}, px.INF)
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 4 / 60, onEnd = ev0}, {time = 0.2, onEnd = lapEnd}}, laps)
+    end
+
+    func play_talk(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then math.HUGE else loops
+        let p_hair_back = self.parts['hair_back']
+        let p_body_piv = self.parts['body_piv']
+        let p_head_piv = self.parts['head_piv']
+        let p_eyes = self.parts['eyes']
+        let p_brows = self.parts['brows']
+        let p_mouth = self.parts['mouth']
+        let p_hair_l = self.parts['hair_l']
+        let p_hair_r = self.parts['hair_r']
+        let p_ahoge = self.parts['ahoge']
+        let p_brooch = self.parts['brooch']
+        p_hair_back.setRot(1.8)
+        p_body_piv.setY(-22)
+        p_body_piv.setScaleY(1)
+        p_head_piv.setY(-20)
+        p_head_piv.setRot(-2.5)
+        p_brows.setY(-26)
+        p_hair_l.setRot(2.5)
+        p_hair_r.setRot(-2.5)
+        p_ahoge.setRot(-5)
+        p_mouth.play({time = 0.72, frames = {1, 2, 1, 3, 2, 0, 1, 2, 3, 1}}, px.INF)
+        p_eyes.play({time = 1, frames = {0, 0}}, px.INF)
+        p_brooch.play({time = 0.4, frames = {1, 2, 3, 2}}, px.INF)
+        p_hair_back.shift({{time = 4 / 60, rot = 1.6056}, {time = 4 / 60, rot = 1.0984}, {time = 0.05, rot = 0.581}, {time = 4 / 60, rot = -0.2}, {time = 4 / 60, rot = -0.981}, {time = 4 / 60, rot = -1.6483}, {time = 0.05, rot = -2.0056}, {time = 4 / 60, rot = -2.2}, {time = 4 / 60, rot = -2.0153}, {time = 4 / 60, rot = -1.5335}, {time = 0.05, rot = -1.042}, {time = 4 / 60, rot = -0.3}, {time = 4 / 60, rot = 0.442}, {time = 4 / 60, rot = 1.0759}, {time = 0.05, rot = 1.4153}, {time = 4 / 60, rot = 1.6}, {time = 4 / 60, rot = 1.4117}, {time = 0.05, rot = 1.0688}, {time = 4 / 60, rot = 0.4381}, {time = 0.05, rot = -0.1}, {time = 4 / 60, rot = -0.8087}, {time = 0.05, rot = -1.2688}, {time = 4 / 60, rot = -1.6913}, {time = 0.05, rot = -1.8}, {time = 0.05, rot = -1.5813}, {time = 2 / 60, rot = -1.2375}, {time = 0.05, rot = -0.5328}, {time = 2 / 60, rot = 0}, {time = 0.05, rot = 0.7857}, {time = 2 / 60, rot = 1.2375}, {time = 0.05, rot = 1.6992}, {time = 2 / 60, rot = 1.8}}, laps)
+        p_body_piv.shift({{time = 4 / 60, y = -22.0831, scaleY = 1.0012}, {time = 0.05, y = -22.2344, scaleY = 1.0034}, {time = 4 / 60, y = -22.5126, scaleY = 1.0075}, {time = 0.05, y = -22.75, scaleY = 1.011}, {time = 4 / 60, y = -23.0627, scaleY = 1.0156}, {time = 0.05, y = -23.2656, scaleY = 1.0186}, {time = 4 / 60, y = -23.452, scaleY = 1.0213}, {time = 0.05, y = -23.5, scaleY = 1.022}, {time = 0.05, y = -23.4447, scaleY = 1.0212}, {time = 4 / 60, y = -23.2324, scaleY = 1.0181}, {time = 0.05, y = -23.005, scaleY = 1.0147}, {time = 0.05, y = -22.75, scaleY = 1.011}, {time = 0.05, y = -22.495, scaleY = 1.0073}, {time = 4 / 60, y = -22.2028, scaleY = 1.003}, {time = 0.05, y = -22.0553, scaleY = 1.0008}, {time = 0.05, y = -22, scaleY = 1}, {time = 4 / 60, y = -22.0665, scaleY = 1.001}, {time = 0.05, y = -22.1875, scaleY = 1.0028}, {time = 4 / 60, y = -22.4101, scaleY = 1.0062}, {time = 0.05, y = -22.6, scaleY = 1.009}, {time = 4 / 60, y = -22.8501, scaleY = 1.0128}, {time = 0.05, y = -23.0125, scaleY = 1.0152}, {time = 4 / 60, y = -23.1616, scaleY = 1.0174}, {time = 0.05, y = -23.2, scaleY = 1.018}, {time = 0.05, y = -23.1558, scaleY = 1.0173}, {time = 4 / 60, y = -22.9859, scaleY = 1.0148}, {time = 0.05, y = -22.804, scaleY = 1.0121}, {time = 0.05, y = -22.6, scaleY = 1.009}, {time = 0.05, y = -22.396, scaleY = 1.0059}, {time = 4 / 60, y = -22.1622, scaleY = 1.0024}, {time = 0.05, y = -22.0442, scaleY = 1.0007}, {time = 0.05, y = -22, scaleY = 1}}, laps)
+        p_head_piv.shift({{time = 2 / 60, y = -20.3516, rot = -2.3957}, {time = 1 / 60, y = -20.5098, rot = -2.2723}, {time = 1 / 60, y = -20.6563, rot = -2.1074}, {time = 2 / 60, y = -20.9141, rot = -1.6719}, {time = 2 / 60, y = -21.125, rot = -1.1259}, {time = 1 / 60, y = -21.2129, rot = -0.823}, {time = 1 / 60, y = -21.2891, rot = -0.5064}, {time = 2 / 60, y = -21.4063, rot = 0.15}, {time = 2 / 60, y = -21.4766, rot = 0.8064}, {time = 1 / 60, y = -21.4941, rot = 1.123}, {time = 1 / 60, y = -21.5, rot = 1.4259}, {time = 2 / 60, y = -21.4314, rot = 1.9719}, {time = 0.05, y = -21.1228, rot = 2.5723}, {time = 2 / 60, y = -20.8278, rot = 2.7732}, {time = 1 / 60, y = -20.666, rot = 2.8}, {time = 1 / 60, y = -20.5, rot = 2.785}, {time = 2 / 60, y = -20.1722, rot = 2.6712}, {time = 1 / 60, y = -20.0185, rot = 2.5765}, {time = 2 / 60, y = -19.7524, rot = 2.3216}, {time = 2 / 60, y = -19.5686, rot = 1.9931}, {time = 2 / 60, y = -19.5, rot = 1.6074}, {time = 1 / 60, y = -19.5055, rot = 1.3982}, {time = 0.05, y = -19.5826, rot = 0.7297}, {time = 1 / 60, y = -19.6259, rot = 0.5}, {time = 0.05, y = -19.7982, rot = -0.1808}, {time = 1 / 60, y = -19.8672, rot = -0.3982}, {time = 2 / 60, y = -20.0181, rot = -0.8064}, {time = 2 / 60, y = -20.181, rot = -1.1655}, {time = 2 / 60, y = -20.35, rot = -1.4593}, {time = 1 / 60, y = -20.4349, rot = -1.5765}, {time = 0.05, y = -20.6819, rot = -1.785}, {time = 1 / 60, y = -20.7593, rot = -1.8}, {time = 0.05, y = -20.9655, rot = -1.6452}, {time = 0.05, y = -21.1174, rot = -1.2322}, {time = 1 / 60, y = -21.1524, rot = -1.0506}, {time = 0.05, y = -21.2, rot = -0.414}, {time = 0.05, y = -21.1398, rot = 0.3}, {time = 0.05, y = -20.9812, rot = 1.014}, {time = 0.05, y = -20.757, rot = 1.6506}, {time = 1 / 60, y = -20.6734, rot = 1.8322}, {time = 2 / 60, y = -20.5, rot = 2.1324}, {time = 1 / 60, y = -20.4127, rot = 2.2452}, {time = 2 / 60, y = -20.243, rot = 2.3818}, {time = 1 / 60, y = -20.163, rot = 2.4}, {time = 2 / 60, y = -20.0188, rot = 2.3286}, {time = 2 / 60, y = -19.9037, rot = 2.1286}, {time = 1 / 60, y = -19.8602, rot = 1.9871}, {time = 2 / 60, y = -19.8071, rot = 1.6344}, {time = 1 / 60, y = -19.8, rot = 1.4286}, {time = 0.05, y = -19.8121, rot = 0.7254}, {time = 2 / 60, y = -19.8313, rot = 0.2121}, {time = 1 / 60, y = -19.8432, rot = -0.05}, {time = 2 / 60, y = -19.8704, rot = -0.5714}, {time = 2 / 60, y = -19.9, rot = -1.0714}, {time = 0.05, y = -19.9437, rot = -1.7344}, {time = 2 / 60, y = -19.9688, rot = -2.0871}, {time = 2 / 60, y = -19.9879, rot = -2.3433}, {time = 1 / 60, y = -19.9944, rot = -2.4286}, {time = 2 / 60, y = -20, rot = -2.5}}, laps)
+        p_brows.shift({{time = 2 / 60, y = -26.3281}, {time = 2 / 60, y = -26.6125}, {time = 2 / 60, y = -26.8531}, {time = 2 / 60, y = -27.05}, {time = 2 / 60, y = -27.2031}, {time = 2 / 60, y = -27.3125}, {time = 2 / 60, y = -27.3781}, {time = 2 / 60, y = -27.4}, {time = 4 / 60, y = -27.3224}, {time = 0.05, y = -27.1812}, {time = 4 / 60, y = -26.9216}, {time = 0.05, y = -26.7}, {time = 4 / 60, y = -26.4082}, {time = 0.05, y = -26.2188}, {time = 4 / 60, y = -26.0448}, {time = 0.05, y = -26}, {time = 0.05, y = -26.333}, {time = 2 / 60, y = -26.525}, {time = 0.05, y = -26.768}, {time = 2 / 60, y = -26.9}, {time = 0.05, y = -27.053}, {time = 2 / 60, y = -27.125}, {time = 0.05, y = -27.188}, {time = 2 / 60, y = -27.2}, {time = 2 / 60, y = -27.1246}, {time = 0.05, y = -26.785}, {time = 2 / 60, y = -26.4606}, {time = 2 / 60, y = -26.1}, {time = 2 / 60, y = -25.7394}, {time = 0.05, y = -25.2776}, {time = 2 / 60, y = -25.0754}, {time = 2 / 60, y = -25}, {time = 2 / 60, y = -25.0741}, {time = 1 / 60, y = -25.1563}, {time = 2 / 60, y = -25.3762}, {time = 1 / 60, y = -25.5}, {time = 2 / 60, y = -25.7407}, {time = 1 / 60, y = -25.8438}, {time = 2 / 60, y = -25.9803}, {time = 1 / 60, y = -26}, {time = 14 / 60}}, laps)
+        p_hair_l.shift({{time = 4 / 60, rot = 2.1843}, {time = 0.05, rot = 1.6094}, {time = 4 / 60, rot = 0.552}, {time = 0.05, rot = -0.35}, {time = 4 / 60, rot = -1.5382}, {time = 0.05, rot = -2.3094}, {time = 4 / 60, rot = -3.0177}, {time = 0.05, rot = -3.2}, {time = 4 / 60, rot = -2.9376}, {time = 4 / 60, rot = -2.2528}, {time = 0.05, rot = -1.5544}, {time = 4 / 60, rot = -0.5}, {time = 4 / 60, rot = 0.5544}, {time = 4 / 60, rot = 1.4552}, {time = 0.05, rot = 1.9376}, {time = 4 / 60, rot = 2.2}, {time = 4 / 60, rot = 1.923}, {time = 0.05, rot = 1.4188}, {time = 4 / 60, rot = 0.4913}, {time = 0.05, rot = -0.3}, {time = 4 / 60, rot = -1.3423}, {time = 0.05, rot = -2.0187}, {time = 4 / 60, rot = -2.6401}, {time = 0.05, rot = -2.8}, {time = 0.05, rot = -2.5312}, {time = 0.05, rot = -1.8324}, {time = 2 / 60, rot = -1.2072}, {time = 0.05, rot = -0.15}, {time = 0.05, rot = 0.9072}, {time = 0.05, rot = 1.8032}, {time = 2 / 60, rot = 2.2312}, {time = 0.05, rot = 2.5}}, laps)
+        p_hair_r.shift({{time = 4 / 60, rot = -2.1843}, {time = 0.05, rot = -1.6094}, {time = 4 / 60, rot = -0.552}, {time = 0.05, rot = 0.35}, {time = 4 / 60, rot = 1.5382}, {time = 0.05, rot = 2.3094}, {time = 4 / 60, rot = 3.0177}, {time = 0.05, rot = 3.2}, {time = 4 / 60, rot = 2.9376}, {time = 4 / 60, rot = 2.2528}, {time = 0.05, rot = 1.5544}, {time = 4 / 60, rot = 0.5}, {time = 4 / 60, rot = -0.5544}, {time = 4 / 60, rot = -1.4552}, {time = 0.05, rot = -1.9376}, {time = 4 / 60, rot = -2.2}, {time = 4 / 60, rot = -1.923}, {time = 0.05, rot = -1.4188}, {time = 4 / 60, rot = -0.4913}, {time = 0.05, rot = 0.3}, {time = 4 / 60, rot = 1.3423}, {time = 0.05, rot = 2.0187}, {time = 4 / 60, rot = 2.6401}, {time = 0.05, rot = 2.8}, {time = 0.05, rot = 2.5312}, {time = 0.05, rot = 1.8324}, {time = 2 / 60, rot = 1.2072}, {time = 0.05, rot = 0.15}, {time = 0.05, rot = -0.9072}, {time = 0.05, rot = -1.8032}, {time = 2 / 60, rot = -2.2312}, {time = 0.05, rot = -2.5}}, laps)
+        p_ahoge.shift({{time = 0.05, rot = -4.1495}, {time = 2 / 60, rot = -2.8125}, {time = 0.05, rot = -0.072}, {time = 2 / 60, rot = 2}, {time = 0.05, rot = 5.0555}, {time = 2 / 60, rot = 6.8125}, {time = 0.05, rot = 8.608}, {time = 2 / 60, rot = 9}, {time = 0.05, rot = 8.5207}, {time = 4 / 60, rot = 6.6805}, {time = 0.05, rot = 4.7101}, {time = 0.05, rot = 2.5}, {time = 0.05, rot = 0.2899}, {time = 4 / 60, rot = -2.2426}, {time = 0.05, rot = -3.5207}, {time = 0.05, rot = -4}, {time = 0.05, rot = -3.4844}, {time = 0.05, rot = -2.125}, {time = 0.05, rot = -0.2031}, {time = 0.05, rot = 2}, {time = 0.05, rot = 4.2031}, {time = 0.05, rot = 6.125}, {time = 0.05, rot = 7.4844}, {time = 0.05, rot = 8}, {time = 5 / 60, rot = 7.384}, {time = 5 / 60, rot = 5.773}, {time = 4 / 60, rot = 4.0066}, {time = 5 / 60, rot = 1.5}, {time = 5 / 60, rot = -1.0066}, {time = 5 / 60, rot = -3.1577}, {time = 4 / 60, rot = -4.384}, {time = 5 / 60, rot = -5}}, laps)
+        func ev0(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('syl')
+            end
+        end
+        func ev1(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('syl')
+            end
+        end
+        func ev2(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('syl')
+            end
+        end
+        func ev3(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('syl')
+            end
+        end
+        func ev4(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_mouth.play({time = 1, frames = {0, 0}}, px.INF)
+        end
+        func ev5(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_mouth.play({time = 0.56, frames = {1, 0, 3, 1, 2, 1, 0}}, px.INF)
+        end
+        func ev6(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('syl')
+            end
+        end
+        func ev7(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('syl')
+            end
+        end
+        func ev8(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_eyes.play({time = 0.22, frames = {1, 2, 2, 1, 0}}, 1)
+        end
+        func ev9(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('blink')
+            end
+        end
+        func ev10(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('syl')
+            end
+        end
+        func ev11(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            p_mouth.play({time = 1, frames = {0, 0}}, px.INF)
+        end
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                p_mouth.play({time = 0.72, frames = {1, 2, 1, 3, 2, 0, 1, 2, 3, 1}}, px.INF)
+                p_eyes.play({time = 1, frames = {0, 0}}, px.INF)
+                p_brooch.play({time = 0.4, frames = {1, 2, 3, 2}}, px.INF)
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 0.1, onEnd = ev0}, {time = 10 / 60, onEnd = ev1}, {time = 10 / 60, onEnd = ev2}, {time = 10 / 60, onEnd = ev3}, {time = 10 / 60, onEnd = ev4}, {time = 0.2, onEnd = ev5}, {time = 4 / 60, onEnd = ev6}, {time = 0.2, onEnd = ev7}, {time = 2 / 60, onEnd = ev8}, {time = 2 / 60, onEnd = ev9}, {time = 8 / 60, onEnd = ev10}, {time = 0.2, onEnd = ev11}, {time = 10 / 60, onEnd = lapEnd}}, laps)
+    end
+
+    func play_happy(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then math.HUGE else loops
+        let p_hair_back = self.parts['hair_back']
+        let p_body_piv = self.parts['body_piv']
+        let p_head_piv = self.parts['head_piv']
+        let p_eyes = self.parts['eyes']
+        let p_brows = self.parts['brows']
+        let p_mouth = self.parts['mouth']
+        let p_hair_l = self.parts['hair_l']
+        let p_hair_r = self.parts['hair_r']
+        let p_ahoge = self.parts['ahoge']
+        let p_brooch = self.parts['brooch']
+        p_hair_back.setRot(3)
+        p_body_piv.setY(-22)
+        p_head_piv.setRot(-4.5)
+        p_brows.setY(-27.2)
+        p_hair_l.setRot(5.5)
+        p_hair_r.setRot(-5.5)
+        p_ahoge.setRot(-10)
+        p_eyes.play({time = 1, frames = {3, 3}}, px.INF)
+        p_mouth.play({time = 1, frames = {4, 4}}, px.INF)
+        p_brooch.play({time = 0.4, frames = {1, 2, 3, 2}}, px.INF)
+        p_hair_back.shift({{time = 5 / 60, rot = 2.6849}, {time = 4 / 60, rot = 2.0625}, {time = 5 / 60, rot = 0.9835}, {time = 4 / 60, rot = 0}, {time = 5 / 60, rot = -1.2178}, {time = 4 / 60, rot = -2.0625}, {time = 5 / 60, rot = -2.7942}, {time = 4 / 60, rot = -3}, {time = 5 / 60, rot = -2.6849}, {time = 4 / 60, rot = -2.0625}, {time = 5 / 60, rot = -0.9835}, {time = 4 / 60, rot = 0}, {time = 5 / 60, rot = 1.2178}, {time = 4 / 60, rot = 2.0625}, {time = 5 / 60, rot = 2.7942}, {time = 4 / 60, rot = 3}}, laps)
+        p_body_piv.shift({{time = 2 / 60, y = -22.5247}, {time = 0.05, y = -23.196}, {time = 2 / 60, y = -23.5664}, {time = 2 / 60, y = -23.875}, {time = 2 / 60, y = -24.1219}, {time = 0.05, y = -24.3765}, {time = 2 / 60, y = -24.4691}, {time = 2 / 60, y = -24.5}, {time = 2 / 60, y = -24.4691}, {time = 0.05, y = -24.3071}, {time = 2 / 60, y = -24.1219}, {time = 2 / 60, y = -23.875}, {time = 2 / 60, y = -23.5664}, {time = 0.05, y = -22.9877}, {time = 2 / 60, y = -22.5247}, {time = 2 / 60, y = -22}, {time = 2 / 60, y = -22.5247}, {time = 0.05, y = -23.196}, {time = 2 / 60, y = -23.5664}, {time = 2 / 60, y = -23.875}, {time = 2 / 60, y = -24.1219}, {time = 0.05, y = -24.3765}, {time = 2 / 60, y = -24.4691}, {time = 2 / 60, y = -24.5}, {time = 2 / 60, y = -24.4691}, {time = 0.05, y = -24.3071}, {time = 2 / 60, y = -24.1219}, {time = 2 / 60, y = -23.875}, {time = 2 / 60, y = -23.5664}, {time = 0.05, y = -22.9877}, {time = 2 / 60, y = -22.5247}, {time = 2 / 60, y = -22}}, laps)
+        p_head_piv.shift({{time = 5 / 60, rot = -4.0274}, {time = 4 / 60, rot = -3.0938}, {time = 5 / 60, rot = -1.4753}, {time = 4 / 60, rot = 0}, {time = 5 / 60, rot = 1.8268}, {time = 4 / 60, rot = 3.0938}, {time = 5 / 60, rot = 4.1914}, {time = 4 / 60, rot = 4.5}, {time = 5 / 60, rot = 4.0274}, {time = 4 / 60, rot = 3.0938}, {time = 5 / 60, rot = 1.4753}, {time = 4 / 60, rot = 0}, {time = 5 / 60, rot = -1.8268}, {time = 4 / 60, rot = -3.0938}, {time = 5 / 60, rot = -4.1914}, {time = 4 / 60, rot = -4.5}}, laps)
+        p_brows.shift({{time = 5 / 60, y = -27.158}, {time = 4 / 60, y = -27.075}, {time = 5 / 60, y = -26.9311}, {time = 4 / 60, y = -26.8}, {time = 5 / 60, y = -26.6376}, {time = 4 / 60, y = -26.525}, {time = 5 / 60, y = -26.4274}, {time = 4 / 60, y = -26.4}, {time = 5 / 60, y = -26.442}, {time = 4 / 60, y = -26.525}, {time = 5 / 60, y = -26.6689}, {time = 4 / 60, y = -26.8}, {time = 5 / 60, y = -26.9624}, {time = 4 / 60, y = -27.075}, {time = 5 / 60, y = -27.1726}, {time = 4 / 60, y = -27.2}}, laps)
+        p_hair_l.shift({{time = 5 / 60, rot = 4.9224}, {time = 4 / 60, rot = 3.7813}, {time = 5 / 60, rot = 1.8032}, {time = 4 / 60, rot = 0}, {time = 5 / 60, rot = -2.2327}, {time = 4 / 60, rot = -3.7813}, {time = 5 / 60, rot = -5.1228}, {time = 4 / 60, rot = -5.5}, {time = 5 / 60, rot = -4.9224}, {time = 4 / 60, rot = -3.7813}, {time = 5 / 60, rot = -1.8032}, {time = 4 / 60, rot = 0}, {time = 5 / 60, rot = 2.2327}, {time = 4 / 60, rot = 3.7813}, {time = 5 / 60, rot = 5.1228}, {time = 4 / 60, rot = 5.5}}, laps)
+        p_hair_r.shift({{time = 5 / 60, rot = -4.9224}, {time = 4 / 60, rot = -3.7813}, {time = 5 / 60, rot = -1.8032}, {time = 4 / 60, rot = 0}, {time = 5 / 60, rot = 2.2327}, {time = 4 / 60, rot = 3.7813}, {time = 5 / 60, rot = 5.1228}, {time = 4 / 60, rot = 5.5}, {time = 5 / 60, rot = 4.9224}, {time = 4 / 60, rot = 3.7813}, {time = 5 / 60, rot = 1.8032}, {time = 4 / 60, rot = 0}, {time = 5 / 60, rot = -2.2327}, {time = 4 / 60, rot = -3.7813}, {time = 5 / 60, rot = -5.1228}, {time = 4 / 60, rot = -5.5}}, laps)
+        p_ahoge.shift({{time = 2 / 60, rot = -9.2455}, {time = 0.05, rot = -5.8505}, {time = 2 / 60, rot = -2.6063}, {time = 2 / 60, rot = 1}, {time = 2 / 60, rot = 4.6063}, {time = 0.05, rot = 9.2236}, {time = 2 / 60, rot = 11.2455}, {time = 2 / 60, rot = 12}, {time = 2 / 60, rot = 11.2455}, {time = 0.05, rot = 7.8505}, {time = 2 / 60, rot = 4.6063}, {time = 2 / 60, rot = 1}, {time = 2 / 60, rot = -2.6063}, {time = 0.05, rot = -7.2236}, {time = 2 / 60, rot = -9.2455}, {time = 2 / 60, rot = -10}, {time = 2 / 60, rot = -9.2455}, {time = 0.05, rot = -5.8505}, {time = 2 / 60, rot = -2.6063}, {time = 2 / 60, rot = 1}, {time = 2 / 60, rot = 4.6063}, {time = 0.05, rot = 9.2236}, {time = 2 / 60, rot = 11.2455}, {time = 2 / 60, rot = 12}, {time = 2 / 60, rot = 11.2455}, {time = 0.05, rot = 7.8505}, {time = 2 / 60, rot = 4.6063}, {time = 2 / 60, rot = 1}, {time = 2 / 60, rot = -2.6063}, {time = 0.05, rot = -7.2236}, {time = 2 / 60, rot = -9.2455}, {time = 2 / 60, rot = -10}}, laps)
+        func ev0(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('sparkle')
+            end
+        end
+        func ev1(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('sparkle')
+            end
+        end
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                p_eyes.play({time = 1, frames = {3, 3}}, px.INF)
+                p_mouth.play({time = 1, frames = {4, 4}}, px.INF)
+                p_brooch.play({time = 0.4, frames = {1, 2, 3, 2}}, px.INF)
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 0.3, onEnd = ev0}, {time = 0.6, onEnd = ev1}, {time = 0.3, onEnd = lapEnd}}, laps)
+    end
+end
+
+-- 만든다. 그룹이라서 setXY, setRot, shift 같은 것을 그대로 쓴다
+func spawn(x = 0, y = 0)
+    let h = Aria()
+    h.setXY(x, y)
+    return h
+end

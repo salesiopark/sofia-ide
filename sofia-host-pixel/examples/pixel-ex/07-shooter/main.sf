@@ -1,0 +1,207 @@
+-- 07-shooter: 하늘에서 떨어지는 돌을 쏘아 막는다. 대포 둘레를 도는 방패 셋도 돌을 깬다.
+-- 조작: 왼쪽·오른쪽 이동, Z 쏘기(끝난 뒤에는 다시 하기), Esc 끝내기
+-- 보여 주는 것: 상속한 클래스의 update 메서드, true를 돌려 화면에서 빠지기, 회전·투명도, Group의 회전,
+--              그룹 안 객체의 화면 자리(getGlobalXY)
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- 글자 그림 → DotMap의 행 리스트. '.'은 투명한 점, 다른 글자는 colors의 색
+func dots(rows, colors)
+    let out = {}
+    for r in rows do
+        let row = {}
+        for i = 0, len(r) - 1 do
+            row:push(if r[i] == '.' then nil else colors[r[i]])
+        end
+        out:push(row)
+    end
+    return out
+end
+
+const CANNON = {
+    '.....w.....',
+    '....www....',
+    '....wbw....',
+    '..wwwwwww..',
+    '.wwwwwwwww.',
+    'wwrwwwwwrww',
+    'ww.......ww',
+}
+const ROCK = {
+    '..gggg..',
+    '.gglggg.',
+    'gglllggd',
+    'ggllgggd',
+    'gggggddd',
+    'gggggddd',
+    '.ggdddd.',
+    '..dddd..',
+}
+const CANNON_COLORS = {w = '#e8ecf4', b = '#4fb3f0', r = '#e53b3b'}
+const ROCK_COLORS = {g = '#a08a72', l = '#c9b49a', d = '#6b5a48'}
+
+const GROUND = HEIGHT - 20
+
+-- 게임 상태 (아래의 클래스와 함수가 쓰므로 먼저 선언한다)
+let rocks = {}
+let shots = {}
+let score = 0
+let lives = 3
+let over = false
+let cooldown = 0
+
+-- 소리: 파일을 한 번 읽어 두고 필요할 때마다 울린다 (같은 소리가 겹쳐 울려도 된다)
+let shotSound = px.Sound('shot.wav').setVolume(0.5)
+let boomSound = px.Sound('boom.wav')
+let hurtSound = px.Sound('hurt.wav')
+
+-- ---------------------------------------------------------------- 객체들
+
+class Burst(px.Circle)                  -- 깨진 자리: 커지면서 흐려진다
+    let age = 0
+    func init(x, y)
+        super.init(2, nil)
+        self.setLineColor('#f7d84a').setLineWidth(2).setX(x).setY(y)
+    end
+    func update(dt)
+        self.age += 1
+        self.setRadius(2 + self.age).setAlpha(math.max(0, 1 - self.age / 16))
+        return self.age >= 16           -- true: 화면에서 빠진다
+    end
+end
+
+class Rock(px.DotMap)
+    let speed = 1
+    let spin = 0
+    let gone = false
+    func init(x, speed)
+        super.init(dots(ROCK, ROCK_COLORS))
+        let size = math.random(2, 4)
+        self.setX(x).setY(-12).setScale(size)
+        self.speed = speed
+        self.spin = math.random(-6, 6)
+    end
+    func radius() return 4 * self.getScaleX() end
+    func update(dt)
+        if self.gone then return true end
+        if over then return false end       -- 끝난 뒤에는 멈춘다
+        self.setY(self.getY() + self.speed).setRot(self.getRot() + self.spin)
+        if self.getY() > GROUND then    -- 땅에 닿았다
+            lives -= 1
+            hurt()
+            Burst(self.getX(), GROUND)
+            self.gone = true
+            return true
+        end
+        return false
+    end
+    func smash()
+        if self.gone then return end
+        self.gone = true
+        score += 10
+        Burst(self.getX(), self.getY())
+        boomSound.play()
+        px.Text('+10', '#f7d84a').setX(self.getX()).setY(self.getY() - 10)
+            .shift({time = 0.4, y = self.getY() - 30, alpha = 0, onEnd = func(o) o.remove() end})   -- 떠오르며 흐려지고 빠진다
+    end
+end
+
+class Shot(px.Rect)
+    let gone = false
+    func init(x, y)
+        super.init(2, 6, '#7fd650')
+        self.setX(x).setY(y)
+    end
+    func update(dt)
+        self.setY(self.getY() - 6)
+        return self.gone or self.getY() < -10
+    end
+end
+
+-- 땅이 먼저: 먼저 만든 것이 아래에 그려진다
+px.Rect(WIDTH, HEIGHT - GROUND, '#2a2f45').setX(WIDTH / 2).setY((GROUND + HEIGHT) / 2 + 4)
+
+let cannon = px.DotMap(dots(CANNON, CANNON_COLORS)).setX(WIDTH / 2).setY(GROUND - 8)
+cannon.setScale(2)
+
+func hurt()     -- 돌이 땅에 닿으면 대포가 깜빡인다: 0.1초마다 숨기고 보이기, 여섯 번 (끝은 보이기)
+    hurtSound.play()
+    cannon.addTimer(0.1, func(n)
+        if n % 2 == 1 then cannon.hide() else cannon.show() end
+    end, 6)
+end
+
+-- 방패: 그룹 하나에 구슬 셋. 그룹을 돌리면 구슬이 대포 둘레를 돈다
+const ORBIT = 30
+let shield = px.Group().setDrot(180)     -- 초당 180도: 저절로 돈다 (update에서 돌리지 않아도 된다)
+for k = 0, 2 do
+    let orb = px.Circle(4, '#4fb3f0').setLineColor('#e8ecf4')
+    shield.add(orb)
+    orb.setX(ORBIT * math.cos(k * 120)).setY(ORBIT * math.sin(k * 120))     -- 그룹 기준 자리
+end
+
+let scoreText = px.Text('', '#e8ecf4').setY(8)
+let message = px.Text('', '#f7d84a').setX(WIDTH / 2).setY(HEIGHT / 2).setScale(2)
+
+-- ---------------------------------------------------------------- 한 프레임
+
+func near(ax, ay, bx, by, r)
+    return (ax - bx) * (ax - bx) + (ay - by) * (ay - by) <= r * r
+end
+
+func restart()
+    for r in rocks do
+        r.remove()
+    end
+    rocks = {}
+    score = 0
+    lives = 3
+    over = false
+end
+
+func update(dt)
+    if over then
+        if px.pressed('a') then restart() end
+        return
+    end
+    -- 대포와 방패
+    let x = cannon.getX()
+    if px.down('left') then x -= 3 end
+    if px.down('right') then x += 3 end
+    cannon.setX(math.clamp(x, 12, WIDTH - 12))
+    shield.setX(cannon.getX()).setY(cannon.getY())
+    -- 쏘기
+    cooldown = math.max(0, cooldown - 1)
+    if px.down('a') and cooldown == 0 then
+        shots:push(Shot(cannon.getX(), cannon.getY() - 14))
+        shotSound.play()
+        cooldown = 8
+    end
+    -- 새 돌: 점수가 오를수록 자주, 빠르게
+    if px.frame() % math.max(12, 40 - score // 50) == 0 then
+        rocks:push(Rock(math.random(20, WIDTH - 20), 1 + math.random() * (1 + score / 300)))
+    end
+    -- 부딪힘: 총알과 돌, 방패의 구슬과 돌
+    for r in rocks do
+        for s in shots do
+            if not s.gone and near(s.getX(), s.getY(), r.getX(), r.getY(), r.radius()) then
+                r.smash()
+                s.gone = true
+            end
+        end
+        for k = 0, 2 do
+            let o = shield.getChild(k).getGlobalXY()    -- 구슬의 화면 자리 (그룹이 돌아도 정확히)
+            if near(o.x, o.y, r.getX(), r.getY(), r.radius() + 4) then r.smash() end
+        end
+    end
+    rocks = rocks:filter(func(r) return not r.gone end)
+    shots = shots:filter(func(s) return not s.gone and s.getY() >= -10 end)
+    if lives <= 0 then
+        over = true
+    end
+    scoreText.setText('SCORE {score}   LIVES {lives}').toFront()     -- 새로 만든 돌보다 위에
+    message.setText(if over then 'GAME OVER - Z' else '').toFront()
+end
+
+math.randomSeed(7)
+px.run(update)

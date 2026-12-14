@@ -1,0 +1,232 @@
+-- 08-platformer: 숲길을 오른쪽으로 달려 깃발까지 간다. 동전을 모으고, 구덩이에 빠지면 처음부터.
+-- 조작: 왼쪽·오른쪽 이동, Z 또는 위 점프, Esc 끝내기
+-- 보여 주는 것: Group으로 화면 옮기기(스크롤), 글자 지도로 만든 Rect 타일, 음수 배율로 뒤집기,
+--              scaleX로 도는 동전, 화면에 고정된 점수판(그룹 밖)
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const T = 16                    -- 타일 한 칸(점)
+-- 지도: '#' 땅, '=' 돌 발판, 'o' 동전, 'F' 깃발, 'P' 시작 자리. 짧은 줄의 나머지는 빈칸
+const MAP = {
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '..............................................ooo',
+    '.............................................=====',
+    '',
+    '..............oo.........................ooo',
+    '.............====.......................=====',
+    '',
+    '.........oo.............ooo...............................oo.....#',
+    '........====...........=====.............................====...##',
+    '..P............................................................###',
+    '....ooo.....................ooo...............ooo.............####...F',
+    '##################...#############....##############....##################',
+    '##################...#############....##############....##################',
+}
+const ROWS = len(MAP)
+const COLS = 74
+
+func tile(c, r)
+    if r < 0 or r >= ROWS then return '.' end
+    let row = MAP[r]
+    if c < 0 or c >= len(row) then return if c < 0 then '#' else '.' end   -- 왼쪽 끝은 벽
+    return row[c]
+end
+
+func solid(c, r)
+    let t = tile(c, r)
+    return t == '#' or t == '='
+end
+
+-- 글자 그림 → DotMap의 행 리스트 ('.'은 투명)
+func dots(rows, colors)
+    let out = {}
+    for r in rows do
+        let row = {}
+        for i = 0, len(r) - 1 do
+            row:push(if r[i] == '.' then nil else colors[r[i]])
+        end
+        out:push(row)
+    end
+    return out
+end
+
+const HERO = {
+    '..rrrr..',
+    '.rrrrrr.',
+    '.ssskks.',
+    '.ssssss.',
+    '..ssss..',
+    '.bbbbbb.',
+    'sbbbbbbs',
+    '.bbbbbb.',
+    '.dd..dd.',
+    '.dd..dd.',
+    'kk...kk.',
+    'kkk..kkk',
+}
+const HERO_COLORS = {r = '#e53b3b', s = '#f5c9a0', k = '#3b2a20', b = '#4fb3f0', d = '#1b2340'}
+
+-- 게임 상태
+let x = 0                       -- 주인공의 왼쪽 위 (세상 좌표)
+let y = 0
+let vx = 0
+let vy = 0
+let onGround = false
+let coins = 0
+let cleared = false
+let startX = 0
+let startY = 0
+
+-- ---------------------------------------------------------------- 세상 만들기
+
+let sky = px.Group().setX(0).setY(0)        -- 먼 배경: 세상의 절반 속도로 움직인다
+for k = 0, 11 do
+    let cloud = px.Group()
+    sky.add(cloud)
+    cloud.setX(k * 90 + 40).setY(30 + k * 37 % 70)
+    cloud.add(px.Circle(12, '#ffffff'), px.Circle(9, '#ffffff'), px.Circle(9, '#ffffff'))
+    cloud.getChild(1).setX(-14).setY(4)
+    cloud.getChild(2).setX(14).setY(4)
+    cloud.setAlpha(0.85)
+end
+
+let world = px.Group().setX(0).setY(0)      -- 세상: 이 그룹을 옮기면 화면이 움직인다
+let top = HEIGHT - ROWS * T                 -- 지도의 맨 위가 오는 화면 y
+
+class Coin(px.Circle)
+    let phase = 0
+    func init(cx, cy)
+        super.init(5, '#f7d84a')
+        self.setLineColor('#c9871a')
+        world.add(self)
+        self.setX(cx).setY(cy)
+        self.phase = cx * 7
+    end
+    func update(dt)
+        self.setScaleX(math.cos(px.frame() * 6 + self.phase))      -- 도는 것처럼 보인다
+        let cx = self.getX()
+        let cy = self.getY()
+        if x < cx + 5 and cx - 5 < x + 8 and y < cy + 5 and cy - 5 < y + 12 then
+            coins += 1
+            return true                     -- 주웠다: 화면에서 빠진다
+        end
+        return false
+    end
+end
+
+for r = 0, ROWS - 1 do
+    for c = 0, COLS - 1 do
+        let t = tile(c, r)
+        let cx = c * T + T / 2
+        let cy = top + r * T + T / 2
+        if t == '#' then
+            let ground = px.Rect(T, T, '#8a5530')
+            world.add(ground)
+            ground.setX(cx).setY(cy)
+            if not solid(c, r - 1) then     -- 위가 비었으면 풀
+                let grass = px.Rect(T, 4, '#7fd650')
+                world.add(grass)
+                grass.setX(cx).setY(cy - T / 2 + 2)
+            end
+        elseif t == '=' then
+            let stone = px.Rect(T, T, '#a8adb6').setLineColor('#6b7280')
+            world.add(stone)
+            stone.setX(cx).setY(cy)
+        elseif t == 'o' then
+            Coin(cx, cy)
+        elseif t == 'F' then
+            let pole = px.Rect(2, T * 5, '#e8ecf4')      -- 깃대: 이 칸에서 위로 다섯 칸
+            world.add(pole)
+            pole.setX(cx).setY(cy + T / 2 - T * 2.5)
+            let flag = px.Rect(16, 10, '#e53b3b')
+            world.add(flag)
+            flag.setX(cx + 9).setY(cy + T / 2 - T * 5 + 6)
+        elseif t == 'P' then
+            startX = c * T + 4
+            startY = top + r * T + 4
+        end
+    end
+end
+
+let hero = px.DotMap(dots(HERO, HERO_COLORS))
+world.add(hero)
+
+-- 화면에 고정: 그룹 밖에 두어 스크롤과 상관없다
+let coinText = px.Text('', '#1b2340').setX(50).setY(10)
+let message = px.Text('', '#1b2340').setX(WIDTH / 2).setY(HEIGHT / 2 - 40).setScale(2)
+
+func respawn()
+    x = startX
+    y = startY
+    vx = 0
+    vy = 0
+end
+
+-- ---------------------------------------------------------------- 움직이기
+
+func hits(px0, py0)             -- 8x12 상자가 단단한 타일에 겹치는가
+    let c0 = math.floor(px0 / T)
+    let c1 = math.floor((px0 + 7) / T)
+    let r0 = math.floor((py0 - top) / T)
+    let r1 = math.floor((py0 + 11 - top) / T)
+    for r = r0, r1 do
+        for c = c0, c1 do
+            if solid(c, r) then return true end
+        end
+    end
+    return false
+end
+
+func update(dt)
+    if cleared then return end
+    vx = 0
+    if px.down('left') then vx = -2.2 end
+    if px.down('right') then vx = 2.2 end
+    if (px.pressed('a') or px.pressed('up')) and onGround then vy = -6.8 end
+    vy = math.min(vy + 0.35, 7)
+    -- 옆으로 한 걸음, 막히면 1점씩 다가간다
+    if hits(x + vx, y) then
+        let step = if vx > 0 then 1 else -1
+        while vx ~= 0 and not hits(x + step, y) do
+            x += step
+            vx -= step
+            if math.abs(vx) < 1 then vx = 0 end
+        end
+    else
+        x += vx
+    end
+    -- 위아래
+    onGround = false
+    if hits(x, y + vy) then
+        let step = if vy > 0 then 1 else -1
+        while not hits(x, y + step) do
+            y += step
+        end
+        if vy > 0 then onGround = true end
+        vy = 0
+    else
+        y += vy
+    end
+    if y > HEIGHT + 40 then respawn() end   -- 구덩이
+    if x > (COLS - 6) * T then
+        cleared = true
+        message.setText('CLEAR!  COINS {coins}')
+    end
+    -- 그리기: 주인공은 세상 좌표 그대로, 화면은 세상 그룹을 옮겨서
+    if vx < 0 then hero.setScaleX(-1) elseif vx > 0 then hero.setScaleX(1) end
+    hero.setX(x + 4).setY(y + 6)
+    let cam = math.clamp(x - WIDTH / 2, 0, COLS * T - WIDTH)
+    world.setX(-cam)
+    sky.setX(-cam / 2)
+    coinText.setText('COINS {coins}')
+end
+
+respawn()
+px.run(update)

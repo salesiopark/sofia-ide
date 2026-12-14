@@ -1,0 +1,256 @@
+-- 폭발과 파쇄 전용 도트 애니메이션. 이펙트 수가 바뀌어도 게임의 난수 순서는 유지한다.
+import pixel as px
+
+let _seed = 5917
+func _rand(lo, hi)
+    _seed = (_seed * 48271) % 2147483647
+    return lo + (hi - lo) * (_seed % 10000) / 10000
+end
+
+const _FIRE = {'#302637', '#544053', '#87504a', '#bd3822', '#ff5d12', '#ff9e17', '#ffda39', '#fff49a', '#fffff0'}
+const _ARC = {'#17233b', '#2a4164', '#3b5c94', '#175cc0', '#1b95fe', '#26dfff', '#69ffff', '#b6fff9', '#ffffff'}
+const _DUST = {'#494453', '#655d66', '#786c6a', '#91837b', '#ac9483', '#bca38d', '#c9b19b', '#e3c6a5', '#ffe2b0'}
+const _COUNT = 15
+const _MAX_BURSTS = 16
+let _fireFrames = {}
+let _arcFrames = {}
+let _dustFrames = {}
+
+-- 여러 덩어리가 커졌다 흩어지며 식는다. 가장 뜨거운 부분을 겹쳐 경계를 잇는다.
+func _lobe(heat, cx, cy, radius, temp)
+    let r2 = radius * radius
+    for y = math.max(0, math.ceil(cy - radius)), math.min(42, math.floor(cy + radius)) do
+        for x = math.max(0, math.ceil(cx - radius)), math.min(42, math.floor(cx + radius)) do
+            let dx = x - cx
+            let dy = y - cy
+            let d = (dx * dx + dy * dy) / r2
+            if d < 1 then
+                let v = temp + (1 - d) * 4.6 - dy * 0.11
+                if v < 3 then v = math.clamp(v + 0.7 - dy * 0.18, 0, 2.9) end
+                heat[y][x] = math.max(heat[y][x], math.min(8, math.floor(v)))
+            end
+        end
+    end
+end
+
+func _frame(heat, palette)
+    let rows = {}
+    for row in heat do
+        let pixels = {}
+        for k in row do pixels:push(if k < 0 then nil else palette[k]) end
+        rows:push(pixels)
+    end
+    return rows
+end
+
+func _makeFrames()
+    for f = 0, _COUNT - 1 do
+        let heat = {}
+        for _ = 0, 42 do
+            let row = {}
+            for _ = 0, 42 do row:push(-1) end
+            heat:push(row)
+        end
+        let spread = 1 - 0.78 * math.pow(0.68, f)
+        let size = math.min(1, 0.48 + f * 0.19) * (1 - math.max(0, f - 7) * 0.093)
+        let temp = 5.4 - f * 0.68
+        if f < 10 then _lobe(heat, 21, 21, size * (12 - f * 0.65), temp + 1.3) end
+        for i = 0, 10 do
+            let angle = i * 137 + f * 1.3
+            let d = spread * (6 + i % 4 * 2.3) + f * 0.19
+            let radius = size * (5 + i % 3 * 1.75)
+            _lobe(heat, 21 + math.cos(angle) * d, 21 + math.sin(angle) * d,
+                radius, temp - (i % 4) * 0.39)
+        end
+        _fireFrames:push(_frame(heat, _FIRE))
+        _arcFrames:push(_frame(heat, _ARC))
+        _dustFrames:push(_frame(heat, _DUST))
+    end
+end
+
+let _layer = nil
+let _floor = 0
+let _bursts = {}
+let _bits = {}
+let _breakCd = 0
+
+func init(layer, floorY)
+    _layer = layer
+    _floor = floorY
+    if len(_fireFrames) == 0 then _makeFrames() end
+end
+
+-- 빛줄기는 속도 방향을 따라 짧아지고, 무거운 파편은 회전하며 지면에서 튄다.
+func _spray(x, y, count, speed, dir, bright, edge, chips)
+    for i = 0, count - 1 do
+        if len(_bits) >= 160 then return end
+        let arc = if y > _floor - 36 then 205 else 360
+        let angle = if dir == 0 then -180 + (i + _rand(0.1, 0.9)) * arc / count else _rand(-84, 52)
+        let v = _rand(0.62, 1.25) * speed
+        let vx = math.cos(angle) * v * (if dir == 0 then 1 else dir)
+        let vy = math.sin(angle) * v - 64
+        let chip = chips and i % 2 == 0
+        let life = if chip then _rand(0.42, 0.85) else _rand(0.20, 0.48)
+        let obj = nil
+        if chip then
+            obj = px.Shape({{0, 1}, {4, 0}, {6, 3}, {2, 5}, {0, 4}}, edge).setGradient(bright, edge, 65)
+        else
+            obj = px.Rect(16, if i % 3 == 0 then 2 else 1, bright)
+                .setAnchor(1, 0.5).setGradient({'{edge}00', edge, bright}, 0).setBlend('add')
+        end
+        _layer.add(obj)
+        obj.setXY(x, y)
+        _bits:push({obj = obj, x = x, y = y, vx = vx, vy = vy, chip = chip,
+            life = life, age = 0, spin = _rand(-540, 540)})
+    end
+end
+
+func _flare(x, y, size, color, turn)
+    let core = px.Circle(16, '#fffedc').setRadialGradient('#ffffff', '{color}00').setBlend('add')
+    let glow = px.Circle(28, color).setRadialGradient(color, '#00000000').setBlend('add')
+    _layer.add(glow, core)
+    core.setXY(x, y)
+    glow.setXY(x, y)
+    _bursts:push({obj = core, glow = glow, size = size, turn = turn, age = 0, life = 0.18, frame = -1, round = true})
+end
+
+-- 펀치 타격용 둥근 섬광: 각진 별 대신 부드러운 원형 코어와 방사형 후광이 퍼진다.
+func _roundFlare(x, y, size, color)
+    let core = px.Circle(16, '#ffffff').setRadialGradient('#ffffff', '{color}00').setBlend('add')
+    let glow = px.Circle(30, color).setRadialGradient(color, '#00000000').setBlend('add')
+    _layer.add(glow, core)
+    core.setXY(x, y)
+    glow.setXY(x, y)
+    _bursts:push({obj = core, glow = glow, size = size, turn = 0, age = 0, life = 0.20, frame = -1, round = true})
+end
+
+func _cloud(frames, x, y, scale, life, drift)
+    let root = px.Group()
+    let dot = px.DotMap(frames[0])
+    root.add(dot)
+    _layer.add(root)
+    root.setXY(x, y).setScale(scale).setRot(_rand(-32, 32))
+    if drift ~= 0 then root.setScaleY(scale * 0.64) end
+    _bursts:push({obj = root, dot = dot, frames = frames, frame = 0, age = 0,
+        life = life, x = x, y = y, size = scale, drift = drift})
+end
+
+func blast(x, y, radius, electric)
+    let scale = math.clamp(radius / 28, 1.65, 3.2)
+    let frames = if electric then _arcFrames else _fireFrames
+    -- 같은 위치에 겹친 다연장 폭발은 한 번만 그린다.
+    for b in _bursts do
+        if b.frame >= 0 and b.frames == frames and b.size >= scale and b.age < 0.065
+            and math.abs(b.x - x) + math.abs(b.y - y) < 22 then return false end
+    end
+    if len(_bursts) + 2 > _MAX_BURSTS then return false end
+    let edge = if electric then '#129bff' else '#ff5314'
+    let light = if electric then '#adffff' else '#fff39c'
+    _cloud(frames, x, y, scale, if electric then 0.46 else 0.61, 0)
+    _flare(x, y, scale * 0.92, edge, 0)
+    _spray(x, y, 20, 244 + radius * 1.85, 0, light, edge, false)
+    return true
+end
+
+-- 마지막 층이 내려앉으면 양쪽으로 분진이 밀려난다.
+func collapse(cx, width)
+    for side = -1, 1, 2 do
+        let x = cx + side * width * 0.32
+        _spray(x, _floor - 9, 12, 280, side, '#ffefbf', '#b78062', true)
+        for i = 0, 2 do
+            if len(_bursts) < _MAX_BURSTS then
+                _cloud(_dustFrames, x - side * width * 0.13 * i, _floor - 5,
+                    1.55 + i * 0.3, 0.68 + i * 0.07, side * (112 - 42 * i))
+            end
+        end
+    end
+end
+
+func punch(x, y, dir)
+    if len(_bursts) < _MAX_BURSTS then _roundFlare(x, y, 1.25, '#46deff') end
+    _spray(x, y, 15, 290, dir, '#efffff', '#38cbff', true)
+end
+
+func fracture(x, y, metal, stone)
+    if _breakCd > 0 or len(_bits) > 120 then return end
+    _breakCd = 0.025
+    if metal then
+        _spray(x, y, 16, 285, 0, '#fffbd9', '#ff8345', true)
+    else
+        _spray(x, y, 13, 215, 0, '#ffda99', stone, true)
+    end
+end
+
+func update(dt)
+    _breakCd = math.max(0, _breakCd - dt)
+    let live = {}
+    for b in _bursts do
+        b.age = b.age + dt
+        let t = b.age / b.life
+        if t >= 1 then
+            b.obj.remove()
+            if b.frame < 0 then b.glow.remove() end
+        else
+            if b.frame < 0 then
+                if b.round then
+                    let ease = 1 - (1 - t) * (1 - t)
+                    b.glow.setScale(b.size * (0.65 + ease * 0.95)).setAlpha((1 - t) * 0.78)
+                    b.obj.setScale(b.size * (0.55 + ease * 0.75)).setAlpha((1 - t) * (1 - t))
+                else
+                    b.glow.setScale(b.size * (0.8 + t)).setAlpha((1 - t) * 0.8)
+                    b.obj.setScaleX(b.size * (1.6 + t)).setScaleY(b.size * (1 - t))
+                        .setRot(b.turn + 12 * t).setAlpha(1 - t)
+                end
+            else
+                let f = math.floor(t * _COUNT)
+                if f ~= b.frame then
+                    b.dot.remove()
+                    b.dot = px.DotMap(b.frames[f])
+                    b.obj.add(b.dot)
+                    b.frame = f
+                end
+                let lift = b.size * (4 * math.min(1, t * 5) + 12 * t)
+                let opacity = if b.drift == 0 then 0.94 else 0.58
+                b.obj.setXY(b.x + b.drift * t * (2 - t), b.y - lift).setAlpha(math.min(opacity, (1 - t) * 1.9))
+            end
+            live:push(b)
+        end
+    end
+    _bursts = live
+    let flying = {}
+    for p in _bits do
+        p.age = p.age + dt
+        let t = p.age / p.life
+        if t >= 1 then
+            p.obj.remove()
+        else
+            p.vy = p.vy + (if p.chip then 560 else 340) * dt
+            p.x = p.x + p.vx * dt
+            p.y = p.y + p.vy * dt
+            if p.y > _floor then
+                p.y = _floor
+                p.vy = -math.abs(p.vy) * 0.54
+                p.vx = p.vx * 0.74
+            end
+            if p.chip then
+                p.obj.setRot(p.spin * p.age)
+            else
+                p.obj.setRot(math.atan(p.vy, p.vx)).setScaleX(1.4 - 1.25 * t)
+            end
+            p.obj.setXY(p.x, p.y).setAlpha(math.min(1, 1.6 * (1 - t)))
+            flying:push(p)
+        end
+    end
+    _bits = flying
+end
+
+func clear()
+    for b in _bursts do
+        b.obj.remove()
+        if b.frame < 0 then b.glow.remove() end
+    end
+    for p in _bits do p.obj.remove() end
+    _bursts = {}
+    _bits = {}
+    _breakCd = 0
+end

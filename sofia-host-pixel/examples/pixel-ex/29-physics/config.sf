@@ -1,0 +1,6 @@
+-- 29-physics: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '29 물리 (setBody, hits, onHit)'
+const BACKGROUND = '#141a2e'

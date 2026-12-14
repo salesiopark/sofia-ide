@@ -1,0 +1,833 @@
+import pixel as px
+import config (WIDTH, HEIGHT)
+import os
+
+const MAX_DOBJS = 10000          -- 전체 dobj 최대 개수 (이 값을 바꿔 쉽게 조절할 수 있다)
+
+-- 30-physics-storm: Box2D v3.2.0 물리 엔진(규격 5.5)을 극한으로 쓰는 640x480 샌드박스
+-- 핵심 최적화:
+--   * 모든 물리 계산은 C / Box2D 240Hz로 직행 (개별 강체의 Sofia update 루프 0, O(1) 카운터, 스파크 예산 제한)
+--   * 초소형 강체(r=2~3, 4x4~6x6)를 격자 배치해 수천~1만 개가 겹침 폭발 없이 모래·자갈처럼 유동
+-- 4가지 물리 아레나:
+--   1. 1:FOUNDRY  — 영구 핀볼·물레방아 공장: 초기 2,200개(최대 MAX_DOBJS), 회전 kinematic 물레방아 3개, oneWay 승강대 2개,
+--                   네온 범퍼 5개(onHit+법선 스파크), 하단 워프 포털 무한 순환 + 반중력 헬륨 구슬 200개(ignore='sieve')
+--   2. 2:TOWER    — 1,000+ 적층 대성채 & 대포 파괴: 초대형 벽돌 성채 + 5개 첨탑 + 3개 보석 창고 + 도미노 14개
+--   3. 3:TUMBLER  — 거대 회전 팔각 드럼 믹서: setAnchor+kinematic 회전 드럼 안에서 2,200개 강체가 모래폭포처럼 교반
+--   4. 4:VORTEX   — 360도 회전 중력 소용돌이: 일반(1.0)·중량(1.7)·반중력(-0.9) 2,200개 강체가 역회전 칼날 사이를 충돌 교차
+-- 조작:
+--   1~4 또는 좌·우   : 아레나 전환
+--   위·아래          : 중력 프리셋 전환 (NORMAL / HEAVY / MOON / ZERO-G / INVERT / SPIN)
+--   왼쪽 클릭        : 2:TOWER에서는 초대형 중포탄 발사, 나머지는 커서에 강체 +120 분출
+--   X 또는 오른쪽 클릭: 커서(또는 중앙)에서 반경 190점 충격파 대폭발!
+--   Z                : 강체 +250 대량 투하 (전체 dobj가 MAX_DOBJS를 넘으면 오래된 강체부터 순환)
+--   C                : 현재 아레나 초기화
+--   ` (백틱)         : Box2D 충돌 테두리 및 실시간 bodies · update/draw ms 확인
+
+-- ---------------------------------------------------------------- 팔레트 & 효과음
+
+const BG_BAR = '#080d22'
+const LINE_UI = '#1e3a8a'
+const WALL_COL = '#2c3a66'
+const WALL_LINE = '#6478b4'
+const KIN_COL = '#38bdf8'
+const KIN_LINE = '#e0f2fe'
+const ONEWAY_COL = '#a78bfa'
+const PORTAL_COL = '#2dd4bf'
+const HELIUM_COL = '#f472b6'
+const GOLD = '#fde047'
+const SUBTEXT = '#94a3b8'
+const WHITE = '#ffffff'
+
+let PAL = {
+    '#38bdf8', -- cyan
+    '#4ade80', -- mint
+    '#fde047', -- gold
+    '#fb923c', -- orange
+    '#f472b6', -- pink
+    '#c084fc', -- violet
+    '#fb7185', -- coral
+    '#2dd4bf', -- teal
+}
+
+let sfxBump = px.Sound('bump.wav').setVolume(0.32)
+let sfxWarp = px.Sound('warp.wav').setVolume(0.28)
+let sfxCannon = px.Sound('cannon.wav').setVolume(0.5)
+let sfxBlast = px.Sound('blast.wav').setVolume(0.55)
+
+-- ---------------------------------------------------------------- 상수 & 상태
+
+const ARENA_TOP = 38
+const ARENA_BOT = 458
+
+let MODES = {'FOUNDRY', 'TOWER', 'TUMBLER', 'VORTEX'}
+let modeIdx = 0
+
+-- 중력 프리셋: {이름, gx, gy, spin여부}
+let GRAVS = {
+    {'NORM 900',  0,  900, false},
+    {'HEAVY',     0, 1650, false},
+    {'MOON',      0,  260, false},
+    {'ZERO-G',    0,    0, false},
+    {'INVERT',    0, -900, false},
+    {'SPIN 360',  0,  700, true},
+}
+let gravIdx = 0
+let spinAng = 90
+
+let arena = nil
+let fxGroup = nil
+let dynBodies = {}
+let liveCount = 0
+let recycleIdx = 0
+
+let hitCount = 0
+let warpCount = 0
+let bumpSfxCd = 0
+let warpSfxCd = 0
+let fireCd = 0
+let blastCd = 0
+let autoEmitCd = 0
+let frameSparks = 0
+
+-- 조준선 / 중력 화살표
+let cannonBase = nil
+let cannonBarrel = nil
+let aimDot = nil
+let gravArrow = nil
+
+-- HUD ('ui' 층)
+let modePill = nil
+let modeTxt = nil
+let gravPill = nil
+let gravTxt = nil
+let statTxt = nil
+let hitTxt = nil
+let perfTxt = nil
+let fixedDobjs = 0
+let fpsLast = os.monotonic()
+let fpsFrames = 0
+let fpsStr = '--'
+let lastPerfStr = ''
+
+-- ---------------------------------------------------------------- 공용 도우미
+
+func totalDobjs()
+    return fixedDobjs + arena.getNumChildren() + fxGroup.getNumChildren()
+end
+
+func addArena(obj)
+    arena.add(obj)
+    return obj
+end
+
+func registerDyn(obj)
+    if totalDobjs() <= MAX_DOBJS then
+        dynBodies:push(obj)
+        liveCount += 1
+    elseif len(dynBodies) > 0 then
+        recycleIdx = recycleIdx % len(dynBodies)
+        let old = dynBodies[recycleIdx]
+        if old.getBody() ~= nil then
+            old.remove()
+        end
+        dynBodies[recycleIdx] = obj
+        recycleIdx = (recycleIdx + 1) % len(dynBodies)
+    else
+        obj.remove()
+    end
+    return obj
+end
+
+-- 비물리 시각 스파크 (프레임당 예산 제한으로 수천 개 동시 충돌에도 쾌적)
+func spawnSparks(x, y, nx, ny, col, count)
+    if frameSparks >= 14 or fxGroup.getNumChildren() > 110 then return end
+    for _ = 1, count do
+        if frameSparks >= 14 or totalDobjs() >= MAX_DOBJS then return end
+        frameSparks += 1
+        let spd = math.random(70, 190)
+        let spread = math.random(-55, 55)
+        let baseAng = math.atan(ny, nx) + spread
+        let p = px.Rect(3, 3, col)
+        fxGroup.add(p)
+        p.setXY(x, y).setDx(math.cos(baseAng) * spd).setDy(math.sin(baseAng) * spd)
+            .setDalpha(-4.5).removeAfter(0.22)
+    end
+end
+
+-- 충격파 고리 효과
+func spawnRing(x, y, col, maxScale)
+    if totalDobjs() >= MAX_DOBJS then return end
+    let ring = px.Circle(14, nil).setLineColor(col).setLineWidth(2)
+    fxGroup.add(ring)
+    ring.setXY(x, y).shift({
+        time = 0.32,
+        scale = maxScale,
+        alpha = 0,
+        onEnd = func(o, n) o.remove() end,
+    })
+end
+
+-- 10배 밀도용 초소형 동적 강체 팩토리 (r=2~3 원, 4x4~6x5 블록, 소형 육각·별)
+func spawnBody(x, y, vx, vy, kind, gScale, tagName, ignoreList)
+    let col = PAL[kind % len(PAL)]
+    let obj = nil
+    let opts = {
+        rotate = true,
+        bounce = 0.38,
+        friction = 0.32,
+        gravityScale = gScale,
+    }
+
+    let shapeKind = kind % 12
+    if gScale < 0 then
+        obj = px.Circle(2 + kind % 2, HELIUM_COL)
+        opts.bounce = 0.72
+        opts.damping = 0.32
+    elseif shapeKind < 6 then
+        obj = px.Circle(2 + shapeKind % 2, col)
+        opts.bounce = 0.58
+        opts.friction = 0.2
+    elseif shapeKind < 9 then
+        let s = 4 + shapeKind % 3
+        obj = px.Rect(s, s, col)
+        opts.bounce = 0.22
+        opts.friction = 0.5
+    elseif shapeKind < 11 then
+        obj = px.Rect(6, 4, col)
+        opts.bounce = 0.25
+        opts.friction = 0.45
+    else
+        obj = px.Polygon(3, 6, col).setHitCircle(3)
+        opts.bounce = 0.5
+        opts.friction = 0.25
+    end
+
+    if ignoreList ~= nil then
+        opts.ignore = ignoreList
+    end
+
+    addArena(obj)
+    obj.setXY(x, y).setTag(tagName).setBody('dynamic', opts)
+    if vx ~= 0 or vy ~= 0 then
+        obj.setDx(vx).setDy(vy)
+    end
+    return registerDyn(obj)
+end
+
+-- 네온 범퍼 생성 (onHit으로 번쩍임 + 출렁임 + 법선 스파크)
+func makeBumper(x, y, r, col)
+    let b = addArena(px.Circle(r, col).setLineColor(WHITE).setLineWidth(2))
+    b.setXY(x, y).setTag('bumper').setBody('static', {
+        bounce = 1.25,
+        friction = 0.1,
+        onHit = func(me, other, nx, ny)
+            hitCount += 1
+            if frameSparks < 10 then
+                me.flash(WHITE, 0.06).wave({time = 0.14, scale = 1.28})
+                spawnSparks(me.getX() - nx * r, me.getY() - ny * r, -nx, -ny, col, 2)
+            end
+            if bumpSfxCd <= 0 then
+                sfxBump.play()
+                bumpSfxCd = 0.045
+            end
+        end,
+    })
+    return b
+end
+
+-- 회전하는 4날개 kinematic 물레방아/톱니
+func makeGear(cx, cy, armLen, thick, drot, col)
+    let b1 = addArena(px.Rect(armLen, thick, col).setLineColor(KIN_LINE))
+    b1.setXY(cx, cy).setTag('wall').setBody('kinematic', {friction = 0.4, bounce = 0.2}).setDrot(drot)
+    let b2 = addArena(px.Rect(thick, armLen, col).setLineColor(KIN_LINE))
+    b2.setXY(cx, cy).setTag('wall').setBody('kinematic', {friction = 0.4, bounce = 0.2}).setDrot(drot)
+    addArena(px.Circle(math.floor(thick * 0.8), '#0f172a').setLineColor(KIN_LINE)).setXY(cx, cy)
+end
+
+-- 정적 외벽 4면
+func makeOuterWalls(withBottom)
+    addArena(px.Rect(WIDTH, 10, WALL_COL).setLineColor(WALL_LINE)).setXY(WIDTH / 2, ARENA_TOP - 3).setTag('wall').setBody('static')
+    addArena(px.Rect(14, HEIGHT, WALL_COL).setLineColor(WALL_LINE)).setXY(7, HEIGHT / 2).setTag('wall').setBody('static')
+    addArena(px.Rect(14, HEIGHT, WALL_COL).setLineColor(WALL_LINE)).setXY(WIDTH - 7, HEIGHT / 2).setTag('wall').setBody('static')
+    if withBottom then
+        addArena(px.Rect(WIDTH, 16, WALL_COL).setLineColor(WALL_LINE)).setXY(WIDTH / 2, ARENA_BOT - 4).setTag('wall').setBody('static')
+    end
+end
+
+func applyGravityPreset()
+    let g = GRAVS[gravIdx]
+    if not g[3] then
+        px.setGravity(g[1], g[2])
+    end
+end
+
+-- ---------------------------------------------------------------- 아레나 1: FOUNDRY (2,200~4,200 강체 영구 공장)
+
+func buildFoundry()
+    gravIdx = 0
+    applyGravityPreset()
+    makeOuterWalls(false)
+
+    -- 바닥 깔때기 경사로 (양쪽에서 중앙 워프 포털로 유도)
+    addArena(px.Rect(285, 14, WALL_COL).setLineColor(WALL_LINE)).setXY(134, 424).setRot(14).setTag('wall').setBody('static', {friction = 0.12})
+    addArena(px.Rect(285, 14, WALL_COL).setLineColor(WALL_LINE)).setXY(WIDTH - 134, 424).setRot(-14).setTag('wall').setBody('static', {friction = 0.12})
+
+    -- 상단 양쪽 경사 가이드
+    addArena(px.Rect(120, 8, WALL_COL).setLineColor(WALL_LINE)).setXY(62, 84).setRot(22).setTag('wall').setBody('static')
+    addArena(px.Rect(120, 8, WALL_COL).setLineColor(WALL_LINE)).setXY(WIDTH - 62, 84).setRot(-22).setTag('wall').setBody('static')
+
+    -- 중간 oneWay 체(sieve): 일반 강체는 걸리고, 반중력 헬륨 구슬('helium')은 ignore로 그대로 통과!
+    addArena(px.Rect(130, 8, ONEWAY_COL).setLineColor('#ede9fe')).setXY(320, 148).setTag('sieve')
+        .setBody('static', {oneWay = true, bounce = 0.3})
+
+    -- 회전 kinematic 물레방아 3개 (초소형 강체도 끼지 않게 적정 각속도)
+    makeGear(156, 152, 92, 9, 54, KIN_COL)
+    makeGear(484, 152, 92, 9, -54, KIN_COL)
+    makeGear(320, 274, 108, 10, 46, '#60a5fa')
+
+    -- 고반발 네온 범퍼 5개
+    makeBumper(94, 258, 15, '#fb7185')
+    makeBumper(216, 224, 14, '#fde047')
+    makeBumper(424, 224, 14, '#fde047')
+    makeBumper(546, 258, 15, '#fb7185')
+    makeBumper(320, 358, 16, '#c084fc')
+
+    -- 하단 왕복 kinematic oneWay 승강대 2개
+    let liftL = addArena(px.Rect(76, 8, ONEWAY_COL).setLineColor(WHITE))
+    liftL.setXY(118, 372).setTag('wall').setBody('kinematic', {oneWay = true, bounce = 0.5})
+    liftL.shift({{time = 1.6, y = 304}, {time = 1.6, y = 372}}, px.INF)
+
+    let liftR = addArena(px.Rect(76, 8, ONEWAY_COL).setLineColor(WHITE))
+    liftR.setXY(522, 304).setTag('wall').setBody('kinematic', {oneWay = true, bounce = 0.5})
+    liftR.shift({{time = 1.6, y = 372}, {time = 1.6, y = 304}}, px.INF)
+
+    -- 하단 워프 포털 센서: 떨어지는 모든 일반 강체를 상단으로 무한 순환!
+    let warpHandler = func(me, other)
+        if other.getBody() == 'dynamic' and other.getTag() ~= 'helium' then
+            warpCount += 1
+            let tx = math.random(76, WIDTH - 76)
+            let ty = 50 + math.random(0, 14)
+            other.setXY(tx, ty).setDx(math.random(-120, 120)).setDy(math.random(30, 120))
+            if frameSparks < 8 then
+                me.flash(WHITE, 0.05)
+                spawnSparks(tx, ty, 0, 1, PORTAL_COL, 1)
+            end
+            if warpSfxCd <= 0 then
+                sfxWarp.play()
+                warpSfxCd = 0.065
+            end
+        end
+    end
+    let botPortal = addArena(px.Rect(126, 14, PORTAL_COL).setLineColor('#ccfbf1').setLineWidth(2))
+    botPortal.setXY(320, 450).setTag('portal').setBody('static', {sensor = true, onHit = warpHandler})
+    -- 경사로 밑으로 튕겨 나간 강체까지 빠짐없이 회수하는 전체 폭 안전 센서
+    addArena(px.Rect(WIDTH, 16, nil)).setXY(WIDTH / 2, HEIGHT + 4).setTag('portal').setBody('static', {sensor = true, onHit = warpHandler})
+
+    -- 상단 반중력 포털 센서: 분홍 헬륨 구슬 200개가 천장에 닿으면 바닥으로 워프해 다시 떠오름!
+    let topPortal = addArena(px.Rect(160, 10, HELIUM_COL).setLineColor('#fce7f3'))
+    topPortal.setXY(320, 47).setTag('portal').setBody('static', {
+        sensor = true,
+        onHit = func(me, other)
+            if other.getBody() == 'dynamic' and other.getTag() == 'helium' then
+                warpCount += 1
+                if frameSparks < 8 then me.flash(WHITE, 0.05) end
+                other.setXY(math.random(90, WIDTH - 90), 408).setDx(math.random(-80, 80)).setDy(-85)
+            end
+        end,
+    })
+
+    -- 초기 2,200개 강체 격자 배치 (일반 2,000개 + 반중력 헬륨 구슬 200개)
+    -- 겹침 없이 8px 간격으로 상단~중단에 고르게 배치
+    let cols = 72
+    for i = 0, 1999 do
+        let col = i % cols
+        let row = i // cols
+        let bx = 34 + col * 8
+        let by = 58 + row * 8
+        -- 하단 경사로 밖으로 벗어나지 않게 상단 구간에 모음
+        if by > 316 then
+            by = 58 + (row % 28) * 8
+        end
+        spawnBody(bx, by, math.random(-50, 50), math.random(-15, 30), i, 1.0, 'dyn', nil)
+    end
+    for i = 0, 199 do
+        let hx = 100 + (i % 50) * 9
+        let hy = 378 + (i // 50) * 8
+        spawnBody(hx, hy, math.random(-40, 40), -55, i, -0.38, 'helium', {'sieve'})
+    end
+end
+
+-- ---------------------------------------------------------------- 아레나 2: TOWER (1,000+ 적층 대성채 & 대포 파괴)
+
+func stackBlock(x, bottomY, w, h, col, lineCol, bounceVal)
+    let b = addArena(px.Rect(w, h, col).setLineColor(lineCol))
+    b.setAnchor(0.5, 1).setXY(x, bottomY).setTag('dyn')
+        .setBody('dynamic', {rotate = true, friction = 0.65, bounce = bounceVal})
+    return registerDyn(b)
+end
+
+func buildTower()
+    gravIdx = 0
+    applyGravityPreset()
+    makeOuterWalls(true)
+
+    let floorY = ARENA_BOT - 12
+
+    -- 1. 왼쪽 석조 요새 피라미드 (11층 벽돌 154개)
+    let lx = 200
+    for row = 0, 10 do
+        let cols = 14 - row // 2
+        let bw = 8
+        let bh = 9
+        let startX = lx - (cols - 1) * (bw + 1) / 2
+        let by = floorY - row * bh
+        for c = 0, cols - 1 do
+            let col = if (row + c) % 2 == 0 then '#94a3b8' else '#64748b'
+            stackBlock(startX + c * (bw + 1), by, bw, bh, col, '#1e293b', 0.06)
+        end
+    end
+    -- 왼쪽 요새 위 5층 쌍둥이 탑
+    let lTop = floorY - 11 * 9
+    for f = 0, 4 do
+        let by = lTop - f * 24
+        stackBlock(lx - 22, by, 7, 18, '#cbd5e1', '#334155', 0.08)
+        stackBlock(lx + 22, by, 7, 18, '#cbd5e1', '#334155', 0.08)
+        stackBlock(lx, by - 18, 56, 6, '#e2e8f0', '#475569', 0.08)
+    end
+
+    -- 2. 중앙 초대형 황금 벽돌 대성채 (14층 266개 벽돌 + 위 4층 청색 첨탑)
+    let cx = 374
+    for row = 0, 13 do
+        let cols = 22 - row // 2
+        let bw = 9
+        let bh = 9
+        let startX = cx - (cols - 1) * (bw + 1) / 2
+        let by = floorY - row * bh
+        for c = 0, cols - 1 do
+            let col = if (row + c) % 2 == 0 then '#c98a4b' else '#a8692f'
+            stackBlock(startX + c * (bw + 1), by, bw, bh, col, '#4a2b10', 0.06)
+        end
+    end
+    let cTop = floorY - 14 * 9
+    for f = 0, 3 do
+        let by = cTop - f * 24
+        stackBlock(cx - 28, by, 8, 18, '#38bdf8', '#0c4a6e', 0.08)
+        stackBlock(cx,      by, 8, 18, '#38bdf8', '#0c4a6e', 0.08)
+        stackBlock(cx + 28, by, 8, 18, '#38bdf8', '#0c4a6e', 0.08)
+        stackBlock(cx, by - 18, 72, 6, '#7dd3fc', '#0369a1', 0.08)
+    end
+    let crown = addArena(px.Star(12, GOLD).setLineColor(WHITE).setHitCircle(10))
+    crown.setXY(cx, cTop - 4 * 24 - 12).setTag('dyn').setBody('dynamic', {rotate = true, bounce = 0.4})
+    registerDyn(crown)
+
+    -- 3. 오른쪽 붉은 성채 피라미드 (11층 154개 + 위 5층 탑)
+    let rx = 548
+    for row = 0, 10 do
+        let cols = 14 - row // 2
+        let bw = 8
+        let bh = 9
+        let startX = rx - (cols - 1) * (bw + 1) / 2
+        let by = floorY - row * bh
+        for c = 0, cols - 1 do
+            let col = if (row + c) % 2 == 0 then '#fb7185' else '#e11d48'
+            stackBlock(startX + c * (bw + 1), by, bw, bh, col, '#4c0519', 0.06)
+        end
+    end
+    let rTop = floorY - 11 * 9
+    for f = 0, 4 do
+        let by = rTop - f * 24
+        stackBlock(rx - 22, by, 7, 18, '#fda4af', '#881337', 0.08)
+        stackBlock(rx + 22, by, 7, 18, '#fda4af', '#881337', 0.08)
+        stackBlock(rx, by - 18, 56, 6, '#fecdd3', '#9f1239', 0.08)
+    end
+
+    -- 4. 성채 위 보석 더미 (480개 초소형 보석이 무너질 때 폭포처럼 쏟아짐!)
+    for i = 0, 239 do
+        let gx = 162 + (i % 12) * 7 + math.random(-2, 2)
+        let gy = lTop - 130 - (i // 12) * 7
+        if gy < 60 then gy = 60 + (i % 10) * 6 end
+        spawnBody(gx, gy, math.random(-25, 25), 0, i, 1.0, 'dyn', nil)
+    end
+    for i = 0, 239 do
+        let gx = 510 + (i % 12) * 7 + math.random(-2, 2)
+        let gy = rTop - 130 - (i // 12) * 7
+        if gy < 60 then gy = 60 + (i % 10) * 6 end
+        spawnBody(gx, gy, math.random(-25, 25), 0, i + 3, 1.0, 'dyn', nil)
+    end
+
+    -- 5. 왼쪽 앞 도미노 10개
+    for i = 0, 9 do
+        stackBlock(78 + i * 6, floorY, 4, 26, '#a78bfa', '#4c1d95', 0.08)
+    end
+
+    -- 왼쪽 대포 포대
+    addArena(px.Rect(38, 48, WALL_COL).setLineColor(WALL_LINE)).setAnchor(0.5, 1).setXY(40, floorY).setTag('wall').setBody('static')
+    cannonBase = addArena(px.Circle(14, '#475569').setLineColor(WHITE).setLineWidth(2)).setXY(40, floorY - 58)
+    cannonBarrel = addArena(px.Rect(36, 13, '#94a3b8').setLineColor(WHITE).setAnchor(0.2, 0.5)).setXY(40, floorY - 60).setRot(-24)
+    aimDot = addArena(px.Circle(5, nil).setLineColor(GOLD)).setXY(374, 250)
+end
+
+func fireCannon(tx, ty)
+    let floorY = ARENA_BOT - 12
+    let sx = 40
+    let sy = floorY - 60
+    let ang = math.atan(ty - sy, tx - sx)
+    if cannonBarrel ~= nil then
+        cannonBarrel.setRot(ang).wave({time = 0.14, scaleX = 0.72})
+    end
+    let mx = sx + math.cos(ang) * 32
+    let my = sy + math.sin(ang) * 32
+    let spd = 1180
+    let ball = addArena(px.Circle(17, '#f97316').setLineColor('#fef08a').setLineWidth(2))
+    ball.setXY(mx, my).setTag('cannon').setBody('dynamic', {
+        rotate = true,
+        bounce = 0.45,
+        friction = 0.25,
+        onHit = func(me, other, nx, ny)
+            hitCount += 1
+            spawnSparks(me.getX(), me.getY(), -nx, -ny, GOLD, 2)
+            if bumpSfxCd <= 0 then
+                sfxBump.play()
+                bumpSfxCd = 0.05
+            end
+        end,
+    })
+    ball.setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd)
+    registerDyn(ball)
+    spawnSparks(mx, my, math.cos(ang), math.sin(ang), '#fde047', 6)
+    sfxCannon.play()
+end
+
+-- ---------------------------------------------------------------- 아레나 3: TUMBLER (2,200 강체 거대 회전 드럼 믹서)
+
+func buildTumbler()
+    gravIdx = 0
+    applyGravityPreset()
+    makeOuterWalls(true)
+
+    let cx = 320
+    let cy = 248
+    let drumSpeed = 26
+
+    -- 8면 밀폐 회전 팔각 드럼: 두께 18px, 중심에서 반지름 180px (anchorY = 10.5)
+    for k = 0, 7 do
+        let wall = addArena(px.Rect(168, 18, WALL_COL).setLineColor(KIN_COL).setLineWidth(2))
+        wall.setAnchor(0.5, 10.5).setXY(cx, cy).setRot(k * 45).setTag('wall')
+            .setBody('kinematic', {friction = 0.75, bounce = 0.15}).setDrot(drumSpeed)
+    end
+
+    -- 드럼 내부 리프터 날개 4개 (모래폭포처럼 강체를 퍼 올림)
+    for k = 0, 3 do
+        let paddle = addArena(px.Rect(10, 44, KIN_COL).setLineColor(KIN_LINE))
+        paddle.setAnchor(0.5, 3.85).setXY(cx, cy).setRot(k * 90 + 22.5).setTag('wall')
+            .setBody('kinematic', {friction = 0.65, bounce = 0.2}).setDrot(drumSpeed)
+    end
+
+    -- 중앙 역회전 교반기
+    makeGear(cx, cy, 90, 10, -56, '#f472b6')
+
+    -- 드럼 내부 원형 영역에 2,200개 초소형 강체를 겹침 없이 격자 배치!
+    let placed = 0
+    for gy = cy - 154, cy + 154, 5.4 do
+        for gx = cx - 154, cx + 154, 5.4 do
+            if placed >= 2200 then break end
+            let dx = gx - cx
+            let dy = gy - cy
+            let d2 = dx * dx + dy * dy
+            if d2 >= 2100 and d2 <= 23600 then
+                spawnBody(gx, gy, 0, 0, placed, 1.0, 'dyn', nil)
+                placed += 1
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 아레나 4: VORTEX (2,200 강체 360도 회전 중력 소용돌이)
+
+func buildVortex()
+    gravIdx = 5 -- SPIN 360
+    spinAng = 90
+    makeOuterWalls(true)
+
+    -- 네 모서리 대각선 반사판
+    addArena(px.Rect(130, 12, WALL_COL).setLineColor(WALL_LINE)).setXY(46, 78).setRot(-45).setTag('wall').setBody('static')
+    addArena(px.Rect(130, 12, WALL_COL).setLineColor(WALL_LINE)).setXY(WIDTH - 46, 78).setRot(45).setTag('wall').setBody('static')
+    addArena(px.Rect(130, 12, WALL_COL).setLineColor(WALL_LINE)).setXY(46, ARENA_BOT - 40).setRot(45).setTag('wall').setBody('static')
+    addArena(px.Rect(130, 12, WALL_COL).setLineColor(WALL_LINE)).setXY(WIDTH - 46, ARENA_BOT - 40).setRot(-45).setTag('wall').setBody('static')
+
+    -- 역회전 교반 블레이드 2개 + 네온 범퍼 4개
+    makeGear(200, 248, 120, 10, 56, KIN_COL)
+    makeGear(440, 248, 120, 10, -56, '#a78bfa')
+    makeBumper(320, 134, 16, '#fde047')
+    makeBumper(320, 362, 16, '#fde047')
+    makeBumper(110, 248, 14, '#2dd4bf')
+    makeBumper(530, 248, 14, '#2dd4bf')
+
+    -- 2,200개 강체: 일반(1.0), 중량(1.7), 반중력(-0.9) 세 무리가 정면 충돌!
+    let cols = 74
+    for i = 0, 2199 do
+        let bx = 66 + (i % cols) * 7
+        let by = 92 + (i // cols) * 10
+        let gs = 1.0
+        let tag = 'dyn'
+        if i % 4 == 0 then
+            gs = -0.9
+            tag = 'helium'
+        elseif i % 4 == 1 then
+            gs = 1.7
+        end
+        spawnBody(bx, by, math.random(-60, 60), math.random(-60, 60), i, gs, tag, nil)
+    end
+end
+
+-- ---------------------------------------------------------------- 충격파 & 대량 분출
+
+func triggerShockwave(cx, cy)
+    let radius = 190
+    let r2 = radius * radius
+    let affected = 0
+    for b in dynBodies do
+        if b.getBody() == 'dynamic' then
+            let dx = b.getX() - cx
+            let dy = b.getY() - cy
+            let d2 = dx * dx + dy * dy
+            if d2 < r2 then
+                let d = math.sqrt(d2)
+                let nx = if d > 0.5 then dx / d else math.cos(math.random(0, 359))
+                let ny = if d > 0.5 then dy / d else math.sin(math.random(0, 359))
+                let power = (1 - d / radius) * 820 + 200
+                b.setDx(b.getDx() + nx * power).setDy(b.getDy() + ny * power)
+                affected += 1
+            end
+        end
+    end
+    spawnRing(cx, cy, GOLD, 13)
+    spawnRing(cx, cy, '#38bdf8', 8.5)
+    spawnSparks(cx, cy, 1, 0, GOLD, 6)
+    spawnSparks(cx, cy, -1, 0, '#38bdf8', 6)
+    sfxBlast.play()
+    if affected > 0 then
+        hitCount += affected
+    end
+end
+
+func spawnBurst(cx, cy, count)
+    for i = 0, count - 1 do
+        let ang = i * (360 / count) + math.random(-8, 8)
+        let spd = math.random(70, 240)
+        let rad = 6 + (i % 4) * 5
+        let bx = math.max(24, math.min(WIDTH - 24, cx + math.cos(ang) * rad))
+        let by = math.max(ARENA_TOP + 12, math.min(ARENA_BOT - 24, cy + math.sin(ang) * rad))
+        let gs = if modeIdx == 3 and i % 4 == 0 then -0.9 else 1.0
+        let tag = if gs < 0 then 'helium' else 'dyn'
+        spawnBody(bx, by, math.cos(ang) * spd, math.sin(ang) * spd, i, gs, tag, nil)
+    end
+    spawnRing(cx, cy, '#2dd4bf', 3.6)
+end
+
+-- ---------------------------------------------------------------- 아레나 전환 & HUD
+
+func loadMode(idx)
+    modeIdx = idx
+    arena.clear()
+    fxGroup.clear()
+    dynBodies = {}
+    liveCount = 0
+    recycleIdx = 0
+    hitCount = 0
+    warpCount = 0
+    cannonBase = nil
+    cannonBarrel = nil
+    aimDot = nil
+
+    if modeIdx == 0 then
+        buildFoundry()
+    elseif modeIdx == 1 then
+        buildTower()
+    elseif modeIdx == 2 then
+        buildTumbler()
+    else
+        buildVortex()
+    end
+    modePill.flash(WHITE, 0.08).wave({time = 0.16, scale = 1.12})
+end
+
+func buildHud()
+    px.Rect(WIDTH, 34, BG_BAR).setXY(WIDTH / 2, 17).setAlpha(0.92).setLayer('ui')
+    px.Rect(WIDTH, 1, LINE_UI).setXY(WIDTH / 2, 34).setLayer('ui')
+
+    modePill = px.RoundRect(112, 22, '#172554').setCornerRadius(7)
+        .setLineColor(KIN_COL).setXY(64, 17).setLayer('ui')
+    modeTxt = px.Text('1:FOUNDRY', '#7dd3fc').setXY(64, 17).setLayer('ui')
+
+    gravPill = px.RoundRect(92, 22, '#1e1b4b').setCornerRadius(7)
+        .setLineColor('#c084fc').setXY(174, 17).setLayer('ui')
+    gravTxt = px.Text('G:NORM 900', '#e9d5ff').setXY(174, 17).setLayer('ui')
+
+    gravArrow = px.Arrow(10, GOLD).setTailWidth(4).setTailHeight(8)
+        .setLineColor(WHITE).setXY(236, 17).setRot(180).setLayer('ui')
+
+    statTxt = px.Text('DYN 0 / ALL 0', GOLD).setAnchor(0, 0.5).setXY(258, 17).setLayer('ui')
+    hitTxt = px.Text('HITS 0  WARP 0', '#86efac').setAnchor(1, 0.5).setXY(WIDTH - 12, 17).setLayer('ui')
+
+    px.Rect(WIDTH, 20, BG_BAR).setXY(WIDTH / 2, HEIGHT - 10).setAlpha(0.9).setLayer('ui')
+    px.Text('1-4/LR:ARENA  UP/DN:GRAVITY  L-CLICK:FIRE/+120  R-CLICK/X:BLAST  Z:+250  C:RESET  `:BOX2D', SUBTEXT)
+        .setAnchor(0, 0.5).setXY(10, HEIGHT - 10).setLayer('ui')
+    perfTxt = px.Text('DOBJ 0  FPS --', GOLD).setScale(2).setAnchor(1, 0.5)
+        .setXY(WIDTH - 10, HEIGHT - 10).setLayer('ui')
+    fixedDobjs += 12
+end
+
+func refreshHud()
+    let mNum = modeIdx + 1
+    modeTxt.setText('{mNum}:{MODES[modeIdx]}')
+    gravTxt.setText('G:{GRAVS[gravIdx][0]}')
+    let totalN = arena.getNumChildren()
+    statTxt.setText('DYN {liveCount} / ALL {totalN}')
+    hitTxt.setText('HITS {hitCount}  WARP {warpCount}')
+    let dobjN = totalDobjs()
+    let perfStr = 'DOBJ {dobjN}  FPS {fpsStr}'
+    if perfStr ~= lastPerfStr then
+        lastPerfStr = perfStr
+        perfTxt.setText(perfStr)
+    end
+
+    let gx = px.getGravityX()
+    let gy = px.getGravityY()
+    if gx == 0 and gy == 0 then
+        gravArrow.setAlpha(0.25)
+    else
+        gravArrow.setAlpha(1).setRot(math.atan(gy, gx) + 90)
+    end
+end
+
+-- ---------------------------------------------------------------- 메인 루프
+
+func update(dt)
+    frameSparks = 0
+    if bumpSfxCd > 0 then bumpSfxCd -= dt end
+    if warpSfxCd > 0 then warpSfxCd -= dt end
+    if fireCd > 0 then fireCd -= dt end
+    if blastCd > 0 then blastCd -= dt end
+
+    -- 회전 중력 모드 처리
+    if GRAVS[gravIdx][3] then
+        spinAng = (spinAng + 48 * dt) % 360
+        px.setGravity(math.cos(spinAng) * 720, math.sin(spinAng) * 720)
+    end
+
+    -- 모드 전환 (1~4 또는 좌·우)
+    if px.pressed('right') then
+        loadMode((modeIdx + 1) % len(MODES))
+    elseif px.pressed('left') then
+        loadMode((modeIdx + len(MODES) - 1) % len(MODES))
+    elseif px.keyPressed('1') then loadMode(0)
+    elseif px.keyPressed('2') then loadMode(1)
+    elseif px.keyPressed('3') then loadMode(2)
+    elseif px.keyPressed('4') then loadMode(3)
+    end
+
+    -- 중력 프리셋 전환 (위·아래)
+    if px.pressed('up') then
+        gravIdx = (gravIdx + 1) % len(GRAVS)
+        applyGravityPreset()
+        gravPill.flash(WHITE, 0.08).wave({time = 0.16, scale = 1.12})
+    elseif px.pressed('down') then
+        gravIdx = (gravIdx + len(GRAVS) - 1) % len(GRAVS)
+        applyGravityPreset()
+        gravPill.flash(WHITE, 0.08).wave({time = 0.16, scale = 1.12})
+    end
+
+    -- C: 리셋
+    if px.pressed('x') then
+        loadMode(modeIdx)
+    end
+
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    let tx = if mx >= 0 then mx else WIDTH / 2
+    let ty = if my >= ARENA_TOP then my else HEIGHT / 2
+
+    -- TOWER 대포 조준선 갱신
+    if modeIdx == 1 and cannonBarrel ~= nil then
+        let floorY = ARENA_BOT - 12
+        cannonBarrel.setRot(math.atan(ty - (floorY - 60), tx - 40))
+        aimDot.setXY(tx, ty)
+    end
+
+    -- 왼쪽 클릭: TOWER에서는 대포 발사, 나머지는 커서에 +120 강체 분출
+    if px.mouseDown('left') and fireCd <= 0 then
+        if modeIdx == 1 then
+            fireCannon(tx, ty)
+            fireCd = 0.16
+        else
+            spawnBurst(tx, ty, 120)
+            sfxWarp.play()
+            fireCd = 0.22
+        end
+    end
+
+    -- Z: +250 강체 대량 투하
+    if px.pressed('a') then
+        if modeIdx == 2 then
+            spawnBurst(320, 175, 250)
+        elseif modeIdx == 3 then
+            spawnBurst(320, 248, 250)
+        else
+            for i = 0, 249 do
+                let bx = 64 + (i % 50) * 10
+                let by = 52 + (i // 50) * 8
+                spawnBody(bx, by, math.random(-80, 80), math.random(20, 90), i, 1.0, 'dyn', nil)
+            end
+        end
+        sfxWarp.play()
+    end
+
+    -- X 또는 오른쪽 클릭: 반경 190점 충격파 대폭발!
+    if (px.pressed('b') or px.mousePressed('right')) and blastCd <= 0 then
+        triggerShockwave(tx, ty)
+        blastCd = 0.18
+    end
+
+    -- FOUNDRY에서는 2.0초마다 60개씩 자동 보충(MAX_DOBJS까지 밀도 상승)
+    if modeIdx == 0 then
+        autoEmitCd += dt
+        if autoEmitCd >= 2.0 and totalDobjs() < MAX_DOBJS then
+            autoEmitCd = 0
+            for i = 0, 59 do
+                spawnBody(80 + (i % 30) * 16, 52 + (i // 30) * 8, math.random(-80, 80), 40, i, 1.0, 'dyn', nil)
+            end
+        end
+    end
+
+    fpsFrames += 1
+    let now = os.monotonic()
+    let span = now - fpsLast
+    if span >= 0.25 then
+        fpsStr = '%.1f':format(fpsFrames / span)
+        fpsFrames = 0
+        fpsLast = now
+    end
+
+    refreshHud()
+end
+
+func main()
+    -- 배경 격자 장식 ('bg' 층)
+    for x = 64, WIDTH - 64, 64 do
+        px.Rect(1, HEIGHT, '#0d1530').setXY(x, HEIGHT / 2).setLayer('bg')
+        fixedDobjs += 1
+    end
+    for y = 64, HEIGHT - 64, 64 do
+        px.Rect(WIDTH, 1, '#0d1530').setXY(WIDTH / 2, y).setLayer('bg')
+        fixedDobjs += 1
+    end
+
+    arena = px.Group().setXY(0, 0)
+    fxGroup = px.Group().setXY(0, 0)
+    fixedDobjs += 2
+    buildHud()
+    loadMode(0)
+    refreshHud()
+    px.run(update)
+end

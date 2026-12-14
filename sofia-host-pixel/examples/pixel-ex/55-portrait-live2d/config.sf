@@ -1,0 +1,7 @@
+-- 55-portrait-live2d: 640x480 픽셀아트 인물 Live2D(B방식 컷아웃 리깅) 데모
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 480
+const TITLE = '55 Portrait Live2D'
+const FPS = 60
+const BACKGROUND = '#111428'

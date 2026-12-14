@@ -1,0 +1,447 @@
+-- 메카고릴라 고해상도 관절 리그 (mgor_walking.png / mgor.png 기반 1:1 네이티브 PNG 부품).
+-- 이동·대기 시 허리를 숙이고 양손·양발로 땅을 짚는 사족 너클워크,
+-- 펀치 시에는 곧게 일어서서 양팔을 번갈아 풀스윙하는 이족 타격 자세로 부드럽게 전환된다.
+import pixel as px
+import consts as C
+
+const _P_BODY     = 'gfx/mgor_parts/body.png'
+const _P_HEAD     = 'gfx/mgor_parts/head.png'
+const _P_SHOULDER = 'gfx/mgor_parts/shoulder.png'
+const _P_FIST     = 'gfx/mgor_parts/fist.png'
+const _P_SHAFT    = 'gfx/mgor_parts/shaft.png'
+const _P_FOOT     = 'gfx/mgor_parts/foot.png'
+const _P_POD      = 'gfx/mgor_parts/pod.png'
+const _P_ROCKET   = 'bullet.png'
+
+-- PL_SCALE = 1.5 기준 0.6667 × 1.5 = 1.000 (완전 1:1 픽셀 렌더링, 계단·샘플링 깨짐 없음)
+const _S = 0.6667
+
+func _lerp(a, b, t)
+    return a + (b - a) * t
+end
+
+func _img(parent, path, scale, emissive)
+    let part = px.Image(path).setScale(scale).setEmissive(emissive)
+    parent.add(part)
+    return part
+end
+
+func rocket(parent, evolved)
+    let part = px.Image(_P_ROCKET).setEmissive(1.0)
+    let w = math.max(1, part.getWidth())
+    let baseSc = if w <= 36 then 1.0 else 28 / w
+    let sc = if evolved then baseSc * 1.25 else baseSc
+    part.setScale(sc)
+    parent.add(part)
+    return part
+end
+
+-- 고해상도 중장갑 팔 (유압 팔뚝 링크 + 시안 링 어깨 견갑 + 황동 피스톤 주먹 건틀릿)
+func _arm(root, shade, far)
+    let shaft = _img(root, _P_SHAFT, _S, shade)
+    let fist = _img(root, _P_FIST, _S, shade).setAnchor(0.78, 0.50)
+    let shoulder = _img(root, _P_SHOULDER, _S, shade)
+    if far then
+        shaft.setTint('#9aa8be')
+        shoulder.setTint('#9aa8be')
+        fist.setTint('#a6b4ca')
+    end
+    return {shaft = shaft, shoulder = shoulder, fist = fist, shade = shade, far = far}
+end
+
+func _placeArm(arm, sx, sy, hx, hy, extension, power, swingVel, walking, bend)
+    let dx = hx - sx
+    let dy = hy - sy
+    let angle = math.atan(dy, dx)
+    let length = math.max(8, math.sqrt(dx * dx + dy * dy))
+    let sv = swingVel or 0
+    let fistScale = _S * (1 + extension * 0.14 + sv * 0.20)
+    -- 어깨가 앞으로 나가도 아래팔을 세워 손등으로 체중을 받는다.
+    let foreAngle = _lerp(angle, 81 + (angle - 80) * 0.54 + 15 * bend, walking)
+    let ex = _lerp(dx * 0.72, dx - math.cos(foreAngle) * 14, walking)
+    let ey = _lerp(dy * 0.72, dy - math.sin(foreAngle) * 14, walking)
+    let shaftScaleX = math.max(_S * 0.55, math.sqrt(ex * ex + ey * ey) / 34)
+    arm.shaft.setXY(sx + ex * 0.5, sy + ey * 0.5).setRot(math.atan(ey, ex)).setScaleX(shaftScaleX)
+    arm.shoulder.setXY(sx, sy).setRot(math.clamp(angle * 0.18, -24, 24) - 8 * extension)
+    let fold = math.clamp(length / 27 - 0.14 * bend, 0.65, 1)
+    arm.fist.setXY(hx, hy).setRot(foreAngle).setScale(fistScale).setScaleX(fistScale * _lerp(1, fold, walking))
+    arm.fist.setEmissive(if power or extension > 0.35 or sv > 0.25 then 1.0 else arm.shade)
+end
+
+-- 발목을 기준으로 같은 원화의 다리와 발바닥을 겹친다. 발을 디딘 채로 무릎만 굽힐 수 있다.
+func _leg(parent, far)
+    let root = px.Group()
+    parent.add(root)
+    let shin = px.ImageRegion(_P_FOOT, 0, 0, 26, 34).setAnchor(10 / 26, 31 / 34)
+    let sole = px.ImageRegion(_P_FOOT, 0, 30, 26, 12).setAnchor(10 / 26, 1 / 12)
+    root.add(shin, sole)
+    for part in {shin, sole} do
+        part.setXY(-3 * _S, (31 - 42 * 0.92) * _S).setScale(_S).setEmissive(if far then 0.56 else 0.84)
+        if far then part.setTint('#9aa8be') end
+    end
+    return {root = root, shin = shin, sole = sole}
+end
+
+func _bendLeg(leg, hipX, hipY, amount)
+    let dx = hipX - (leg.root.getX() - 3 * _S)
+    let dy = leg.root.getY() + leg.shin.getY() - hipY
+    let rot = math.clamp(math.atan(dx, dy) + 13 - leg.root.getRot(), -48, 56)
+    let length = math.clamp(math.sqrt(dx * dx + dy * dy) / 18, 0.77, 1.15)
+    leg.shin.setRot(rot * amount).setScaleY(_S * _lerp(1, length, amount))
+end
+
+-- head.png를 윗머리·볼 장갑·입안·아래턱으로 분할해 평소엔 입을 다물고 펀치 시 벌렸다가 닫는다.
+func _head(parent)
+    let tmp = px.Image(_P_HEAD)
+    let w = tmp.getWidth()
+    let h = tmp.getHeight()
+    tmp.remove()
+
+    let root = px.Group()
+    parent.add(root)
+
+    let cutY = math.clamp(math.floor(h * 0.66), 1, h - 2)
+    let neckW = math.clamp(math.floor(w * 0.54), 1, w - 2)
+    let mx0 = math.clamp(math.floor(w * 0.52), 0, w - 2)
+    let my0 = math.clamp(math.floor(h * 0.63), 0, h - 2)
+    let my1 = math.clamp(math.floor(h * 0.85), my0 + 1, h)
+    let jx0 = math.clamp(math.floor(w * 0.49), 0, w - 2)
+    let jy0 = math.clamp(math.floor(h * 0.78), 1, h - 1)
+    let mw = w - mx0
+    let mh = my1 - my0
+    let jw = w - jx0
+    let jh = h - jy0
+
+    -- 그리기 순서(뒤→앞): 입안(mouth) → 아래턱(jaw) → 윗머리(cranium) → 볼·목 장갑(backNeck)
+    let mouth = px.ImageRegion(_P_HEAD, mx0, my0, mw, mh).setAnchor(0.5, 0.0)
+    let jaw = px.ImageRegion(_P_HEAD, jx0, jy0, jw, jh).setAnchor(0.10, 0.22)
+    let cranium = px.ImageRegion(_P_HEAD, 0, 0, w, cutY)
+    let backNeck = px.ImageRegion(_P_HEAD, 0, cutY, neckW, h - cutY)
+    root.add(mouth, jaw, cranium, backNeck)
+
+    for part in {mouth, jaw, cranium, backNeck} do
+        part.setScale(_S).setEmissive(0.95)
+    end
+
+    let mouthX = (mx0 + mw * 0.5 - w * 0.5) * _S
+    let mouthY = (my0 - h * 0.5) * _S
+    let jawBaseX = (jx0 + jw * 0.10 - w * 0.5) * _S
+    let jawBaseY = (jy0 + jh * 0.22 - h * 0.5) * _S
+    let cranX = 0
+    let cranY = (cutY * 0.5 - h * 0.5) * _S
+    let neckX = (neckW * 0.5 - w * 0.5) * _S
+    let neckY = (cutY + (h - cutY) * 0.5 - h * 0.5) * _S
+
+    mouth.setXY(mouthX, mouthY).hide()
+    jaw.setXY(jawBaseX, jawBaseY)
+    cranium.setXY(cranX, cranY)
+    backNeck.setXY(neckX, neckY)
+
+    -- head.png에서 가까운 쪽 눈의 중심을 발사점으로 둔다. 머리의 회전과 좌우 반전을 함께 따른다.
+    let eye = px.Group()
+    root.add(eye)
+    eye.setXY((20 - w * 0.5) * _S, (17.5 - h * 0.5) * _S)
+
+    let closeLift = (jy0 - cutY + 1.5) * _S
+    let rig = {
+        root = root, eye = eye, mouth = mouth, jaw = jaw, cranium = cranium, backNeck = backNeck,
+        jawBaseX = jawBaseX, jawBaseY = jawBaseY, closeLift = closeLift,
+    }
+    _poseMouth(rig, 0)
+    return rig
+end
+
+func _poseMouth(headRig, open)
+    let a = math.clamp(open or 0, 0, 1.15)
+    if a <= 0.03 then
+        headRig.mouth.hide()
+    else
+        headRig.mouth.show().setScaleY(_S * a)
+    end
+    let dy = -headRig.closeLift * (1 - a)
+    let dx = -1.0 * _S * (1 - a)
+    let rot = -8 * (1 - a) + math.max(0, a - 1) * 28
+    headRig.jaw.setXY(headRig.jawBaseX + dx, headRig.jawBaseY + dy).setRot(rot)
+end
+
+func create(parent)
+    let root = px.Group()
+    parent.add(root)
+    let farArm = _arm(root, 0.54, true)
+    let farLeg = _leg(root, true)
+    let leg = _leg(root, false)
+    let body = _img(root, _P_BODY, _S, 0.86)
+    let mount = px.Rect(8, 10, '#2e3744').setLineColor('#0b0f14').setLineWidth(1).setEmissive(0.70)
+    root.add(mount)
+    let pod = _img(root, _P_POD, _S, 0.88).setAnchor(0.36, 0.56)
+    let headRig = _head(root)
+    let nearArm = _arm(root, 0.92, false)
+    return {
+        root = root, farArm = farArm, farFoot = farLeg.root, foot = leg.root, leg = leg, farLeg = farLeg,
+        body = body, mount = mount, pod = pod, head = headRig.root, headRig = headRig, nearArm = nearArm,
+    }
+end
+
+-- 고해상도 PNG 명암으로부터 부드러운 노멀맵을 생성해 3단계 동적 광원·반사광을 입힌다.
+func lightArmor(rig, track)
+    let nmBody     = px.normalFromHeight(_P_BODY, 0.95)
+    let nmPod      = px.normalFromHeight(_P_POD, 1.05)
+    let nmShoulder = px.normalFromHeight(_P_SHOULDER, 1.00)
+    let nmFist     = px.normalFromHeight(_P_FIST, 1.00)
+    let nmShaft    = px.normalFromHeight(_P_SHAFT, 0.90)
+    let nmShin     = px.normalFromHeight(rig.leg.shin, 0.95)
+    let nmSole     = px.normalFromHeight(rig.leg.sole, 0.95)
+
+    track(rig.body.setSpecular(0.45, 22), 'map', nmBody, nil)
+    for part in {rig.headRig.cranium, rig.headRig.backNeck, rig.headRig.mouth, rig.headRig.jaw} do
+        let nmHeadPart = px.normalFromHeight(part, 0.85)
+        track(part.setSpecular(0.28, 20), 'map', nmHeadPart, nil)
+    end
+    track(rig.pod.setSpecular(0.62, 26), 'map', nmPod, nil)
+    for leg in {rig.leg, rig.farLeg} do
+        track(leg.shin.setSpecular(0.38, 20), 'map', nmShin, nil)
+        track(leg.sole.setSpecular(0.28, 18), 'map', nmSole, nil)
+    end
+    for arm in {rig.farArm, rig.nearArm} do
+        track(arm.shoulder.setSpecular(0.50, 24), 'map', nmShoulder, nil)
+        track(arm.fist.setSpecular(0.55, 24), 'map', nmFist, nil)
+        track(arm.shaft.setSpecular(0.42, 22), 'map', nmShaft, nil)
+    end
+end
+
+const _HAND_HOLD = 0.56
+
+-- 접지 구간은 몸이 전진한 만큼 손발을 뒤로 보낸다. 공중에서는 호를 그리며 앞으로 돌린다.
+func _stride(phase, hold, amount)
+    let t = ((phase + 720) % 360) / 360
+    let swing = math.clamp((t - hold) / (1 - hold), 0, 1)
+    let reach = swing * swing * (3 - 2 * swing)
+    let lift = math.sin(swing * 180)
+    return (hold * 0.5 - t + reach) * C.PL_WALK_STRIDE * amount, lift * lift * amount
+end
+
+func touchdown(prev, phase)
+    let offset = if phase >= prev then 0 else _HAND_HOLD * 360
+    let a = math.floor((prev - offset) / 180)
+    let b = math.floor((phase - offset) / 180)
+    if a == b then return 0 end
+    return if math.max(a, b) % 2 == 0 then 1 else 2
+end
+
+-- 원점은 몸통 중앙, 땅은 y=19.
+-- stand = 0.0: 허리를 구부정하게 숙이고 두 손·두 발로 땅을 짚는 사족 너클워크 (mgor_walking.png 자세)
+-- stand = 1.0: 허리를 곧게 펴고 이족으로 우뚝 서서 양팔 풀스윙 펀치를 날리는 자세
+-- walkPhase(도) · walkAmt(0~1): 사족 보행 사이클 위상과 강도
+func pose(rig, bob, walkPhase, walkAmt, air, lean, hand, pull, drive, power, recover, climb, climbPhase, stand)
+    let rec = recover or 0
+    let isClimb = climb or false
+    let st = math.clamp(stand or 0, 0, 1)
+    let u = st * st * (3 - 2 * st)
+    let wa = math.clamp(walkAmt or 0, 0, 1)
+    let wp = walkPhase or 0
+    let lift = if air then 5 else 0
+    let walking = if isClimb then 0 else 1 - u
+    let nearBend = 0
+    let farBend = 0
+
+    let nsx = 0
+    let nsy = 0
+    let fsx = 0
+    let fsy = 0
+    let nx0 = 0
+    let ny0 = 0
+    let fx0 = 0
+    let fy0 = 0
+
+    let mouthOpen = 0
+    if hand ~= 0 then
+        if rec > 0 then
+            let sr = rec * rec * (3 - 2 * rec)
+            mouthOpen = 1.12 * (1 - sr)
+        else
+            mouthOpen = pull * 0.40 + drive * 0.72
+        end
+    end
+    _poseMouth(rig.headRig, mouthOpen)
+
+    if isClimb then
+        let step = math.sin(climbPhase or 35) * 6.0
+        rig.leg.shin.setRot(0).setScaleY(_S)
+        rig.farLeg.shin.setRot(0).setScaleY(_S)
+        rig.foot.setXY(9, 16 + step * 0.85).setRot(-14)
+        rig.farFoot.setXY(15, 10 - step * 0.85).setRot(-18)
+        rig.body.setXY(-3 + lean * 0.45, -4 + math.abs(step) * 0.2).setRot(6)
+        rig.head.setXY(6 + lean * 0.55, -15 - drive * 1.5).setRot(-4 - mouthOpen * 4)
+        rig.mount.setXY(-10 + lean * 0.45, -18).setRot(0)
+        nsx = -9 + lean * 0.5 + (if hand == 1 then drive * 5 else 0)
+        nsy = -9
+        fsx = 10 + lean * 0.5 + (if hand == 2 then drive * 3 else 0)
+        fsy = -10
+        nx0 = 16
+        ny0 = 2 - step * 1.1
+        fx0 = 23
+        fy0 = -14 + step * 1.1
+    else
+        -- 1) 손과 발을 네 박자로 딛는다. 한쪽 주먹에 무게가 실리면 반대쪽 무릎이 앞으로 나온다.
+        let s = math.sin(wp) * wa
+        let nearX, nearUp = _stride(wp, _HAND_HOLD, wa)
+        let farX, farUp = _stride(wp + 180, _HAND_HOLD, wa)
+        let hindX, hindUp = _stride(wp + 88, 0.59, wa)
+        let backX, backUp = _stride(wp + 268, 0.59, wa)
+        nearBend = nearUp
+        farBend = farUp
+
+        -- 앞손을 짚은 직후 어깨가 눌리고 가슴이 그 위를 지난다. 머리의 움직임은 작게 유지한다.
+        let roll = math.cos(wp - 24) * wa
+        let sink = math.sin(wp * 2 + 28) * wa
+        let lunge = math.sin(wp * 2 - 35) * wa
+        let qBodyX = -3 + lean * 0.35 + lunge * 1.1
+        let qBodyY = -6 + bob * 0.75 + sink * 1.55
+        let qBodyRot = 10 + roll * 3 + sink * 2
+        let qHeadX = 13 + lean * 0.40 + lunge * 0.7
+        let qHeadY = -14 + bob * 0.55 + sink * 0.78
+        let qHeadRot = 2 + sink * 1.6
+        let qMountX = qBodyX - 9
+        let qMountY = qBodyY - 16
+
+        let qFootX = -14 + hindX
+        let qFootY = 16.8 - lift - hindUp * 6.2
+        let qFootRot = -hindX * hindUp * 1.5
+        let qFarFootX = -8 + backX
+        let qFarFootY = 16.2 - lift - backUp * 6.2
+        let qFarFootRot = -backX * backUp * 1.5
+
+        let qNsx = qBodyX - 2 + roll * 5
+        let qNsy = qBodyY - 6 + roll * 1.5 - nearUp * 1.5
+        let qFsx = qBodyX + 16 - roll * 5
+        let qFsy = qBodyY - 6 - roll * 1.5 - farUp * 1.5
+        let qNx = 5 + nearX
+        let qNy = 12 - lift - nearUp * 7.2
+        let qFx = 17 + farX
+        let qFy = 11.5 - lift - farUp * 7.2
+
+        -- 2) 이족 직립 타격 자세 (stand = 1): 허리를 곧게 세우고 가슴을 펴며 양발을 단단히 디딘다
+        let uBob = bob * 0.75
+        let uBodyX = -1 + lean * 0.75
+        let uBodyY = -8 + uBob
+        let uBodyRot = -8 + lean * 0.55
+        let uHeadX = 6 + lean * 0.85
+        let uHeadY = -20 + uBob - drive * 1.8
+        let uHeadRot = -4
+        let uMountX = -8 + lean * 0.75
+        let uMountY = -24 + uBob
+
+        let airTuck = if air then 14 else 0
+        let uFootX = -10 - s * 5.0
+        let uFootY = 19 - lift - math.max(0, s) * 3.5
+        let uFootRot = -6 - s * 12 + airTuck
+        let uFarFootX = 8 + s * 5.0
+        let uFarFootY = 19 - lift - math.max(0, -s) * 3.5
+        let uFarFootRot = 8 + s * 12 - airTuck * 0.6
+
+        let uNsx = -9 + lean * 0.85 + (if hand == 1 then drive * 6 else 0)
+        let uNsy = -12 + uBob + (if hand == 1 then 1.5 * (1 - drive) else 0)
+        let uFsx = 10 + lean * 0.85 + (if hand == 2 then drive * 4 else 0)
+        let uFsy = -11 + uBob - (if hand == 2 then 2 * pull * (1 - drive) else 0)
+
+        -- 직립 가드 위치 (펀치 직전/직후 가슴 앞으로 주먹을 올림)
+        let uNx = -5
+        let uNy = 1 - lift * 0.6
+        let uFx = 17
+        let uFy = -2 - lift * 0.6
+
+        -- 사족(0) ↔ 직립(1) 부드러운 보간
+        rig.body.setXY(_lerp(qBodyX, uBodyX, u), _lerp(qBodyY, uBodyY, u)).setRot(_lerp(qBodyRot, uBodyRot, u))
+        rig.head.setXY(_lerp(qHeadX, uHeadX, u), _lerp(qHeadY, uHeadY, u)).setRot(_lerp(qHeadRot, uHeadRot, u) - mouthOpen * 4)
+        rig.mount.setXY(_lerp(qMountX, uMountX, u), _lerp(qMountY, uMountY, u)).setRot(_lerp(10, -4, u))
+        rig.foot.setXY(_lerp(qFootX, uFootX, u), _lerp(qFootY, uFootY, u)).setRot(_lerp(qFootRot, uFootRot, u))
+        rig.farFoot.setXY(_lerp(qFarFootX, uFarFootX, u), _lerp(qFarFootY, uFarFootY, u)).setRot(_lerp(qFarFootRot, uFarFootRot, u))
+        _bendLeg(rig.leg, qBodyX - 10 - roll * 2, qBodyY + 3, walking)
+        _bendLeg(rig.farLeg, qBodyX - 5 + roll * 2, qBodyY + 3, walking)
+
+        nsx = _lerp(qNsx, uNsx, u)
+        nsy = _lerp(qNsy, uNsy, u)
+        fsx = _lerp(qFsx, uFsx, u)
+        fsy = _lerp(qFsy, uFsy, u)
+        nx0 = _lerp(qNx, uNx, u)
+        ny0 = _lerp(qNy, uNy, u)
+        fx0 = _lerp(qFx, uFx, u)
+        fy0 = _lerp(qFy, uFy, u)
+    end
+
+    let nx = nx0
+    let ny = ny0
+    let fx = fx0
+    let fy = fy0
+
+    let nearVel = 0
+    let farVel = 0
+    if hand == 1 then
+        -- 곧게 선 상태에서 앞팔 어퍼컷 풀스윙: 등 뒤 아래(+150도)로 젖혔다가 반원 호를 그리며 전방 상단(-48도)까지 휘두른다.
+        let wx = nsx - 24
+        let wy = nsy + 14
+        let sx = nx
+        let sy = ny
+        if drive <= 0 then
+            sx = nx0 + (wx - nx0) * pull
+            sy = ny0 + (wy - ny0) * pull
+        else
+            let ang = 150 - 198 * drive
+            let rad = 30 + 18 * math.sin(drive * 145)
+            sx = nsx + math.cos(ang) * rad
+            sy = nsy + math.sin(ang) * rad
+            nearVel = math.sin(drive * 180)
+        end
+        if rec > 0 then
+            let sr = rec * rec * (3 - 2 * rec)
+            nx = sx + (nx0 - sx) * sr
+            ny = sy + (ny0 - sy) * sr
+            nearVel = nearVel * (1 - sr)
+        else
+            nx = sx
+            ny = sy
+        end
+        if not isClimb then
+            let cb = if rec > 0 then 1 - rec else drive
+            fx = fx0 - 14 * cb
+            fy = fy0 + 4 * cb
+        end
+    elseif hand == 2 then
+        -- 곧게 선 상태에서 반대팔 오버헤드 풀스윙: 머리 위 뒤(-126도)로 치켜올렸다가 전방 아래(+46도)로 내려찍는다.
+        let wx = fsx - 18
+        let wy = fsy - 24
+        let sx = fx
+        let sy = fy
+        if drive <= 0 then
+            sx = fx0 + (wx - fx0) * pull
+            sy = fy0 + (wy - fy0) * pull
+        else
+            let ang = -126 + 172 * drive
+            let rad = 30 + 18 * math.sin(drive * 145)
+            sx = fsx + math.cos(ang) * rad
+            sy = fsy + math.sin(ang) * rad
+            farVel = math.sin(drive * 180)
+        end
+        if rec > 0 then
+            let sr = rec * rec * (3 - 2 * rec)
+            fx = sx + (fx0 - sx) * sr
+            fy = sy + (fy0 - sy) * sr
+            farVel = farVel * (1 - sr)
+        else
+            fx = sx
+            fy = sy
+        end
+        if not isClimb then
+            let cb = if rec > 0 then 1 - rec else drive
+            nx = nx0 - 12 * cb
+            ny = ny0 - 3 * cb
+        end
+    end
+
+    let nearExt = if hand == 1 then drive * (1 - rec) else 0
+    let farExt = if hand == 2 then drive * (1 - rec) else 0
+    _placeArm(rig.nearArm, nsx, nsy, nx, ny, nearExt, power, nearVel, walking, nearBend)
+    _placeArm(rig.farArm, fsx, fsy, fx, fy, farExt, power, farVel, walking, farBend)
+    if hand == 2 then return fx, fy end
+    return nx, ny
+end

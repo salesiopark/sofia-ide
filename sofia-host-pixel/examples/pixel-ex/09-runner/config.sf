@@ -1,0 +1,6 @@
+-- 09-runner: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '09 여우 달리기'
+const BACKGROUND = '#cfe8f0'

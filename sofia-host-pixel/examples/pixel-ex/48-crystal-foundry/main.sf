@@ -1,0 +1,915 @@
+-- 48-crystal-foundry: 수정 제련기 (Normal Map × Box2D 240Hz 물리 종합 쇼케이스)
+-- 회전·충돌하는 6종 재질(팔각 보석·피라미드 석판·양각 금화·크롬 구체·리벳 주괴·발광 별)과
+-- 쌍둥이 회전 풍차·진자 모루·고반발 돔 범퍼가 실시간 회전 노멀맵·스페큘러·2D 그림자로 빛난다.
+-- 조작: 마우스(검사등), 좌클릭(유물 투하), 우클릭/Space(물리 폭발), N(노멀맵 ON/OFF 비교),
+--       G(중력 하강/무중력/선회), W(풍차 방향), 1~4(뷰 모드), D(천장광), R(초기화)
+import pixel as px
+import os
+import config (WIDTH, HEIGHT)
+
+let rngState = 482026
+func rngInt(lo, hi)
+    rngState = (rngState * 1103515245 + 12345) % 2147483648
+    return lo + (rngState // 65536) % (hi - lo + 1)
+end
+
+const SCENE_H = 420
+const MAX_RELICS = 44
+
+-- ---------------------------------------------------------------- 픽셀 아트 도우미
+
+func dots(rows, pal)
+    let out = {}
+    for r in rows do
+        let row = {}
+        for i = 0, len(r) - 1 do
+            row:push(if r[i] == '.' then nil else pal[r[i]])
+        end
+        out:push(row)
+    end
+    return out
+end
+
+func clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+func bevelFromDots(rows, depth, strength)
+    let tmp = px.DotMap(rows)
+    let nm = px.normalFromBevel(tmp, depth, strength)
+    tmp.remove()
+    return nm
+end
+
+-- ---------------------------------------------------------------- 6종 유물 픽셀 아트 & 절차적 노멀맵
+
+-- 1) 팔각 브릴리언트 컷 보석 (17x17 @ scale 2 = 34x34)
+const GEM_ART = {
+    '.....aaaaaaa.....',
+    '....abbbbbbba....',
+    '...abccccccbba...',
+    '..abccddddccbba..',
+    '.abccdeeeedccbba.',
+    'abccdeffffedccbba',
+    'abccdeffffedccbba',
+    'abccdeffffedccbba',
+    'abccdeffffedccbba',
+    'abccdeffffedccbba',
+    'abccdeffffedccbba',
+    'abccdeffffedccbba',
+    '.abccdeeeedccbba.',
+    '..abccddddccbba..',
+    '...abccccccbba...',
+    '....abbbbbbba....',
+    '.....aaaaaaa.....',
+}
+let GEM_PALS = {
+    {a = '#5e0f24', b = '#9e193d', c = '#d62856', d = '#f44c77', e = '#ff88a8', f = '#ffc2d4'}, -- 루비
+    {a = '#0e2c64', b = '#194ea3', c = '#2876de', d = '#4fa2ff', e = '#8ac8ff', f = '#cbe6ff'}, -- 사파이어
+    {a = '#0b4a2e', b = '#157a4c', c = '#22b06f', d = '#46d892', e = '#85f0bc', f = '#c8fce2'}, -- 에메랄드
+    {a = '#43156b', b = '#6e22ad', c = '#9c3ee0', d = '#bf6aff', e = '#dba3ff', f = '#f0d6ff'}, -- 자수정
+}
+
+-- 2) 룬 각인 피라미드 석판 (17x17 @ scale 2 = 34x34)
+const PYR_ART = {
+    'ddddddddddddddddd',
+    'dcccccccccccccccd',
+    'dcbbbbbbbbbbbbbcd',
+    'dcbaaaaaaaaaaabcd',
+    'dcbaMMMMMMMMMabcd',
+    'dcbaMLLLLLLLMabcd',
+    'dcbaMLHHHHHLMabcd',
+    'dcbaMLHKKKHLMabcd',
+    'dcbaMLHKWKHLMabcd',
+    'dcbaMLHKKKHLMabcd',
+    'dcbaMLHHHHHLMabcd',
+    'dcbaMLLLLLLLMabcd',
+    'dcbaMMMMMMMMMabcd',
+    'dcbaaaaaaaaaaabcd',
+    'dcbbbbbbbbbbbbbcd',
+    'dcccccccccccccccd',
+    'ddddddddddddddddd',
+}
+const PYR_PAL = {
+    d = '#3a3430', c = '#574e47', b = '#73685e', a = '#8c7f73',
+    M = '#9e9082', L = '#b2a496', H = '#c7b8a8', K = '#58d8e8', W = '#d4fbff',
+}
+
+-- 3) 양각 별 메달리온 주화 (15x15 @ scale 2 = 30x30)
+const COIN_ART = {
+    '....rrrrrrr....',
+    '..rrRRRRRRRrr..',
+    '.rRRfffffffRRr.',
+    '.rRfffffffffRr.',
+    'rRfffffSfffffRr',
+    'rRffffSSSffffRr',
+    'rRfffSSWSSfffRr',
+    'rRffSSWWWSSffRr',
+    'rRfffSSWSSfffRr',
+    'rRffffSSSffffRr',
+    'rRfffffSfffffRr',
+    '.rRfffffffffRr.',
+    '.rRRfffffffRRr.',
+    '..rrRRRRRRRrr..',
+    '....rrrrrrr....',
+}
+let COIN_PALS = {
+    {r = '#7a5210', R = '#d49a2a', f = '#b87d1c', S = '#f0be4a', W = '#fff0a8'}, -- 황금
+    {r = '#6e3418', R = '#cc6d3d', f = '#a85328', S = '#e89364', W = '#ffd0b0'}, -- 적동
+    {r = '#4d5866', R = '#b2c2d4', f = '#8899ad', S = '#d5e2f0', W = '#ffffff'}, -- 백금
+}
+
+-- 4) 리벳 황동/강철 주괴 (21x11 @ scale 2 = 42x22)
+const INGOT_ART = {
+    '..kkkkkkkkkkkkkkkkk..',
+    '.kbbbbbbbbbbbbbbbbbk.',
+    'kbRmmmmmmmmmmmmmmmRbk',
+    'kbmmhhhhhhhhhhhhhmmbk',
+    'kbmmhLLLLLLLLLLLhmmbk',
+    'kbmmhLLrLLLLLrLLhmmbk',
+    'kbmmhLLLLLLLLLLLhmmbk',
+    'kbmmhhhhhhhhhhhhhmmbk',
+    'kbRmmmmmmmmmmmmmmmRbk',
+    '.kbbbbbbbbbbbbbbbbbk.',
+    '..kkkkkkkkkkkkkkkkk..',
+}
+let INGOT_PALS = {
+    {k = '#4a3518', b = '#8c6628', m = '#b88b3a', h = '#d6aa54', L = '#ebc46e', R = '#fff2c2', r = '#5e4219'}, -- 황동
+    {k = '#283240', b = '#56687d', m = '#7d92ab', h = '#a2b7cf', L = '#c2d4e8', R = '#eef6ff', r = '#3b4a5e'}, -- 강철
+}
+
+-- 절차적 노멀맵 생성
+func buildBackwallNM()
+    -- 160x105 리벳 철판 + 고딕 아치 제련소 뒷벽 (scale 4 = 640x420과 1:1 완전 일치)
+    let h = {}
+    for y = 0, 104 do
+        let row = {}
+        for x = 0, 159 do
+            -- 20x15 철판 패널 격자
+            let px0 = x % 20
+            let py0 = y % 15
+            let seam = if px0 == 0 or py0 == 0 then 0.16 else 0.72
+            if px0 == 1 or px0 == 19 or py0 == 1 or py0 == 14 then
+                seam = math.min(seam, 0.56)
+            end
+            -- 각 패널 네 모서리 볼트 리벳
+            let rx = if px0 < 10 then px0 - 3 else px0 - 17
+            let ry = if py0 < 7 then py0 - 3 else py0 - 12
+            if rx * rx + ry * ry <= 2 then
+                seam = 0.96
+            end
+            -- 중앙 제련소 원형 아치 부조
+            let dx = x - 80
+            let dy = y - 54
+            let d = math.sqrt(dx * dx + dy * dy)
+            if d > 36 and d < 42 then
+                seam = math.min(1.0, seam + 0.22)
+            elseif d >= 42 and d < 45 then
+                seam = math.max(0.12, seam - 0.25)
+            end
+            -- 패널 내부 부드러운 중앙 쿠션 (사선 노이즈 없이 깔끔한 리벳 철판)
+            let bx = (px0 - 10) / 10
+            let by = (py0 - 7.5) / 7.5
+            let pillow = 0.05 * (1 - clamp(bx * bx + by * by, 0, 1))
+            row:push(clamp(seam + pillow, 0, 1))
+        end
+        h:push(row)
+    end
+    return px.normalFromHeight(h, 0.95)
+end
+
+func buildGemNM()
+    -- 17x17 8면 브릴리언트 컷 보석 (평면 테이블 + 8개 각진 경사면)
+    let h = {}
+    for y = 0, 16 do
+        let row = {}
+        let line = GEM_ART[y]
+        for x = 0, 16 do
+            if line[x] == '.' then
+                row:push(0)
+            else
+                let dx = x - 8
+                let dy = y - 8
+                -- 8각형 거리(평면 컷을 선명하게 분리)
+                let ax = math.abs(dx)
+                let ay = math.abs(dy)
+                let oct = math.max(math.max(ax, ay), (ax + ay) * 0.7071)
+                if oct <= 3.3 then
+                    row:push(0.98)
+                else
+                    let slope = clamp(1 - (oct - 3.3) / 5.2, 0.05, 1)
+                    row:push(slope * 0.96)
+                end
+            end
+        end
+        h:push(row)
+    end
+    return px.normalFromHeight(h, 3.2)
+end
+
+func buildPyramidNM()
+    -- 17x17 4면 석조 피라미드 + 중앙 음각 룬
+    let h = {}
+    for y = 0, 16 do
+        let row = {}
+        for x = 0, 16 do
+            let ax = math.abs(x - 8)
+            let ay = math.abs(y - 8)
+            let m = math.max(ax, ay)
+            let base = clamp(1 - m / 8.5, 0.06, 1)
+            -- 외곽 프레임 턱
+            if m == 7 then base += 0.10 end
+            -- 중앙 룬 각인
+            if ax + ay <= 2 then
+                base = if ax + ay == 0 then 0.95 else 0.52
+            end
+            row:push(clamp(base, 0, 1))
+        end
+        h:push(row)
+    end
+    return px.normalFromHeight(h, 2.8)
+end
+
+func buildCoinNM()
+    -- 15x15 양각 테두리 + 중앙 별 엠보싱 주화
+    let h = {}
+    for y = 0, 14 do
+        let row = {}
+        let line = COIN_ART[y]
+        for x = 0, 14 do
+            let ch = line[x]
+            if ch == '.' then
+                row:push(0)
+            elseif ch == 'r' then
+                row:push(0.55)
+            elseif ch == 'R' then
+                row:push(0.95)
+            elseif ch == 'f' then
+                row:push(0.42)
+            elseif ch == 'S' then
+                row:push(0.84)
+            else
+                row:push(1.0)
+            end
+        end
+        h:push(row)
+    end
+    return px.normalFromHeight(h, 2.5)
+end
+
+func buildIngotNM()
+    -- 21x11 경사진 주괴 + 리벳 돌기 + 각인 홈
+    let h = {}
+    for y = 0, 10 do
+        let row = {}
+        let line = INGOT_ART[y]
+        for x = 0, 20 do
+            let ch = line[x]
+            if ch == '.' then
+                row:push(0)
+            elseif ch == 'k' then
+                row:push(0.24)
+            elseif ch == 'b' then
+                row:push(0.56)
+            elseif ch == 'm' then
+                row:push(0.76)
+            elseif ch == 'h' then
+                row:push(0.88)
+            elseif ch == 'L' then
+                row:push(0.94)
+            elseif ch == 'R' then
+                row:push(1.0)
+            else
+                row:push(0.45)
+            end
+        end
+        h:push(row)
+    end
+    return px.normalFromHeight(h, 2.6)
+end
+
+let NM_WALL    = buildBackwallNM()
+let NM_GEM     = buildGemNM()
+let NM_PYRAMID = buildPyramidNM()
+let NM_COIN    = buildCoinNM()
+let NM_INGOT   = buildIngotNM()
+
+let tmpStar = px.Star(17, '#a8e6ff').setSpikes(5).setRatio(0.46)
+let NM_STAR = px.normalFromBevel(tmpStar, 4.5, 2.4)
+tmpStar.remove()
+
+let DOTS_GEMS = {}
+for p in GEM_PALS do DOTS_GEMS:push(dots(GEM_ART, p)) end
+let DOTS_PYR = dots(PYR_ART, PYR_PAL)
+let DOTS_COINS = {}
+for p in COIN_PALS do DOTS_COINS:push(dots(COIN_ART, p)) end
+let DOTS_INGOTS = {}
+for p in INGOT_PALS do DOTS_INGOTS:push(dots(INGOT_ART, p)) end
+
+-- ---------------------------------------------------------------- 노멀맵 ON/OFF 비교 레지스트리
+
+let normalEnabled = true
+let staticNorms = {}    -- {obj, kind='nm'|'dome'|'bevel', nm, a, b}
+
+func applyNormRecord(rec)
+    if normalEnabled then
+        if rec.kind == 'nm' then
+            rec.obj.setNormalMap(rec.nm)
+        elseif rec.kind == 'dome' then
+            rec.obj.setDome(rec.a)
+        elseif rec.kind == 'bevel' then
+            rec.obj.setBevel(rec.a, rec.b)
+        end
+    else
+        rec.obj.clearNormal()
+    end
+end
+
+func regStaticNorm(obj, kind, nm, a, b)
+    let rec = {obj = obj, kind = kind, a = a, b = b}
+    if nm ~= nil then rec.nm = nm end
+    staticNorms:push(rec)
+    applyNormRecord(rec)
+    return obj
+end
+
+-- ---------------------------------------------------------------- 조명 월드 & 물리 환경 구축
+
+px.setGravity(0, 560)
+
+let world = px.Group().setXY(0, 0).setLighting({ambient = '#161f33'})
+let bloom = px.Group().setXY(0, 0)
+
+-- 1) 리벳 강철 제련소 배경 벽 (160x105 @ scale 4 = 640x420, NM_WALL 1:1 매칭)
+let wallBg = px.Rect(160, 105, '#1e2536')
+world.add(wallBg)
+wallBg.setScale(4).setXY(WIDTH / 2, SCENE_H / 2)
+    .setGradient('#181f2e', '#263044', 90)
+    .setSpecular(0.32, 20)
+regStaticNorm(wallBg, 'nm', NM_WALL, 0, 0)
+
+-- 2) 외곽 강철 프레임 벽 (static)
+let borders = {
+    {WIDTH / 2, 8, WIDTH, 16},
+    {WIDTH / 2, SCENE_H - 8, WIDTH, 16},
+    {8, SCENE_H / 2, 16, SCENE_H},
+    {WIDTH - 8, SCENE_H / 2, 16, SCENE_H},
+}
+for bd in borders do
+    let w = px.Rect(bd[2], bd[3], '#465266').setSpecular(1.1, 32)
+    world.add(w)
+    w.setXY(bd[0], bd[1]).setBody('static', {bounce = 0.48, friction = 0.28})
+    regStaticNorm(w, 'bevel', nil, 4, 1.6)
+end
+
+-- 3) 좌·우 경사 투입 슈트 (static)
+let rampSpecs = {
+    {78, 118, 128, 14, 24},
+    {WIDTH - 78, 118, 128, 14, -24},
+    {62, 368, 110, 14, 28},
+    {WIDTH - 62, 368, 110, 14, -28},
+}
+for rp in rampSpecs do
+    let rm = px.RoundRect(rp[2], rp[3], '#8f6c3e').setCornerRadius(4).setSpecular(1.4, 36)
+    world.add(rm)
+    rm.setXY(rp[0], rp[1]).setRot(rp[4])
+        .setOccluder({height = 16, selfShadow = false, opacity = 0.7})
+        .setBody('static', {bounce = 0.45, friction = 0.16})
+    regStaticNorm(rm, 'bevel', nil, 4, 1.7)
+end
+
+-- 4) 중앙 진자 황동 모루 (kinematic shift 회전)
+let anvil = px.RoundRect(114, 16, '#c49650').setCornerRadius(5).setSpecular(1.8, 48)
+world.add(anvil)
+anvil.setXY(WIDTH / 2, 112).setRot(-22)
+    .setOccluder({height = 20, selfShadow = false, opacity = 0.72})
+    .setBody('kinematic', {bounce = 0.65, friction = 0.18})
+    .shift({{time = 1.6, rot = 22}, {time = 1.6, rot = -22}}, px.INF)
+regStaticNorm(anvil, 'bevel', nil, 4, 1.9)
+
+let anvilHub = px.Circle(10, '#f0cc80').setSpecular(2.0, 64)
+world.add(anvilHub)
+anvilHub.setXY(WIDTH / 2, 112)
+regStaticNorm(anvilHub, 'dome', nil, 1.4, 0)
+
+-- 5) 쌍둥이 역회전 황동 풍차 (kinematic setDrot)
+let wheelPaddles = {}
+let wheelMode = 0  -- 0: 정회전, 1: 역회전, 2: 정지
+let wheelSpecs = {
+    {184, 266, 0,  42},
+    {184, 266, 90, 42},
+    {456, 266, 45, -42},
+    {456, 266, 135, -42},
+}
+for ws in wheelSpecs do
+    let pd = px.RoundRect(120, 14, '#c7974c').setCornerRadius(4).setSpecular(1.85, 48)
+    world.add(pd)
+    pd.setXY(ws[0], ws[1]).setRot(ws[2]).setDrot(ws[3])
+        .setOccluder({height = 18, selfShadow = false, opacity = 0.65})
+        .setBody('kinematic', {bounce = 0.55, friction = 0.25})
+    regStaticNorm(pd, 'bevel', nil, 4, 1.85)
+    wheelPaddles:push({obj = pd, baseDrot = ws[3]})
+end
+
+for hx in {184, 456} do
+    let hub = px.Circle(17, '#7d5a2b').setSpecular(1.8, 48)
+    world.add(hub)
+    hub.setXY(hx, 266)
+    regStaticNorm(hub, 'dome', nil, 1.35, 0)
+
+    let cap = px.Circle(7, '#ffd98a').setEmissive(0.35).setSpecular(2.0, 64)
+    world.add(cap)
+    cap.setXY(hx, 266)
+    regStaticNorm(cap, 'dome', nil, 1.5, 0)
+end
+
+-- 6) 고반발 발광 돔 범퍼 3기 (onHit 광원 서지 + 스파크)
+let sparks = {}
+func spawnSparks(x, y, nx, ny, col, count)
+    for i = 0, count - 1 do
+        let ang = (i - (count - 1) / 2) * 26 + rngInt(-12, 12)
+        let ca = math.cos(ang)
+        let sa = math.sin(ang)
+        let vx = (nx * ca - ny * sa) * rngInt(90, 210)
+        let vy = (nx * sa + ny * ca) * rngInt(90, 210)
+        let sp = px.Circle(3, col).setBlend('add')
+        bloom.add(sp)
+        sp.setXY(x, y).setRadialGradient('#ffffff', col)
+        sparks:push({obj = sp, vx = vx, vy = vy, life = 0.34, maxLife = 0.34})
+    end
+end
+
+let bumpers = {}
+let bumperSpecs = {
+    {208, 174, '#e03e62', '#ff5278'},
+    {432, 174, '#3694f2', '#4cc2ff'},
+    {320, 344, '#2ac476', '#4effa0'},
+}
+for i = 0, len(bumperSpecs) - 1 do
+    let bs = bumperSpecs[i]
+    let bx = bs[0]
+    let by = bs[1]
+    let lt = px.PointLight(150, bs[3], {intensity = 0.65, height = 30, falloff = 'quad'})
+    world.add(lt)
+    lt.setXY(bx, by)
+
+    let halo = px.Circle(30, bs[3]).setBlend('add')
+    bloom.add(halo)
+    halo.setXY(bx, by).setRadialGradient('#ffffff55', '#00000000').setAlpha(0.45)
+
+    let rec = {light = lt, halo = halo, surge = 0, col = bs[3]}
+    let bp = px.Circle(20, bs[2]).setSpecular(2.0, 64)
+        .setOccluder({height = 22, selfShadow = false, opacity = 0.72})
+    world.add(bp)
+    bp.setXY(bx, by).setBody('static', {
+        bounce = 1.15,
+        friction = 0.08,
+        onHit = func(me, other, nx, ny)
+            rec.surge = 1.0
+            me.flash('#ffffff', 0.07, 1)
+            spawnSparks(bx - nx * 20, by - ny * 20, -nx, -ny, rec.col, 5)
+        end,
+    })
+    regStaticNorm(bp, 'dome', nil, 1.5, 0)
+    bumpers:push(rec)
+end
+
+-- ---------------------------------------------------------------- 6종 동적 물리 유물 생성기
+
+let relics = {}
+
+func spawnRelic(kind, x, y)
+    if len(relics) >= MAX_RELICS then
+        let oldest = relics[0]
+        oldest.obj.remove()
+        let trimmed = {}
+        for i = 1, len(relics) - 1 do trimmed:push(relics[i]) end
+        relics = trimmed
+    end
+
+    let obj = nil
+    let nKind = 'nm'
+    let nmRef = nil
+    let nA = 0
+    let nB = 0
+
+    if kind == 0 then
+        -- 팔각 컷 보석 (고광택 평면 패싯)
+        let idx = rngInt(0, len(DOTS_GEMS) - 1)
+        obj = px.DotMap(DOTS_GEMS[idx]).setScale(2).setSpecular(2.0, 64)
+        world.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359))
+            .setBody('dynamic', {bounce = 0.62, friction = 0.12, damping = 0.12, rotate = true})
+        nKind = 'nm'
+        nmRef = NM_GEM
+    elseif kind == 1 then
+        -- 룬 피라미드 석판 (매트 석재 + 회전 동적 그림자)
+        obj = px.DotMap(DOTS_PYR).setScale(2).setSpecular(0.85, 24)
+            .setOccluder({height = 18, selfShadow = false, opacity = 0.72})
+        world.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359))
+            .setBody('dynamic', {bounce = 0.28, friction = 0.52, damping = 0.15, rotate = true})
+        nKind = 'nm'
+        nmRef = NM_PYRAMID
+    elseif kind == 2 then
+        -- 양각 별 메달리온 주화 (원형 굴림 + 메탈릭 엠보싱)
+        let idx = rngInt(0, len(DOTS_COINS) - 1)
+        obj = px.DotMap(DOTS_COINS[idx]).setScale(2).setSpecular(2.0, 48).setHitCircle(15)
+        world.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359))
+            .setBody('dynamic', {bounce = 0.52, friction = 0.22, damping = 0.12, rotate = true})
+        nKind = 'nm'
+        nmRef = NM_COIN
+    elseif kind == 3 then
+        -- 고광택 크롬/청동/코발트 구체 (해석식 돔 노멀 + 원형 동적 그림자)
+        let cols = {'#dce8f5', '#e8a256', '#72c2ff', '#d48cff'}
+        let c = cols[rngInt(0, len(cols) - 1)]
+        obj = px.Circle(14, c).setSpecular(2.0, 64)
+            .setOccluder({height = 20, selfShadow = false, opacity = 0.72})
+        world.add(obj)
+        obj.setXY(x, y)
+            .setBody('dynamic', {bounce = 0.78, friction = 0.08, damping = 0.10, rotate = true})
+        nKind = 'dome'
+        nA = 1.45
+    elseif kind == 4 then
+        -- 리벳 황동/강철 주괴 (장방형 회전 충돌)
+        let idx = rngInt(0, len(DOTS_INGOTS) - 1)
+        obj = px.DotMap(DOTS_INGOTS[idx]).setScale(2).setSpecular(1.85, 48)
+        world.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359))
+            .setBody('dynamic', {bounce = 0.34, friction = 0.40, damping = 0.14, rotate = true})
+        nKind = 'nm'
+        nmRef = NM_INGOT
+    else
+        -- 발광 베벨 수정 별 (낮은 중력 + 고탄성 + 자발광)
+        let cols = {'#88ecff', '#ffe27a', '#ff9ae0'}
+        let c = cols[rngInt(0, len(cols) - 1)]
+        obj = px.Star(17, c).setSpikes(5).setRatio(0.46)
+            .setSpecular(2.0, 64).setEmissive(0.32)
+        world.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359))
+            .setBody('dynamic', {bounce = 0.84, friction = 0.15, damping = 0.12, rotate = true, gravityScale = 0.62})
+        nKind = 'nm'
+        nmRef = NM_STAR
+    end
+
+    let rec = {obj = obj, kind = nKind, a = nA, b = nB}
+    if nmRef ~= nil then rec.nm = nmRef end
+    applyNormRecord(rec)
+    relics:push(rec)
+    return obj
+end
+
+func resetRelics()
+    for r in relics do r.obj.remove() end
+    relics = {}
+    -- 6종 재질 골고루 초기 배치 (24개)
+    let layout = {
+        {0, 120, 62}, {1, 165, 58}, {2, 210, 66}, {3, 255, 56},
+        {4, 315, 52}, {5, 365, 58}, {0, 415, 64}, {2, 465, 58},
+        {1, 515, 64}, {3, 145, 162}, {5, 265, 160}, {4, 375, 160},
+        {0, 495, 164}, {2, 130, 224}, {1, 240, 226}, {0, 320, 215},
+        {3, 400, 226}, {5, 510, 224}, {4, 155, 348}, {0, 225, 352},
+        {2, 265, 366}, {1, 380, 358}, {3, 435, 352}, {5, 495, 344},
+    }
+    for sp in layout do
+        let o = spawnRelic(sp[0], sp[1], sp[2])
+        o.setDx(rngInt(-35, 35)).setDrot(rngInt(-90, 90))
+    end
+end
+
+-- ---------------------------------------------------------------- 다중 실시간 광원
+
+-- 커서 주 검사등 (소프트 그림자 캐스팅)
+let cursorLight = px.PointLight(285, '#ffe8c2', {
+    intensity = 1.95,
+    height = 42,
+    falloff = 'quad',
+    castShadow = true,
+    softness = 9,
+})
+world.add(cursorLight)
+cursorLight.setXY(320, 200)
+
+let cursorHalo = px.Circle(16, '#ffe8c2').setBlend('add')
+bloom.add(cursorHalo)
+cursorHalo.setXY(320, 200).setRadialGradient('#ffffffaa', '#ffba5200').setAlpha(0.7)
+
+-- 공전하는 양방향 채색 림라이트 (시안 + 마젠타-앰버 → 회전 패싯에 화려한 색상 반사!)
+let orbLightA = px.PointLight(310, '#44c8ff', {intensity = 1.35, height = 38, falloff = 'quad'})
+let orbLightB = px.PointLight(310, '#ff688c', {intensity = 1.30, height = 38, falloff = 'quad'})
+world.add(orbLightA, orbLightB)
+
+let orbDotA = px.Circle(8, '#44c8ff').setBlend('add')
+let orbDotB = px.Circle(8, '#ff688c').setBlend('add')
+bloom.add(orbDotA, orbDotB)
+orbDotA.setRadialGradient('#ffffff', '#44c8ff00')
+orbDotB.setRadialGradient('#ffffff', '#ff688c00')
+
+-- 천장 방향광 (토글 가능)
+let skyOn = true
+let skyLight = px.DirLight(58, '#c6deff', {
+    intensity = 0.58,
+    elevation = 56,
+    castShadow = true,
+    softness = 3.5,
+})
+world.add(skyLight)
+
+-- ---------------------------------------------------------------- 물리 폭발 / 교반
+
+let blastRings = {}
+
+func triggerBlast(sx, sy)
+    for r in relics do
+        let o = r.obj
+        let dx = o.getX() - sx
+        let dy = o.getY() - sy
+        let d = math.sqrt(dx * dx + dy * dy)
+        if d < 14 then d = 14 end
+        let f = math.min(540, 44000 / d)
+        o.setDx(o.getDx() + (dx / d) * f)
+        o.setDy(o.getDy() + (dy / d) * f - 160)
+        o.setDrot(o.getDrot() + (if dx >= 0 then 280 else -280))
+    end
+    let ring = px.Circle(18, nil).setLineColor('#88eeff').setLineWidth(3).setBlend('add')
+    bloom.add(ring)
+    ring.setXY(sx, sy).setScale(0.35)
+    let fl = px.PointLight(260, '#9beeff', {intensity = 2.6, height = 40, falloff = 'quad'})
+    world.add(fl)
+    fl.setXY(sx, sy)
+    blastRings:push({ring = ring, light = fl, t = 0})
+end
+
+-- ---------------------------------------------------------------- 하단 UI 도크 (ui 층, 비조명)
+
+let dockBg = px.Rect(WIDTH, HEIGHT - SCENE_H, '#090d16')
+    .setGradient('#0f1728', '#070a12', 90)
+    .setXY(WIDTH / 2, SCENE_H + (HEIGHT - SCENE_H) / 2).setLayer('ui')
+px.Rect(WIDTH, 2, '#38bdf8')
+    .setGradient({{0, '#1e3a5f'}, {0.5, '#67e8f9'}, {1, '#1e3a5f'}}, 0)
+    .setXY(WIDTH / 2, SCENE_H + 1).setLayer('ui')
+
+func gtext(s, col, sz)
+    return px.Text(s, col).setFont('galmuri', sz)
+end
+
+class DockBtn(px.RoundRect)
+    let lbl = nil
+    let cb = nil
+    let active = false
+
+    func init(x, y, w, h, text, onClick)
+        super.init(w, h, '#1b263b')
+        self.cb = onClick
+        self.setCornerRadius(4).setLineColor('#475569').setLineWidth(1).setXY(x, y).setLayer('ui')
+        self.lbl = gtext(text, '#e2e8f0', 12).setXY(x, y).setLayer('ui')
+    end
+
+    func setActive(on)
+        self.active = on
+        if on then
+            self.setColor('#2563eb').setLineColor('#93c5fd')
+            self.lbl.setColor('#ffffff')
+        else
+            self.setColor('#1b263b').setLineColor('#475569')
+            self.lbl.setColor('#cbd5e1')
+        end
+        return self
+    end
+
+    func setLabel(s)
+        self.lbl.setText(s)
+        return self
+    end
+
+    func onTap(e)
+        if self.cb ~= nil then self.cb() end
+    end
+end
+
+let debugMode = 'none'
+let gravMode = 0     -- 0: 하강, 1: 무중력, 2: 선회
+let btnViews = {}
+let btnNorm = nil
+let btnGrav = nil
+let btnWheel = nil
+let btnSky = nil
+let statusTxt = nil
+let fpsTxt = nil
+
+func applyLighting()
+    world.setLighting({ambient = '#161f33', debug = debugMode})
+    skyLight.setIntensity(if skyOn then 0.58 else 0)
+end
+
+func toggleNormalMaps()
+    normalEnabled = not normalEnabled
+    for rec in staticNorms do applyNormRecord(rec) end
+    for rec in relics do applyNormRecord(rec) end
+    btnNorm.setActive(normalEnabled).setLabel(if normalEnabled then '노멀 ON' else '노멀 OFF')
+end
+
+func setDebugView(m, idx)
+    debugMode = m
+    for i = 0, len(btnViews) - 1 do
+        btnViews[i].setActive(i == idx)
+    end
+    applyLighting()
+end
+
+func cycleGravity()
+    gravMode = (gravMode + 1) % 3
+    if gravMode == 0 then
+        px.setGravity(0, 560)
+        btnGrav.setLabel('중력 ↓').setActive(false)
+    elseif gravMode == 1 then
+        px.setGravity(0, 0)
+        btnGrav.setLabel('무중력').setActive(true)
+    else
+        btnGrav.setLabel('선회 ↻').setActive(true)
+    end
+end
+
+func cycleWheels()
+    wheelMode = (wheelMode + 1) % 3
+    let mult = if wheelMode == 0 then 1 elseif wheelMode == 1 then -1 else 0
+    for wp in wheelPaddles do
+        wp.obj.setDrot(wp.baseDrot * mult)
+    end
+    if wheelMode == 0 then
+        btnWheel.setLabel('풍차 ↻').setActive(true)
+    elseif wheelMode == 1 then
+        btnWheel.setLabel('풍차 ↺').setActive(true)
+    else
+        btnWheel.setLabel('풍차 ■').setActive(false)
+    end
+end
+
+let viewDefs = {
+    {33,  50, '1 최종', 'none'},
+    {87,  50, '2 노멀', 'normal'},
+    {144, 58, '3 라이트', 'lightmap'},
+    {205, 58, '4 그림자', 'shadow'},
+}
+for i = 0, len(viewDefs) - 1 do
+    let vd = viewDefs[i]
+    let idx = i
+    let m = vd[3]
+    let b = DockBtn(vd[0], 438, vd[1], 22, vd[2], func() setDebugView(m, idx) end)
+    if i == 0 then b.setActive(true) end
+    btnViews:push(b)
+end
+
+btnNorm = DockBtn(272, 438, 66, 22, '노멀 ON', func() toggleNormalMaps() end).setActive(true)
+btnGrav = DockBtn(340, 438, 60, 22, '중력 ↓', func() cycleGravity() end)
+btnWheel = DockBtn(404, 438, 60, 22, '풍차 ↻', func() cycleWheels() end).setActive(true)
+btnSky = DockBtn(466, 438, 54, 22, '천장광', func()
+    skyOn = not skyOn
+    btnSky.setActive(skyOn)
+    applyLighting()
+end).setActive(true)
+let btnBlast = DockBtn(529, 438, 54, 22, '폭발!', func()
+    triggerBlast(cursorLight.getX(), cursorLight.getY())
+end)
+let btnReset = DockBtn(594, 438, 56, 22, '초기화', func() resetRelics() end)
+
+let allBtns = {btnViews[0], btnViews[1], btnViews[2], btnViews[3], btnNorm, btnGrav, btnWheel, btnSky, btnBlast, btnReset}
+
+gtext('좌클릭:유물 투하  우클릭/Space:폭발  N:노멀 ON/OFF  G:중력  W:풍차  1~4:뷰', '#94a3b8', 12)
+    .setAnchor(0, 0.5).setXY(10, 466).setLayer('ui')
+statusTxt = px.Text('RELICS 24', '#fde047').setFont('basic', 12).setAnchor(1, 0.5).setXY(WIDTH - 78, 466).setLayer('ui')
+fpsTxt = px.Text('FPS --', '#7dd3fc').setFont('basic', 12).setAnchor(1, 0.5).setXY(WIDTH - 10, 466).setLayer('ui')
+
+-- 초기 유물 배치
+resetRelics()
+
+-- ---------------------------------------------------------------- 메인 루프
+
+let curLx = 320.0
+let curLy = 200.0
+let nextSpawnKind = 0
+let fpsClock = os.monotonic()
+let fpsCount = 0
+
+func update(dt)
+    let t = px.time()
+
+    -- 1) 마우스 검사등 추적 (마우스 미입력 시 부드러운 8자 자동 순회)
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if mx >= 0 and my >= 0 and my < SCENE_H then
+        curLx = mx
+        curLy = my
+    else
+        curLx = 320 + math.sin(t * 48) * 180
+        curLy = 205 + math.sin(t * 96) * 76
+    end
+    cursorLight.setXY(curLx, curLy)
+    cursorHalo.setXY(curLx, curLy)
+
+    -- 2) 공전 림라이트 2기 (서로 반대 위상으로 회전하며 모든 보석 패싯을 비춤)
+    let ax = 320 + math.cos(t * 44) * 235
+    let ay = 210 + math.sin(t * 44) * 145
+    let bx = 320 - math.cos(t * 44) * 235
+    let by = 210 - math.sin(t * 44) * 145
+    orbLightA.setXY(ax, ay)
+    orbLightB.setXY(bx, by)
+    orbDotA.setXY(ax, ay)
+    orbDotB.setXY(bx, by)
+
+    -- 3) 선회 중력 모드
+    if gravMode == 2 then
+        let gx = math.cos(t * 95) * 460
+        let gy = math.sin(t * 95) * 460
+        px.setGravity(gx, gy)
+    end
+
+    -- 4) 범퍼 충돌 광원 서지 감쇠
+    for b in bumpers do
+        if b.surge > 0 then
+            b.surge = math.max(0, b.surge - dt * 3.4)
+        end
+        b.light.setIntensity(0.65 + b.surge * 2.2)
+        b.halo.setAlpha(0.35 + b.surge * 0.65).setScale(1 + b.surge * 0.45)
+    end
+
+    -- 5) 충돌 스파크 갱신
+    let nextSparks = {}
+    for sp in sparks do
+        sp.life -= dt
+        if sp.life <= 0 then
+            sp.obj.remove()
+        else
+            let u = sp.life / sp.maxLife
+            sp.obj.setXY(sp.obj.getX() + sp.vx * dt, sp.obj.getY() + sp.vy * dt)
+                .setAlpha(u).setScale(0.4 + u * 0.8)
+            nextSparks:push(sp)
+        end
+    end
+    sparks = nextSparks
+
+    -- 6) 폭발 링 + 섬광 감쇠
+    let nextRings = {}
+    for br in blastRings do
+        br.t += dt * 3.4
+        if br.t >= 1 then
+            br.ring.remove()
+            br.light.remove()
+        else
+            let u = 1 - br.t
+            br.ring.setScale(0.35 + br.t * 4.5).setAlpha(u)
+            br.light.setIntensity(2.6 * u * u)
+            nextRings:push(br)
+        end
+    end
+    blastRings = nextRings
+
+    -- 7) 키보드 단축키
+    if px.keyPressed('1') then setDebugView('none', 0) end
+    if px.keyPressed('2') then setDebugView('normal', 1) end
+    if px.keyPressed('3') then setDebugView('lightmap', 2) end
+    if px.keyPressed('4') then setDebugView('shadow', 3) end
+    if px.keyPressed('n') then toggleNormalMaps() end
+    if px.keyPressed('g') then cycleGravity() end
+    if px.keyPressed('w') then cycleWheels() end
+    if px.keyPressed('d') then
+        skyOn = not skyOn
+        btnSky.setActive(skyOn)
+        applyLighting()
+    end
+    if px.keyPressed('space') then triggerBlast(curLx, curLy) end
+    if px.keyPressed('r') then resetRelics() end
+
+    -- 8) 마우스 인터랙션 (좌클릭: 새 유물 투하 / 우클릭: 물리 폭발)
+    if px.mousePressed('left') and my >= 24 and my < SCENE_H - 20 and mx >= 24 and mx < WIDTH - 24 then
+        let hitBtn = false
+        for b in allBtns do
+            if b.hitsPoint(mx, my) then hitBtn = true end
+        end
+        if not hitBtn then
+            let o = spawnRelic(nextSpawnKind, mx, my)
+            o.setDx(rngInt(-60, 60)).setDy(-40).setDrot(rngInt(-160, 160))
+            nextSpawnKind = (nextSpawnKind + 1) % 6
+        end
+    end
+    if px.mousePressed('right') and my >= 0 and my < SCENE_H then
+        triggerBlast(curLx, curLy)
+    end
+
+    statusTxt.setText('RELICS {len(relics)}')
+
+    -- 9) FPS 표시
+    fpsCount += 1
+    let now = os.monotonic()
+    if now - fpsClock >= 0.5 then
+        let fps = math.floor(fpsCount / (now - fpsClock) + 0.5)
+        fpsTxt.setText('FPS {fps}')
+        fpsCount = 0
+        fpsClock = now
+    end
+end
+
+px.run(update)

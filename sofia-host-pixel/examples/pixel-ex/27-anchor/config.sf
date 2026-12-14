@@ -1,0 +1,6 @@
+-- 27-anchor: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '27 기준점 (anchorX, anchorY)'
+const BACKGROUND = '#141a33'

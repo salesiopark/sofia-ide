@@ -1,0 +1,5 @@
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 400
+const TITLE = '40 궤도 관제소'
+const BACKGROUND = '#101c2b'

@@ -1,0 +1,6 @@
+-- 18-effects: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '18 겉모양 효과 (wave, flash, blink)'
+const BACKGROUND = '#141a33'

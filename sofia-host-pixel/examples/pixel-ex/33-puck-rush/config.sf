@@ -1,0 +1,5 @@
+const HOST = 'pixel'
+const WIDTH = 560
+const HEIGHT = 360
+const TITLE = '33 Puck Rush'
+const BACKGROUND = '#101a28'

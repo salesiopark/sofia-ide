@@ -1,0 +1,1200 @@
+{
+ "version": 1,
+ "name": "golem",
+ "fps": 60,
+ "parts": [
+  {
+   "id": "root",
+   "type": "group",
+   "parent": null,
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "pedestal",
+   "type": "image",
+   "parent": "root",
+   "x": 0,
+   "y": -5,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "pedestal.png"
+  },
+  {
+   "id": "chassis",
+   "type": "group",
+   "parent": "root",
+   "x": 0,
+   "y": -24,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "gear_back",
+   "type": "shape",
+   "parent": "chassis",
+   "x": 0,
+   "y": -2,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "gear.shape.json",
+   "points": [
+    [
+     14,
+     0
+    ],
+    [
+     13.8,
+     2.4
+    ],
+    [
+     19.4,
+     5
+    ],
+    [
+     17.2,
+     10.2
+    ],
+    [
+     9.9,
+     9.9
+    ],
+    [
+     8.1,
+     11.5
+    ],
+    [
+     10.2,
+     17.2
+    ],
+    [
+     5,
+     19.4
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     -2.4,
+     13.8
+    ],
+    [
+     -5,
+     19.4
+    ],
+    [
+     -10.2,
+     17.2
+    ],
+    [
+     -9.9,
+     9.9
+    ],
+    [
+     -11.5,
+     8.1
+    ],
+    [
+     -17.2,
+     10.2
+    ],
+    [
+     -19.4,
+     5
+    ],
+    [
+     -14,
+     0
+    ],
+    [
+     -13.8,
+     -2.4
+    ],
+    [
+     -19.4,
+     -5
+    ],
+    [
+     -17.2,
+     -10.2
+    ],
+    [
+     -9.9,
+     -9.9
+    ],
+    [
+     -8.1,
+     -11.5
+    ],
+    [
+     -10.2,
+     -17.2
+    ],
+    [
+     -5,
+     -19.4
+    ],
+    [
+     0,
+     -14
+    ],
+    [
+     2.4,
+     -13.8
+    ],
+    [
+     5,
+     -19.4
+    ],
+    [
+     10.2,
+     -17.2
+    ],
+    [
+     9.9,
+     -9.9
+    ],
+    [
+     11.5,
+     -8.1
+    ],
+    [
+     17.2,
+     -10.2
+    ],
+    [
+     19.4,
+     -5
+    ]
+   ],
+   "color": "#b87b22"
+  },
+  {
+   "id": "arm_l",
+   "type": "group",
+   "parent": "chassis",
+   "x": -14,
+   "y": -2,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "fist_l",
+   "type": "image",
+   "parent": "arm_l",
+   "x": 0,
+   "y": 2,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.2
+   ],
+   "file": "fist.png"
+  },
+  {
+   "id": "torso",
+   "type": "image",
+   "parent": "chassis",
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "golem_body.png"
+  },
+  {
+   "id": "eye",
+   "type": "sprite",
+   "parent": "chassis",
+   "x": 0,
+   "y": -6,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "golem_eye.png",
+   "fw": 12,
+   "fh": 6,
+   "n": 4,
+   "cols": 4,
+   "anims": [
+    {
+     "name": "scan",
+     "frames": [
+      0,
+      1,
+      2,
+      1
+     ],
+     "time": 0.8,
+     "loops": 0
+    },
+    {
+     "name": "alert",
+     "frames": [
+      3,
+      1,
+      3,
+      2
+     ],
+     "time": 0.28,
+     "loops": 0
+    },
+    {
+     "name": "dizzy",
+     "frames": [
+      3,
+      0,
+      3,
+      2
+     ],
+     "time": 0.24,
+     "loops": 0
+    }
+   ],
+   "seq": "scan"
+  },
+  {
+   "id": "arm_r",
+   "type": "group",
+   "parent": "chassis",
+   "x": 14,
+   "y": -2,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "fist_r",
+   "type": "image",
+   "parent": "arm_r",
+   "x": 0,
+   "y": 2,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.2
+   ],
+   "file": "fist.png"
+  },
+  {
+   "id": "hit_star",
+   "type": "shape",
+   "parent": "chassis",
+   "x": -5,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": false,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "hit_star.shape.json",
+   "points": [
+    [
+     15,
+     0
+    ],
+    [
+     5.5,
+     2.3
+    ],
+    [
+     10.6,
+     10.6
+    ],
+    [
+     2.3,
+     5.5
+    ],
+    [
+     0,
+     15
+    ],
+    [
+     -2.3,
+     5.5
+    ],
+    [
+     -10.6,
+     10.6
+    ],
+    [
+     -5.5,
+     2.3
+    ],
+    [
+     -15,
+     0
+    ],
+    [
+     -5.5,
+     -2.3
+    ],
+    [
+     -10.6,
+     -10.6
+    ],
+    [
+     -2.3,
+     -5.5
+    ],
+    [
+     0,
+     -15
+    ],
+    [
+     2.3,
+     -5.5
+    ],
+    [
+     10.6,
+     -10.6
+    ],
+    [
+     5.5,
+     -2.3
+    ]
+   ],
+   "color": "#fff07c"
+  }
+ ],
+ "clips": [
+  {
+   "name": "idle",
+   "length": 60,
+   "loop": true,
+   "markers": [],
+   "tracks": [
+    {
+     "part": "chassis",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -24,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": -27,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "gear_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "linear"
+      },
+      {
+       "f": 59,
+       "v": 44.25,
+       "ease": "linear"
+      }
+     ]
+    },
+    {
+     "part": "arm_l",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 6,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": -6,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "arm_r",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -6,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": 6,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "eye",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "scan"
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "taunt",
+   "length": 40,
+   "loop": false,
+   "markers": [
+    {
+     "f": 16,
+     "name": "clang"
+    },
+    {
+     "f": 28,
+     "name": "clang"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "chassis",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -24,
+       "ease": "out"
+      },
+      {
+       "f": 10,
+       "v": -28,
+       "ease": "in"
+      },
+      {
+       "f": 16,
+       "v": -21,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": -27,
+       "ease": "in"
+      },
+      {
+       "f": 28,
+       "v": -21,
+       "ease": "out"
+      },
+      {
+       "f": 40,
+       "v": -24
+      }
+     ]
+    },
+    {
+     "part": "gear_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "linear"
+      },
+      {
+       "f": 40,
+       "v": 180
+      }
+     ]
+    },
+    {
+     "part": "arm_l",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 10,
+       "v": 125,
+       "ease": "in"
+      },
+      {
+       "f": 16,
+       "v": -24,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": 120,
+       "ease": "in"
+      },
+      {
+       "f": 28,
+       "v": -24,
+       "ease": "out"
+      },
+      {
+       "f": 40,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "arm_r",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 10,
+       "v": -125,
+       "ease": "in"
+      },
+      {
+       "f": 16,
+       "v": 24,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": -120,
+       "ease": "in"
+      },
+      {
+       "f": 28,
+       "v": 24,
+       "ease": "out"
+      },
+      {
+       "f": 40,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "eye",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "alert"
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "hit",
+   "length": 24,
+   "loop": false,
+   "markers": [
+    {
+     "f": 2,
+     "name": "recoil"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "chassis",
+     "prop": "x",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 4,
+       "v": 11,
+       "ease": "inout"
+      },
+      {
+       "f": 11,
+       "v": -3,
+       "ease": "inout"
+      },
+      {
+       "f": 18,
+       "v": 2,
+       "ease": "out"
+      },
+      {
+       "f": 24,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "chassis",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 5,
+       "v": 22,
+       "ease": "inout"
+      },
+      {
+       "f": 13,
+       "v": -7,
+       "ease": "inout"
+      },
+      {
+       "f": 24,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "chassis",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "out"
+      },
+      {
+       "f": 4,
+       "v": 0.84,
+       "ease": "inout"
+      },
+      {
+       "f": 12,
+       "v": 1.08,
+       "ease": "out"
+      },
+      {
+       "f": 24,
+       "v": 1
+      }
+     ]
+    },
+    {
+     "part": "chassis",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "out"
+      },
+      {
+       "f": 4,
+       "v": 1.16,
+       "ease": "inout"
+      },
+      {
+       "f": 12,
+       "v": 0.94,
+       "ease": "out"
+      },
+      {
+       "f": 24,
+       "v": 1
+      }
+     ]
+    },
+    {
+     "part": "gear_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 14,
+       "v": -90,
+       "ease": "inout"
+      },
+      {
+       "f": 24,
+       "v": -45
+      }
+     ]
+    },
+    {
+     "part": "arm_l",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 6,
+       "v": 82,
+       "ease": "inout"
+      },
+      {
+       "f": 24,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "arm_r",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 6,
+       "v": -68,
+       "ease": "inout"
+      },
+      {
+       "f": 24,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": true
+      },
+      {
+       "f": 11,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.5,
+       "ease": "out"
+      },
+      {
+       "f": 4,
+       "v": 1.35,
+       "ease": "in"
+      },
+      {
+       "f": 10,
+       "v": 0.4
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.5,
+       "ease": "out"
+      },
+      {
+       "f": 4,
+       "v": 1.35,
+       "ease": "in"
+      },
+      {
+       "f": 10,
+       "v": 0.4
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "linear"
+      },
+      {
+       "f": 10,
+       "v": 90
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "in"
+      },
+      {
+       "f": 10,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "eye",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "dizzy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "ko",
+   "length": 54,
+   "loop": false,
+   "markers": [
+    {
+     "f": 22,
+     "name": "collapse"
+    },
+    {
+     "f": 46,
+     "name": "reboot"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "chassis",
+     "prop": "x",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 12,
+       "v": 14,
+       "ease": "inout"
+      },
+      {
+       "f": 24,
+       "v": 20,
+       "ease": "linear"
+      },
+      {
+       "f": 40,
+       "v": 20,
+       "ease": "inout"
+      },
+      {
+       "f": 54,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "chassis",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -24,
+       "ease": "out"
+      },
+      {
+       "f": 10,
+       "v": -32,
+       "ease": "in"
+      },
+      {
+       "f": 22,
+       "v": -11,
+       "ease": "out"
+      },
+      {
+       "f": 27,
+       "v": -15,
+       "ease": "in"
+      },
+      {
+       "f": 32,
+       "v": -11,
+       "ease": "linear"
+      },
+      {
+       "f": 40,
+       "v": -11,
+       "ease": "inout"
+      },
+      {
+       "f": 54,
+       "v": -24
+      }
+     ]
+    },
+    {
+     "part": "chassis",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "in"
+      },
+      {
+       "f": 22,
+       "v": 84,
+       "ease": "out"
+      },
+      {
+       "f": 40,
+       "v": 84,
+       "ease": "inout"
+      },
+      {
+       "f": 54,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "gear_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 24,
+       "v": 270,
+       "ease": "linear"
+      },
+      {
+       "f": 54,
+       "v": 270
+      }
+     ]
+    },
+    {
+     "part": "arm_l",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": 130,
+       "ease": "inout"
+      },
+      {
+       "f": 40,
+       "v": 130,
+       "ease": "inout"
+      },
+      {
+       "f": 54,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "arm_r",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 22,
+       "v": -110,
+       "ease": "inout"
+      },
+      {
+       "f": 40,
+       "v": -110,
+       "ease": "inout"
+      },
+      {
+       "f": 54,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "visible",
+     "keys": [
+      {
+       "f": 0,
+       "v": true
+      },
+      {
+       "f": 14,
+       "v": false
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.7,
+       "ease": "out"
+      },
+      {
+       "f": 5,
+       "v": 1.7,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": 0.5
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.7,
+       "ease": "out"
+      },
+      {
+       "f": 5,
+       "v": 1.7,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": 0.5
+      }
+     ]
+    },
+    {
+     "part": "hit_star",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "in"
+      },
+      {
+       "f": 13,
+       "v": 0
+      }
+     ]
+    },
+    {
+     "part": "eye",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "dizzy"
+      },
+      {
+       "f": 44,
+       "v": "scan"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

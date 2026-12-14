@@ -1,0 +1,6 @@
+-- 04-game1: 인베이더 화면 설정
+const HOST = 'pixel'
+const WIDTH = 240
+const HEIGHT = 200
+const TITLE = '04 인베이더'
+const BACKGROUND = '#000000'

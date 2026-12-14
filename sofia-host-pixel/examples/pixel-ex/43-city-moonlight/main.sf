@@ -1,0 +1,407 @@
+-- 43-city-moonlight: 빌딩숲 야경. 달이 떠올라 지는 동안 달을 향한 면이 밝아지는 광원 그라데이션
+-- 조작: 마우스 왼쪽을 누른 채 끌기(달을 옮기기, 놓으면 제 길로), Z(그라데이션 끄기·켜기 비교), X(창문 불 끄기·켜기),
+--       C(시간 5배 빠르게), Esc 끝내기
+-- 보여 주는 것:
+--   1. 건물의 면마다 setGradient(밝은 색, 그늘 색, 각도). 각도는 달에서 그 면 쪽(math.atan(y, x), 도)이라 달을 향한
+--      쪽이 밝다. 달이 지나가는 동안 빛이 왼쪽 벽 → 지붕 → 오른쪽 벽으로 옮겨 간다
+--   2. 빛의 세기는 달의 고도, 빛의 색은 달의 색(낮으면 주황, 높으면 은빛). px.mix로 섞는다
+--   3. 테두리 빛: 벽과 지붕의 1점 선에 px.tint(달빛, 알파)를 색조로 건다. 달을 향한 만큼만 보인다
+--   4. 먼 건물일수록 아래 하늘색이 섞인다(안개). 구름도 달 쪽이 밝고, 달을 가리면 도시에 닿는 빛이 약해진다
+--   5. 유리 빌딩에 비친 달(클립한 그룹 안에서 달을 따라 움직이는 빛줄기), 달무리, 별, 가로등과 차의 불빛
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const CYCLE = 40                                -- 달이 떠서 지고 다시 뜰 때까지(초)
+const UP = 0.85                                 -- 그 가운데 하늘에 있는 몫
+const STREET = 300                              -- 길의 윗면(가까운 건물이 선 줄)
+const HORIZ = 280                               -- 달이 뜨고 지는 높이(건물 뒤)
+const WHITE = '#ffffff'
+const BLACK = '#000000'
+const MOON_LOW = '#ffa45c'                      -- 수평선 가까이의 달빛
+const MOON_HIGH = '#e8eeff'                     -- 높이 뜬 달빛
+const WARM = {'#ffcf6e', '#ffcf6e', '#ffe2a8', '#ffb45a', '#9fd0ff'}   -- 창문 불빛(가끔 TV의 푸른빛)
+const TONES = {'#2a3352', '#35304c', '#22364a', '#3a3a4a'}            -- 건물마다 조금씩 다른 색
+
+math.randomSeed(7)                              -- 늘 같은 도시
+
+let phase = 0.06                                -- 0~1: 달의 하루
+let speed = 1
+let gradOn = true
+let lightsOn = true
+let t = 0
+let flick = 0
+let mx = 0                                      -- 지금의 달(moonNow가 정한다)
+let my = 0
+let alt = 0                                     -- 고도 0~1
+let glow = 0                                    -- 달 자체의 밝기 0~1
+let light = 0                                   -- 도시에 닿는 달빛 0~1(구름이 가리면 줄어든다)
+let moonColor = MOON_LOW
+let skyLow = BLACK
+
+func smooth(f)
+    let g = math.clamp(f, 0, 1)
+    return g * g * (3 - 2 * g)
+end
+
+-- 알파 a(0~1)만 남긴 흰색: 색조로 걸면 투명도만 바꾼다
+func fade(a)
+    return px.rgba(255, 255, 255, math.round(math.clamp(a, 0, 1) * 255))
+end
+
+func dist(x1, y1, x2, y2)
+    return math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
+end
+
+-- 그룹에 넣고 그 기준으로 놓는다(add는 그룹의 (0, 0)으로 옮긴다)
+func put(g, o, x, y)
+    g.add(o)
+    o.setXY(x, y)
+    return o
+end
+
+func layer()
+    return px.Group().setXY(0, 0)
+end
+
+-- 1. 하늘, 별, 달 ----------------------------------------------------------------------------
+let sky = px.Rect(WIDTH, HEIGHT, WHITE).setAnchor(0, 0).setXY(0, 0)
+
+let stars = {}
+for _ = 0, 99 do
+    let s = px.Rect(1, 1, WHITE).setXY(math.random(2, WIDTH - 3), math.random(2, 190))
+    stars:push({obj = s, phase = math.random(0, 359), rate = math.random(40, 220), base = 0.3 + math.random() * 0.7})
+end
+
+let halo = px.Group()                           -- 달무리: 반투명한 원 다섯이 겹쳐 가운데로 갈수록 짙다
+for r in {54, 44, 35, 27, 20} do
+    halo.add(px.Circle(r, WHITE))
+end
+let moon = px.Group()
+let disc = px.Circle(11, WHITE)
+moon.add(disc)
+for c in {{-4, -3, 2}, {3, 2, 3}, {-2, 6, 1}, {5, -5, 1}} do     -- 달의 바다(어두운 얼룩)
+    put(moon, px.Circle(c[2], px.rgba(70, 60, 90, 50)), c[0], c[1])
+end
+
+-- 구름: 달 쪽이 밝다. 달을 가리면 빛이 약해진다
+let clouds = {}
+class Cloud(px.Group)
+    let v = 0
+    let half = 0
+    let puffs = nil
+    func init(x, y, w, v)
+        super.init()
+        self.setXY(x, y)
+        self.v = v
+        self.half = w / 2
+        self.puffs = {put(self, px.RoundRect(w, 10, WHITE).setCornerRadius(5), 0, 3),
+            put(self, px.RoundRect(math.floor(w * 0.62), 12, WHITE).setCornerRadius(6), -w / 9, -3),
+            put(self, px.RoundRect(math.floor(w * 0.4), 10, WHITE).setCornerRadius(5), w / 7, -8)}
+        self.setTint(fade(0.85))                -- 조금 비친다
+        clouds:push(self)
+    end
+end
+Cloud(70, 74, 70, 6)
+Cloud(290, 44, 92, 4)
+Cloud(430, 112, 60, 8)
+
+-- 2. 건물: 먼 줄, 가운데 줄, 가까운 줄. 층마다 면·테두리 빛·창문을 그리는 순서대로 그룹을 만든다 ----------
+let faces = {}                                  -- 달빛을 받는 면 {obj, cx, cy, base, haze}
+let rims = {}                                   -- 테두리 빛 {obj, side, cx, cy}. side: -1 왼쪽 벽, 1 오른쪽 벽, 0 지붕
+let wins = {}                                   -- 창문 {obj, on}
+let beacons = {}                                -- 안테나 끝의 빨간 불
+
+let farB = layer()
+let farW = layer()
+let midB = layer()
+let midR = layer()
+let midW = layer()
+let nearB = layer()
+const TOWER_L = 316                             -- 유리 빌딩
+const TOWER_W = 44
+const TOWER_H = 204
+let glass = px.Group().setXY(TOWER_L + TOWER_W / 2, STREET - TOWER_H / 2).setClip(TOWER_W, TOWER_H)
+let nearR = layer()
+let nearW = layer()
+
+func face(d, left, bottom, w, h, base)
+    let o = put(d.body, px.Rect(w, h, base).setAnchor(0, 1), left, bottom)
+    let cx = left + w / 2
+    let cy = bottom - h / 2
+    faces:push({obj = o, cx = cx, cy = cy, base = base, haze = d.haze})
+    if d.edge then
+        rims:push({obj = put(d.rim, px.Rect(w, 1, WHITE).setAnchor(0, 0), left, bottom - h), side = 0, cx = cx, cy = cy})
+        rims:push({obj = put(d.rim, px.Rect(1, h, WHITE).setAnchor(0, 1), left, bottom), side = -1, cx = cx, cy = cy})
+        rims:push({obj = put(d.rim, px.Rect(1, h, WHITE).setAnchor(0, 1), left + w - 1, bottom), side = 1, cx = cx, cy = cy})
+    end
+    return o
+end
+
+-- 창문: 칸마다 chance의 확률로 하나. 불빛은 위가 밝은 그라데이션이고, 처음엔 반쯤 켜져 있다
+func lights(d, left, bottom, w, h)
+    let cols = math.floor((w - 2) / d.cw)
+    let rows = math.floor((h - 6) / d.ch)
+    let x0 = left + math.floor((w - cols * d.cw + d.cw - d.ww) / 2)
+    for r = 0, rows - 1 do
+        for c = 0, cols - 1 do
+            if math.random() < d.chance then
+                let color = WARM:pick()
+                let o = px.Rect(d.ww, d.wh, color).setGradient(px.mix(color, WHITE, 0.4), color, 90).setAnchor(0, 0)
+                put(d.win, o, x0 + c * d.cw, bottom - h + 5 + r * d.ch)
+                o.setTint(fade(d.dim))
+                let on = math.random() < 0.55
+                if not on then
+                    o.hide()
+                end
+                wins:push({obj = o, on = on})
+            end
+        end
+    end
+end
+
+func antenna(d, left, top, w)
+    let x = left + math.random(2, math.max(2, w - 3))
+    let h = math.random(6, 16)
+    put(d.body, px.Rect(1, h, '#3a3f58').setAnchor(0.5, 1), x, top)
+    beacons:push({obj = put(d.body, px.Circle(1, '#ff4040'), x, top - h), phase = math.random(0, 359)})
+end
+
+-- 왼쪽 from부터 오른쪽 to까지 건물을 잇대어 세운다. 몇은 위에 좁은 단이 하나 더 있고, 몇은 안테나가 있다
+func skyline(d, from, to)
+    let x = from
+    while x < to - 8 do
+        let w = math.min(math.random(d.minW, d.maxW), to - x)
+        let h = math.random(d.minH, d.maxH)
+        let tone = px.mix(d.base, TONES:pick(), 0.3)
+        face(d, x, d.bottom, w, h, tone)
+        lights(d, x, d.bottom, w, h)
+        let topL = x
+        let topW = w
+        let top = d.bottom - h
+        if w >= 18 and math.random() < 0.4 then
+            topW = math.floor(w * (0.45 + math.random() * 0.3))
+            topL = x + math.floor((w - topW) / 2)
+            let h2 = math.random(8, 26)
+            face(d, topL, top, topW, h2, tone)
+            lights(d, topL, top, topW, h2)
+            top -= h2
+        end
+        if math.random() < 0.3 then
+            antenna(d, topL, top, topW)
+        end
+        x += w + math.random(0, d.gap)
+    end
+end
+
+let FAR = {body = farB, rim = farB, win = farW, edge = false, bottom = 262, minW = 14, maxW = 30, minH = 40, maxH = 120,
+    base = '#2a3150', haze = 0.45, cw = 3, ch = 4, ww = 1, wh = 2, chance = 0.35, dim = 0.55, gap = 2}
+let MID = {body = midB, rim = midR, win = midW, edge = true, bottom = 282, minW = 20, maxW = 40, minH = 60, maxH = 150,
+    base = '#1e2440', haze = 0.2, cw = 4, ch = 5, ww = 2, wh = 2, chance = 0.4, dim = 0.8, gap = 3}
+let NEAR = {body = nearB, rim = nearR, win = nearW, edge = true, bottom = STREET, minW = 26, maxW = 52, minH = 70, maxH = 180,
+    base = '#141a30', haze = 0, cw = 5, ch = 7, ww = 2, wh = 3, chance = 0.45, dim = 1, gap = 4}
+
+skyline(FAR, -8, WIDTH + 8)
+skyline(MID, -12, WIDTH + 12)
+skyline(NEAR, -10, TOWER_L - 4)
+skyline(NEAR, TOWER_L + TOWER_W + 4, WIDTH + 10)
+
+-- 유리 빌딩: 면 하나에 유리 줄눈, 뾰족한 탑. 비친 달은 클립한 그룹 glass 안에 있어 빌딩 밖으로 나가지 않는다
+face(NEAR, TOWER_L, STREET, TOWER_W, TOWER_H, '#1a3a56')
+for k = 1, math.floor(TOWER_H / 8) - 1 do
+    put(nearB, px.Rect(TOWER_W, 1, px.rgba(4, 8, 18, 110)).setAnchor(0, 0), TOWER_L, STREET - TOWER_H + k * 8)
+end
+for k = 1, 3 do
+    put(nearB, px.Rect(1, TOWER_H, px.rgba(4, 8, 18, 90)).setAnchor(0, 1), TOWER_L + k * 11, STREET)
+end
+let spire = put(nearB, px.Shape({{0, 26}, {5, 0}, {10, 26}}, WHITE), TOWER_L + TOWER_W / 2, STREET - TOWER_H - 13)
+faces:push({obj = spire, cx = spire.getX(), cy = spire.getY(), base = '#2c4a66', haze = 0})
+beacons:push({obj = put(nearB, px.Circle(1, '#ff4040'), TOWER_L + TOWER_W / 2, STREET - TOWER_H - 27), phase = 0})
+let sheen = put(glass, px.Rect(10, TOWER_H + 40, WHITE).setRot(-14), 0, 0)      -- 유리를 미끄러지는 빛줄기
+let mirrorMoon = put(glass, px.Circle(5, WHITE), 0, 0)                          -- 비친 달
+
+-- 3. 길: 가로등과 차 --------------------------------------------------------------------------
+let street = px.Rect(WIDTH, HEIGHT - STREET, WHITE).setAnchor(0, 0).setXY(0, STREET)
+for k = 0, 23 do
+    px.Rect(8, 1, '#3c4058').setXY(10 + k * 20, STREET + 11)
+end
+for k = 0, 5 do
+    let x = 36 + k * 82
+    px.Shape({{0, 0}, {-14, 32}, {14, 32}}).setGradient(px.rgba(255, 214, 140, 75), px.rgba(255, 214, 140, 0), 90).setXY(x + 5, STREET - 6)
+    px.RoundRect(30, 3).setGradient(px.rgba(255, 214, 140, 70), px.rgba(255, 214, 140, 0), 90).setXY(x + 5, STREET + 3)
+    px.Rect(1, 24, '#2c3046').setAnchor(0.5, 1).setXY(x, STREET + 2)
+    px.Rect(5, 1, '#2c3046').setAnchor(0, 0.5).setXY(x, STREET - 22)
+    px.Rect(3, 1, '#fff1c8').setXY(x + 5, STREET - 21)
+end
+
+let carLayer = layer()
+class Car(px.Group)
+    let v = 0
+    let color = WHITE
+    let body = nil
+    func init(x, y, v, color)
+        super.init()
+        carLayer.add(self)
+        self.setXY(x, y)
+        self.v = v
+        self.color = color
+        let dir = if v > 0 then 1 else -1
+        let beam = px.Shape({{0, 0}, {28, -4}, {28, 4}}).setGradient(px.rgba(255, 240, 200, 110), px.rgba(255, 240, 200, 0), 0)
+        put(self, beam.setScaleX(dir), dir * 22, 0)                         -- 전조등 빛
+        self.body = put(self, px.RoundRect(16, 5, color), 0, 0)
+        put(self, px.RoundRect(8, 3).setGradient('#cfe0ff', '#3a4a66', 90), -dir, -3)
+        put(self, px.Rect(1, 1, '#fff6d8'), dir * 8, 0)
+        put(self, px.Rect(1, 2, '#ff3030'), -dir * 8, 0)
+    end
+    func update(dt)
+        let x = self.getX() + self.v * dt
+        if x > WIDTH + 40 then
+            x = -40
+        elseif x < -40 then
+            x = WIDTH + 40
+        end
+        self.setX(x)
+        let hi = px.mix(self.color, moonColor, 0.1 + 0.45 * light)
+        let lo = px.mix(self.color, BLACK, 0.55)
+        if gradOn then
+            self.body.setGradient(hi, lo, math.atan(self.getY() - my, x - mx))
+        else
+            self.body.setColor(px.mix(hi, lo, 0.5))
+        end
+    end
+end
+Car(60, STREET + 7, 34, '#c0392b')
+Car(260, STREET + 7, 28, '#2e86c1')
+Car(400, STREET + 15, -40, '#d4ac0d')
+Car(140, STREET + 15, -30, '#8a99a8')
+
+-- 4. 글자 ----------------------------------------------------------------------------------
+let info = px.Text('', '#c8d0f0').setFont('galmuri').setAnchor(0, 0).setXY(6, 4)
+let help = px.Text('끌기 달  Z 그라데이션  X 창문  C 빠르게', '#c8d0f0').setFont('galmuri').setAnchor(1, 0).setXY(WIDTH - 6, 4)
+help.setTint(fade(0.7))
+
+-- 5. 프레임마다 -----------------------------------------------------------------------------
+-- 달의 자리와 고도: 마우스를 누르고 있으면 거기, 아니면 phase의 길(왼쪽에서 떠서 오른쪽으로 진다)
+func moonNow()
+    if px.mouseDown('left') and px.mouseY() >= 0 then
+        mx = px.mouseX()
+        my = math.min(px.mouseY(), HORIZ + 20)
+        alt = math.clamp((HORIZ - my) / (HORIZ - 34), 0, 1)
+    elseif phase < UP then
+        let u = phase / UP
+        mx = -30 + (WIDTH + 60) * u
+        my = HORIZ - math.sin(180 * u) * (HORIZ - 34)
+        alt = math.sin(180 * u)
+    else
+        mx = -100                               -- 진 뒤: 달 없는 밤
+        my = HEIGHT + 100
+        alt = 0
+    end
+end
+
+func frame(dt)
+    moonNow()
+    moonColor = px.mix(MOON_LOW, MOON_HIGH, smooth(alt * 1.8))
+    glow = smooth(alt * 2.5)
+    -- 구름
+    let cover = 0
+    for c in clouds do
+        let x = c.getX() + c.v * dt
+        if x > WIDTH + c.half + 20 then
+            x = -c.half - 20
+        end
+        c.setX(x)
+        cover = math.max(cover, smooth(1 - dist(x, c.getY(), mx, my) / (c.half + 14)))
+        let hi = px.mix('#1e2238', moonColor, 0.08 + 0.45 * glow)
+        let lo = px.mix('#1e2238', BLACK, 0.4)
+        for p in c.puffs do
+            if gradOn then
+                p.setGradient(hi, lo, math.atan(c.getY() - my, x - mx))
+            else
+                p.setColor(px.mix(hi, lo, 0.5))
+            end
+        end
+    end
+    light = smooth(alt * 1.6) * (1 - 0.6 * cover)
+    -- 하늘과 별
+    skyLow = px.mix('#1e1232', px.mix('#2a2450', moonColor, 0.25), light)
+    sky.setGradient(px.mix('#020309', '#0a1430', light), skyLow, 90)
+    for s in stars do
+        let near = smooth(1 - dist(s.obj.getX(), s.obj.getY(), mx, my) / 160)
+        s.obj.setTint(fade(s.base * (0.65 + 0.35 * math.sin(t * s.rate + s.phase)) * (1 - 0.9 * glow * near) * (1 - 0.5 * light)))
+    end
+    -- 달과 달무리: 낮을수록 크고 주황이다
+    halo.setXY(mx, my).setTint(px.tint(moonColor, fade(0.07 * glow)))
+    moon.setXY(mx, my).setScale(1.3 - 0.3 * smooth(alt * 1.8))
+    disc.setGradient(px.mix(moonColor, WHITE, 0.35), px.mix(moonColor, '#7a80a0', 0.3), 125)
+    -- 건물의 면: 달 쪽이 밝은 색, 반대쪽이 그늘 색. 먼 것은 아래 하늘색을 섞는다
+    for f in faces do
+        let lo = px.mix(f.base, BLACK, 0.55)
+        let hi = px.mix(f.base, moonColor, 0.06 + 0.4 * light)
+        if f.haze > 0 then
+            lo = px.mix(lo, skyLow, f.haze)
+            hi = px.mix(hi, skyLow, f.haze)
+        end
+        if gradOn then
+            f.obj.setGradient(hi, lo, math.atan(f.cy - my, f.cx - mx))
+        else
+            f.obj.setColor(px.mix(hi, lo, 0.5))
+        end
+    end
+    -- 테두리 빛: 면에서 달 쪽의 방향과 그 모서리가 향한 쪽이 맞는 만큼
+    for r in rims do
+        let a = math.atan(my - r.cy, mx - r.cx)
+        let k = if r.side == 0 then -math.sin(a) else r.side * math.cos(a)
+        r.obj.setTint(px.tint(moonColor, fade(if gradOn then light * 0.85 * k else 0)))
+    end
+    -- 유리 빌딩에 비친 달과 빛줄기
+    let gx = TOWER_L + TOWER_W / 2
+    let gy = STREET - TOWER_H / 2
+    let rx = math.clamp((mx - gx) * 0.2, -TOWER_W / 2 + 5, TOWER_W / 2 - 5)
+    let ry = math.clamp((my - gy) * 0.3, -TOWER_H / 2 + 8, TOWER_H / 2 - 8)
+    sheen.setX(rx).setGradient(px.tint(moonColor, fade(0.32 * light)), px.tint(moonColor, fade(0)), 90)
+    mirrorMoon.setXY(rx, ry).setTint(px.tint(moonColor, fade(0.75 * glow)))
+    street.setGradient(px.mix('#191b2b', moonColor, 0.12 * light), '#05060c', 90)
+    -- 안테나의 빨간 불, 켜졌다 꺼지는 창문
+    for b in beacons do
+        b.obj.setTint(fade(0.2 + 0.8 * smooth(math.sin(t * 180 + b.phase))))
+    end
+    flick += dt
+    while flick >= 0.08 do
+        flick -= 0.08
+        let w = wins:pick()
+        w.on = not w.on
+        if w.on then
+            w.obj.show()
+        else
+            w.obj.hide()
+        end
+    end
+    let off = if gradOn then '' else '  (그라데이션 끔)'
+    let fast = if speed > 1 then '  x5' else ''
+    info.setText('달 고도 {math.round(alt * 90)}°  달빛 {math.round(light * 100)}%{off}{fast}')
+end
+
+func update(dt)
+    t += dt
+    phase = (phase + dt * speed / CYCLE) % 1
+    if px.pressed('a') then
+        gradOn = not gradOn
+    end
+    if px.pressed('b') then
+        lightsOn = not lightsOn
+        for g in {farW, midW, nearW} do
+            if lightsOn then
+                g.show()
+            else
+                g.hide()
+            end
+        end
+    end
+    if px.pressed('x') then
+        speed = if speed == 1 then 5 else 1
+    end
+    frame(dt)
+end
+
+frame(0)
+px.run(update)

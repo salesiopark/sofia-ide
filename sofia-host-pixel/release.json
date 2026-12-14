@@ -1,0 +1,13 @@
+{
+  "repo": "salesiopark/sofia-host-pixel",
+  "platform": "win-x64",
+  "build": ["build.py", "--release", "--out", "{build}"],
+  "exclude": [
+    "release.json", ".gitignore", ".gitattributes", "LICENSE",
+    "tests.py", "tests_regressions.py", "tests_expected.txt", "tests_data/",
+    "examples/pixel-ex/59-core-breaker/.res/",
+    "ide/core/test/", "ide/tools/", "ide/app/selftest.js",
+    "discussion/", "docs/ide/*계획.md", "docs/ide/*방향.md",
+    "build.py", "*.c", "*.h", "fonts/make_galmuri.py"
+  ]
+}

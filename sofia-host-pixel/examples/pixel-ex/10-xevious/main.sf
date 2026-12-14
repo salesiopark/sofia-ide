@@ -1,0 +1,2272 @@
+-- 10-xevious: 고전 종스크롤 슈팅 게임 제비우스(Xevious) (480x640)
+-- 3단계 조명(노멀맵·스페큘러·실시간 동적 그림자·포인트 라이트) + 그라데이션 + 틴트 + 가산 발광(add) 비주얼 강화판
+-- 조작: 방향키/WASD 이동, Z(a) 대공 재퍼(Zapper), X(b) 대지 블래스터(Blaster), Enter(start) 시작/재시작
+-- 비주얼 단축키: T 시간대 전환(낮/석양/야간), 1~4 렌더 뷰(최종/노멀/라이트/그림자), Esc 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- ---------------------------------------------------------------- 픽셀 아트 도우미
+
+func dots(rows, colors)
+    let out = {}
+    for r in rows do
+        let row = {}
+        for i = 0, len(r) - 1 do
+            row:push(if r[i] == '.' then nil else colors[r[i]])
+        end
+        out:push(row)
+    end
+    return out
+end
+
+-- 공용 7단계 금속(크롬/스틸/건메탈) 팔레트 (조명·노멀맵과 조화되도록 밝고 선명한 메탈릭 베이스)
+const METAL_PAL = {
+    W = '#ffffff', H = '#e8eef5', S = '#c4d2e0', M = '#8ea1b8',
+    G = '#5a6b80', D = '#333e4d', K = '#161d28',
+    -- 포인트 컬러 (캐노피/코어/버니어)
+    B = '#7dd3fc', C = '#0284c7', N = '#0c4a6e',
+    R = '#ef4444', P = '#991b1b', O = '#f97316', Y = '#fef08a',
+    V = '#d8b4fe', U = '#7e22ce',
+    A = '#fde047', T = '#ca8a04', E = '#713f12',
+}
+
+-- 솔발로우 (Solvalou) - 17x17 크롬 합금 전투기
+const SOLVALOU_ART = {
+    '........W........',
+    '.......WHS.......',
+    '.......HSM.......',
+    '......WHSMG......',
+    '......HBCMG......',
+    '.....WHBCNGD.....',
+    '.....HSCCNGD.....',
+    '....WHSMSGGD.....',
+    '...WHSMSMGDDD....',
+    '..WHSRSMGGRGDD...',
+    '.WHSMSRMGRSGDDD..',
+    'WHSMSMGSMGGMGDDK.',
+    'HSMGDDHSMGDDMGDDK',
+    'SMG..KSMGK..KGDDK',
+    'GD....GMG.....DK.',
+    '.....KO.OK.......',
+    '.....KY.YK.......',
+}
+
+-- 솔발로우 그림자 (단색 딥 섀도우)
+const SHADOW_PAL = {x = '#060e08'}
+const SOLVALOU_SHD = {
+    '........x........',
+    '.......xxx.......',
+    '.......xxx.......',
+    '......xxxxx......',
+    '......xxxxx......',
+    '.....xxxxxxx.....',
+    '.....xxxxxxx.....',
+    '....xxxxxxxxx....',
+    '...xxxxxxxxxxx...',
+    '..xxxxxxxxxxxxx..',
+    '.xxxxxxxxxxxxxxx.',
+    'xxxxxxxxxxxxxxxxx',
+    'xxxxxxxxxxxxxxxxx',
+    'xxx..xxxxx..xxxxx',
+    'xx....xxx.....xx.',
+    '.................',
+    '.................',
+}
+
+-- 조준경 (Blaster Sight) (11x11)
+const SIGHT_ART = {
+    'ccc.....ccc',
+    'c.........c',
+    'c.........c',
+    '.....c.....',
+    '....c.c....',
+    '...c...c...',
+    '....c.c....',
+    '.....c.....',
+    'c.........c',
+    'c.........c',
+    'ccc.....ccc',
+}
+const SIGHT_NORM = {c = '#7dd3fc'}
+const SIGHT_LOCK = {c = '#ff453a'}
+
+-- 대공 탄환 (Zapper twin plasma beam) (7x9)
+const ZAP_ART = {
+    '.W...W.',
+    'YW...WY',
+    'BW...WB',
+    'BC...CB',
+    'BC...CB',
+    '.C...C.',
+    '.C...C.',
+    '.N...N.',
+    '.N...N.',
+}
+
+-- 대지 폭탄 (Blaster metallic bomb) (9x9)
+const BOMB_ART = {
+    '...KDK...',
+    '..KWHGK..',
+    '.KWHSMGK.',
+    'KWHRYSMDK',
+    'KHSYYMGDK',
+    'KSMROGGDK',
+    '.KMGDDGK.',
+    '..KDDDK..',
+    '...KKK...',
+}
+
+-- 토로이드 (Toroid - 13x13 크롬 링 비행체)
+const TOROID_ART = {
+    '....KHHHK....',
+    '..KWHSSSMGK..',
+    '.KWHSBCHMGDK.',
+    '.WHSC..NGDDK.',
+    'KHSB....NGDDK',
+    'HSS......MGDD',
+    'HSM......GGDD',
+    'KSMN....DGDDK',
+    '.KMG....GDDK.',
+    '.KMGG..GDDDK.',
+    '..KMGDDDDDK..',
+    '....KDDDK....',
+    '.............',
+}
+
+-- 토르칸 (Torkan - 15x13 크롬 장갑 요격기)
+const TORKAN_ART = {
+    '.....KHHHK.....',
+    '....KWHSSGK....',
+    '...KWHSRMGK....',
+    '..KWHSRPRMGK...',
+    '.KWHSSMSMGDDK..',
+    'KWHSMGWHGGDDDK.',
+    'HSMGDKWHKDGDDDK',
+    'SMGD.KSMK.DGDDK',
+    '.GD..KMGK..DDK.',
+    '....KMGDDK.....',
+    '...KMG..DDK....',
+    '..KGD....DDK...',
+    '..KK......KK...',
+}
+
+-- 조시 (Zoshi - 13x13 구면 반사 메탈릭 오브)
+const ZOSHI_ART = {
+    '....KKKKK....',
+    '..KKWHVSMKK..',
+    '.KWHWVVSMGDK.',
+    '.KHVVVSRMGDK.',
+    'KHVSVRYRMGDDK',
+    'KVSSRRPRMGDDK',
+    'KVSUMRPRUGDDK',
+    'KMSSUUPUUGDDK',
+    '.KMGUUUUGDDK.',
+    '.KMGDDDDDDDK.',
+    '..KKGDDDDKK..',
+    '....KKKKK....',
+    '.............',
+}
+
+-- 바쿠라 (Bacura - 15x11 남코 상징 크롬 금속 회전판)
+const BACURA_ART = {
+    '.KKKKKKKKKKKKK.',
+    'KWWHHHSSMMGGDDK',
+    'KWHHHSSMMGGDDDK',
+    'KHHKSSKMMKGGKDK',
+    'KHSKKKKKKKGGDDK',
+    'KDDDDDDDDDDDDDK',
+    'KSMKKKKKKKDDDDK',
+    'KSSKMMKGGKDDKDK',
+    'KSSMMGGDDDDDDKK',
+    'KMMGGDDDDDDKKK.',
+    '.KKKKKKKKKKKK..',
+}
+
+-- 바라 (Barra - 13x13 4면 입체 크롬 피라미드 + 콘크리트 기단)
+const BARRA_ART = {
+    'KKKKKKKKKKKKK',
+    'KDDDDDWDDDDDK',
+    'KD...WHS...DK',
+    'KD..WWHSM..DK',
+    'KD.WWWHSMG.DK',
+    'KDWWWWHSMGGDK',
+    'KWWWWWSMGGDDK',
+    'KSSSSSMGGDDDK',
+    'KDMMMMGGDDDDK',
+    'KD.MMMGGDD.DK',
+    'KD..MMGDD..DK',
+    'KD...MGD...DK',
+    'KKKKKKKKKKKKK',
+}
+
+-- 졸박 (Zolbak - 13x13 팔각 스틸 벙커 + 레이더 돔)
+const ZOLBAK_ART = {
+    '...KKKKKKK...',
+    '..KDDGGGDDK..',
+    '.KDGHWWSMGDK.',
+    'KDGHWSSSMGGDK',
+    'KDGHSROPMGGDK',
+    'KDGWSOYRMGGDK',
+    'KDGMSPRPMGGDK',
+    'KDGMSMMMGGDDK',
+    'KDGGMGGGGDDDK',
+    '.KDGGGGDDDDK.',
+    '..KDDDDDDDK..',
+    '...KKKKKKK...',
+    '.............',
+}
+
+-- 로그램 (Logram - 15x15 리벳 스틸 돔 + 시안 에너지 코어)
+const LOGRAM_ART = {
+    '....KKKKKKK....',
+    '..KKDDGGGDDKK..',
+    '.KDDGHWWWSMGDK.',
+    '.KDGHWSSSMGGDK.',
+    'KDGHWSBBCSMGDDK',
+    'KDGHWBBWCCMGDDK',
+    'KDGHSBWWCCGGDDK',
+    'KDGHSSCCCNGGDDK',
+    'KDGMSMCCNGGDDDK',
+    'KDGMSMGGGGDDDDK',
+    '.KDGMMGGGDDDDK.',
+    '.KDDGGDDDDDDDK.',
+    '..KKDDDDDDDKK..',
+    '....KKKKKKK....',
+    '...............',
+}
+
+-- 데로타 (Derota - 17x17 중장갑 팔각 요새 포대)
+const DEROTA_ART = {
+    '....KKKKKKKKK....',
+    '...KDGGGGGGGDK...',
+    '..KDGWWWWWSMGDK..',
+    '.KDGWSSSSSMMGGDK.',
+    'KDGWSKDDDDDKMGGDK',
+    'KDGWSDKHHMGDKMGDK',
+    'KDGWSDHWRPGDKMGDK',
+    'KDGWSDWRYPRDKMGDK',
+    'KDGWSDWRRPRDKMGDK',
+    'KDGWSDMPRPGDKMGDK',
+    'KDGWSDKGGDDDKMGDK',
+    'KDGWMKDDDDDDKMGDK',
+    '.KDGMMMMMMMMGDDK.',
+    '..KDGMMMMGGDDDK..',
+    '...KDDGGGGDDDK...',
+    '....KKKKKKKKK....',
+    '.................',
+}
+
+-- 솔 타워 (숨겨진 황금 크롬 오벨리스크) (13x17)
+const SOL_ART = {
+    '....KKKKK....',
+    '...KWWAATK...',
+    '..KWWAAATTK..',
+    '..KWAWAATDK..',
+    '..KWAAATTGK..',
+    '...KWAATDK...',
+    '...KWWAATK...',
+    '...KWAATDK...',
+    '...KWAAADK...',
+    '...KWAATDK...',
+    '..KWWAAATTK..',
+    '..KWAWAATDK..',
+    '.KWWAAAATTEK.',
+    '.KWAATTTTEEK.',
+    'KWWAAAATTEEEK',
+    'KTTTTTEEEEEKK',
+    'KKKKKKKKKKKKK',
+}
+
+-- 분화구 (Crater - 15x15 그을린 금속 파편 & 깊은 화구)
+const CRATER_ART = {
+    '....ddddddd....',
+    '..ddrrbbbrrdd..',
+    '.drbbkkkkkbbdr.',
+    '.drbkkKKKkkbdr.',
+    'drbkkKKKKKkkbrd',
+    'drbkKKK.KKKkbdr',
+    'drbkKK...KKkbdr',
+    'drbkKK...KKkbdr',
+    'drbkKKK.KKKkbdr',
+    'drbkkKKKKKkkbrd',
+    '.drbkkKKKkkbdr.',
+    '.drbbkkkkkbbdr.',
+    '..ddrrbbbrrdd..',
+    '....ddddddd....',
+    '...............',
+}
+const CRATER_COL = {d = '#6d5840', r = '#4c3a29', b = '#302317', k = '#1d140c', K = '#0d0907'}
+
+-- 안도아 제네시스 보스 본체 (Andor Genesis) - 31x31 대형 크롬/건메탈 부유 요새
+const BOSS_ART = {
+    '.........KKKKKKKKKKKKK.........',
+    '.......KKDGGGGGGGGGGGDKK.......',
+    '......KDGWHHHHHHHHHHHSMGK......',
+    '.....KDGWHSSSSSSSSSSSMMGDK.....',
+    '....KDGWHSKKKKKKKKKKKMMGGDK....',
+    '...KDGWHSKDDGGGGGGGDDKMMGGDK...',
+    '..KDGWHSKDGWHHHHHHHSMGKMMGGDK..',
+    '.KDGWHSKDGWHSSSSSSSMMGDKMMGGDK.',
+    '.KDGWHSKDGWHSKKKKKMMGGDKMMGGDK.',
+    'KDGWHSKDGWHSKDDGGGDDKMGGDKMGGDK',
+    'KDGWHSKDGWHSKDGHHHSMGKMGDKMGGDK',
+    'KDGWHSKDGWHSKDGSSSSMGDKMGDKMGDK',
+    'KDGWHSKDGWHSKDGSKKKGGDKMGDKMGDK',
+    'KDGWHSKDGWHSKDGSK.KGGDKMGDKMGDK',
+    'KDGWHSKDGWHSKDGSK.KGGDKMGDKMGDK',
+    'KDGWHSKDGWHSKDGSK.KGGDKMGDKMGDK',
+    'KDGWHSKDGWHSKDGSK.KGGDKMGDKMGDK',
+    'KDGWHSKDGWHSKDGSKKKGGDKMGDKMGDK',
+    'KDGWHSKDGWHSKDGMMMMGGDKMGDKMGDK',
+    'KDGWHSKDGWHSKDDGGGGDDKMGDKMGGDK',
+    'KDGWHSKDGWHSKDDDDDDDDKMGGDKMGDK',
+    '.KDGWHSKDGWSMKKKKKKGGDDKMMGGDK.',
+    '.KDGWHSKDGWSMMMMMMMGGDDKMMGGDK.',
+    '..KDGWHSKDDGGGGGGGGDDDKMMGGDK..',
+    '...KDGWHSKDDDDDDDDDDDDKMMGGDK..',
+    '....KDGWSMKKKKKKKKKKKKMMGGDK...',
+    '.....KDGWSMMMMMMMMMMMMMGGDK....',
+    '......KDGMMMMMMMMMMMMMGGDK.....',
+    '.......KKDGGGGGGGGGGGGDKK......',
+    '.........KKKKKKKKKKKKK.........',
+    '...............................',
+}
+
+-- 안도아 제네시스 중앙 코어 (11x11 구면 발광 금속 코어)
+const CORE_ART = {
+    '...KKKKK...',
+    '..KPRRRPK..',
+    '.KPRROORPK.',
+    'KPROWYYORPK',
+    'KPRWYYYORPK',
+    'KPROYYYORPK',
+    'KPROOOORPPK',
+    'KPRRRRRPPPK',
+    '.KPPPPPPPK.',
+    '..KKPPPKK..',
+    '...KKKKK...',
+}
+
+-- 유기적 숲 덩어리 (16x16 입체 수관)
+const TREE_ART = {
+    '.....kkkkkk.....',
+    '...kkllllggkk...',
+    '..klllhhlllggk..',
+    '.kllhhhhllggggk.',
+    '.klhhhhllgggddk.',
+    'kllhhhlllggddddk',
+    'kllhhlllgggddddk',
+    'kllllllggggddddk',
+    'kllllgggggdddddk',
+    'kllggggggddddddk',
+    '.kggggggddddddk.',
+    '.kggggddddddddk.',
+    '..kggddddddddk..',
+    '...kkddddddkk...',
+    '.....kkkkkk.....',
+    '................',
+}
+const TREE_COL = {h = '#58b85a', l = '#3d9442', g = '#286e2f', d = '#194d20', k = '#0f3214'}
+
+-- 사막 나스카 유적지 (20x14 풍화된 암석/모래 + 지상화 선)
+const NAZCA_ART = {
+    '..rrrrrrrrrrrrrrrr..',
+    '.rssssssssssssssssr.',
+    'rsssssllllllsssssssr',
+    'rsssssssllsssssssssr',
+    'rsssllllllllllllsssr',
+    'rsssssssllsssssssssr',
+    'rsssssssllsssssssssr',
+    'rssssllllllllllssssr',
+    'rsssssssllsssssssssr',
+    'rsssssssllsssssssssr',
+    'rsssssllssllsssssssr',
+    'rssssssssssssssssssr',
+    '.rddssssssssssssddr.',
+    '..dddddddddddddddd..',
+}
+const NAZCA_COL = {r = '#9c8658', s = '#c4ab76', l = '#f2e3bd', d = '#786541'}
+
+-- ---------------------------------------------------------------- 상수 및 상태
+
+const SCROLL_SPEED = 72             -- 초당 지형 스크롤 속도 (px/s)
+const PLAYER_SPEED = 240            -- 플레이어 이동 속도 (px/s)
+const SIGHT_OFFSET = 124            -- 조준경 전방 거리
+const BOMB_FLIGHT = 0.42            -- 폭탄 낙하 시간 (초)
+const AREA_BOSS_DIST = 2600         -- 보스 등장 스크롤 거리
+const SHADOW_OX = 20                -- 공중 객체 그림자 X 오프셋
+const SHADOW_OY = 26                -- 공중 객체 그림자 Y 오프셋
+
+-- 시간대 / 구역별 조명 테마 (낮 → 석양 → 월광 야간)
+let AREA_THEMES = {
+    {
+        name = 'DAYLIGHT',
+        ambient = '#52657a',
+        sunCol = '#fff6dc',
+        sunInt = 1.28,
+        sunAngle = 52,
+        sunElev = 50,
+        hazeTop = '#80ccff20',
+        hazeBot = '#12382018',
+        terrainTint = '#ffffff',
+        playerCol = '#8ce0ff',
+        playerInt = 0.65,
+    },
+    {
+        name = 'GOLDEN DUSK',
+        ambient = '#523e5c',
+        sunCol = '#ffad60',
+        sunInt = 1.42,
+        sunAngle = 36,
+        sunElev = 32,
+        hazeTop = '#ff8c422c',
+        hazeBot = '#28143026',
+        terrainTint = '#ffe8d2',
+        playerCol = '#ffd088',
+        playerInt = 0.85,
+    },
+    {
+        name = 'NIGHT RAID',
+        ambient = '#243454',
+        sunCol = '#96c2ff',
+        sunInt = 1.05,
+        sunAngle = 62,
+        sunElev = 42,
+        hazeTop = '#24408036',
+        hazeBot = '#070d1e30',
+        terrainTint = '#c6daff',
+        playerCol = '#7dd3fc',
+        playerInt = 1.35,
+    },
+}
+
+const DEBUG_MODES = {'none', 'normal', 'lightmap', 'shadow'}
+const DEBUG_LABELS = {'FINAL RENDER', 'NORMAL MAP', 'LIGHTMAP', 'SHADOW MAP'}
+
+-- 나무 수관 변주용 자연 틴트
+const TREE_TINTS = {'#ffffff', '#e4ffd8', '#c6f0bd', '#edf7cf', '#b4e4b2'}
+
+-- 미리 변환된 픽셀 행렬 (재사용)
+let DOTS_SOLVALOU = dots(SOLVALOU_ART, METAL_PAL)
+let DOTS_SOL_SHD  = dots(SOLVALOU_SHD, SHADOW_PAL)
+let DOTS_SIGHT_N  = dots(SIGHT_ART, SIGHT_NORM)
+let DOTS_SIGHT_L  = dots(SIGHT_ART, SIGHT_LOCK)
+let DOTS_ZAP      = dots(ZAP_ART, METAL_PAL)
+let DOTS_BOMB     = dots(BOMB_ART, METAL_PAL)
+let DOTS_TOROID   = dots(TOROID_ART, METAL_PAL)
+let DOTS_TORKAN   = dots(TORKAN_ART, METAL_PAL)
+let DOTS_ZOSHI    = dots(ZOSHI_ART, METAL_PAL)
+let DOTS_BACURA   = dots(BACURA_ART, METAL_PAL)
+let DOTS_BARRA    = dots(BARRA_ART, METAL_PAL)
+let DOTS_ZOLBAK   = dots(ZOLBAK_ART, METAL_PAL)
+let DOTS_LOGRAM   = dots(LOGRAM_ART, METAL_PAL)
+let DOTS_DEROTA   = dots(DEROTA_ART, METAL_PAL)
+let DOTS_SOL      = dots(SOL_ART, METAL_PAL)
+let DOTS_CRATER   = dots(CRATER_ART, CRATER_COL)
+let DOTS_BOSS     = dots(BOSS_ART, METAL_PAL)
+let DOTS_CORE     = dots(CORE_ART, METAL_PAL)
+let DOTS_TREE     = dots(TREE_ART, TREE_COL)
+let DOTS_NAZCA    = dots(NAZCA_ART, NAZCA_COL)
+
+-- 절차적 노멀맵 캐시 (기동 시 1회 생성, 모든 인스턴스가 참조 공유)
+let NM_GRASS    = nil
+let NM_WATER    = nil
+let NM_TREE     = nil
+let NM_NAZCA    = nil
+let NM_CRATER   = nil
+let NM_BARRA    = nil
+let NM_BOSS     = nil
+let NM_SOLVALOU = nil
+let NM_TOROID   = nil
+let NM_TORKAN   = nil
+let NM_BACURA   = nil
+let NM_DEROTA   = nil
+let NM_SOL      = nil
+
+-- 레이어 그룹 (아래 → 위)
+-- worldGroup(조명 적용): terrain → crater → ground → shadow → air → player + 실시간 광원
+-- 비조명 상단: fxLayer(가산 발광/글로우) → atmoLayer(대기 원근 그라데이션) → hudLayer
+let worldGroup   = nil
+let terrainLayer = nil
+let craterLayer  = nil
+let groundLayer  = nil
+let shadowLayer  = nil
+let airLayer     = nil
+let playerLayer  = nil
+let fxLayer      = nil
+let atmoLayer    = nil
+let hudLayer     = nil
+
+-- 실시간 광원 & 대기 오버레이
+let sunLight     = nil
+let playerLight  = nil
+let bossLight    = nil
+let atmoTop      = nil
+let atmoBot      = nil
+let curThemeIdx  = 0
+let themeManual  = false
+let curDebugIdx  = 0
+
+-- 게임 상태
+let mode = 'title'                  -- 'title', 'play', 'over'
+let score = 0
+let highScore = 10000
+let lives = 3
+let area = 1
+let scrollDist = 0
+let areaDist = 0
+let zapCooldown = 0
+let bombCooldown = 0
+let invulnTimer = 0
+let respawnTimer = 0
+let airSpawnTimer = 1.2
+let groundSpawnDist = 180
+let solSpawned = false
+let bossActive = false
+let bossObj = nil
+let areaBannerTimer = 0
+let zapFlashTimer = 0
+
+-- 엔티티 목록
+let terrainTiles = {}
+let craters = {}
+let groundEnemies = {}
+let airEnemies = {}
+let zappers = {}
+let bombs = {}
+let enemyBullets = {}
+let bursts = {}
+
+-- 플레이어 및 HUD 객체
+let player = nil
+let playerShadow = nil
+let thrusterL = nil
+let thrusterR = nil
+let thrusterAura = nil
+let sightNorm = nil
+let sightLock = nil
+let sightRing = nil
+let sightLocked = false
+let scoreText = nil
+let highText = nil
+let areaText = nil
+let bannerText = nil
+let titleGroup = nil
+let overGroup = nil
+let lifeIcons = {}
+
+-- ---------------------------------------------------------------- 유틸리티
+
+func clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+func dist2(x1, y1, x2, y2)
+    let dx = x1 - x2
+    let dy = y1 - y2
+    return dx * dx + dy * dy
+end
+
+func bevelFromDots(dotRows, depth, strength)
+    let tmp = px.DotMap(dotRows)
+    let nm = px.normalFromBevel(tmp, depth, strength)
+    tmp.remove()
+    return nm
+end
+
+-- 모든 절차적 노멀맵 1회 생성 (지형·수면·나스카·분화구·피라미드·보스·전투기·적기)
+func initNormalMaps()
+    -- 1) 구릉성 초원 지형 (120x21, meadow Rect(120,21)@scale 4 = 480x84에 1:1 완전 대응)
+    let gH = {}
+    for y = 0, 20 do
+        let row = {}
+        let ay = (y % 20) * 18
+        for x = 0, 119 do
+            let ax = x * 3
+            let v = 0.50
+                + 0.24 * math.sin(ax * 2) * math.cos(ay)
+                + 0.16 * math.cos(ax * 3 + ay)
+                + 0.08 * math.sin(ax * 5 - ay)
+            row:push(clamp(v, 0, 1))
+        end
+        gH:push(row)
+    end
+    NM_GRASS = px.normalFromHeight(gH, 0.34)
+
+    -- 2) 강 수면 잔물결 (64x14, water RoundRect(rw/2, 14)@scale 2에 1:1 완전 대응)
+    let wH = {}
+    for y = 0, 13 do
+        let row = {}
+        let ay = y * (360 / 14)
+        for x = 0, 63 do
+            let ax = x * (360 / 64)
+            let v = 0.50
+                + 0.24 * math.sin(ax * 2) * math.cos(ay)
+                + 0.18 * math.cos(ax * 3 + ay)
+                + 0.10 * math.sin(ax * 4 - ay * 2)
+            row:push(clamp(v, 0, 1))
+        end
+        wH:push(row)
+    end
+    NM_WATER = px.normalFromHeight(wH, 0.52)
+
+    -- 3) 유기적 숲 수관 (16x16, 여러 잎 덩어리가 겹친 돔 형태)
+    let tH = {}
+    for y = 0, 15 do
+        let row = {}
+        let line = TREE_ART[y]
+        for x = 0, 15 do
+            if line[x] == '.' then
+                row:push(0)
+            else
+                let d0 = math.sqrt((x - 7.5) * (x - 7.5) + (y - 7.5) * (y - 7.5)) / 7.8
+                let base = clamp(1 - d0 * d0, 0, 1) * 0.65
+                let p1 = clamp(1 - ((x - 5.2) * (x - 5.2) + (y - 5.2) * (y - 5.2)) / 18, 0, 1) * 0.24
+                let p2 = clamp(1 - ((x - 10.2) * (x - 10.2) + (y - 6.0) * (y - 6.0)) / 16, 0, 1) * 0.18
+                let p3 = clamp(1 - ((x - 7.4) * (x - 7.4) + (y - 10.4) * (y - 10.4)) / 18, 0, 1) * 0.16
+                row:push(clamp(base + p1 + p2 + p3, 0, 1))
+            end
+        end
+        tH:push(row)
+    end
+    NM_TREE = px.normalFromHeight(tH, 2.2)
+
+    -- 4) 나스카 사막 대지 (20x14, 부드러운 사암 고원 + 음각 지상화 선)
+    let nH = {}
+    for y = 0, 13 do
+        let row = {}
+        let line = NAZCA_ART[y]
+        for x = 0, 19 do
+            let ch = line[x]
+            if ch == '.' then
+                row:push(0)
+            elseif ch == 'r' or ch == 'd' then
+                row:push(0.48)
+            elseif ch == 'l' then
+                row:push(0.60)
+            else
+                row:push(0.78)
+            end
+        end
+        nH:push(row)
+    end
+    NM_NAZCA = px.normalFromHeight(nH, 1.15)
+
+    -- 6) 폭격 분화구 (15x15, 융기된 화구 테두리 + 오목하게 패인 중심)
+    let cH = {}
+    for y = 0, 14 do
+        let row = {}
+        for x = 0, 14 do
+            let r = math.sqrt((x - 7) * (x - 7) + (y - 7) * (y - 7))
+            if r >= 6.9 then
+                row:push(0.50)
+            elseif r >= 4.4 then
+                let t = (r - 4.4) / 2.5
+                row:push(0.50 + math.sin(t * 180) * 0.42)
+            else
+                let t = r / 4.4
+                row:push(0.06 + t * t * 0.44)
+            end
+        end
+        cH:push(row)
+    end
+    NM_CRATER = px.normalFromHeight(cH, 2.6)
+
+    -- 7) 바라 4면 크롬 피라미드 (13x13)
+    let baH = {}
+    for y = 0, 12 do
+        let row = {}
+        for x = 0, 12 do
+            let m = math.max(math.abs(x - 6), math.abs(y - 6))
+            if m <= 5 then
+                row:push(1.0 - m * 0.165)
+            else
+                row:push(0.10)
+            end
+        end
+        baH:push(row)
+    end
+    NM_BARRA = px.normalFromHeight(baH, 2.9)
+
+    -- 8) 안도아 제네시스 보스 장갑 (31x31, 3단 계단식 팔각 장갑 + 오목한 원자로 소켓)
+    let boH = {}
+    for y = 0, 30 do
+        let row = {}
+        let line = BOSS_ART[y]
+        for x = 0, 30 do
+            let ch = line[x]
+            if ch == '.' then
+                row:push(0)
+            else
+                let ax = math.abs(x - 15)
+                let ay = math.abs(y - 15)
+                let d = math.max(math.max(ax, ay), (ax + ay) * 0.72)
+                let h = 0.45
+                if d <= 3.2 then
+                    h = 0.30
+                elseif d <= 6.8 then
+                    h = 0.94
+                elseif d <= 10.8 then
+                    h = 0.76
+                else
+                    h = 0.54
+                end
+                if ch == 'K' then
+                    h = math.max(0.12, h - 0.22)
+                end
+                row:push(h)
+            end
+        end
+        boH:push(row)
+    end
+    NM_BOSS = px.normalFromHeight(boH, 2.8)
+
+    -- 9) 알파 베벨 기반 크롬 기체/구조물 노멀맵
+    NM_SOLVALOU = bevelFromDots(DOTS_SOLVALOU, 3.5, 1.95)
+    NM_TOROID   = bevelFromDots(DOTS_TOROID,   2.6, 2.15)
+    NM_TORKAN   = bevelFromDots(DOTS_TORKAN,   3.0, 1.95)
+    NM_BACURA   = bevelFromDots(DOTS_BACURA,   3.0, 2.40)
+    NM_DEROTA   = bevelFromDots(DOTS_DEROTA,   3.5, 2.10)
+    NM_SOL      = bevelFromDots(DOTS_SOL,      3.0, 2.30)
+end
+
+func applyVisualState()
+    let th = AREA_THEMES[curThemeIdx]
+    worldGroup.setLighting({ambient = th.ambient, debug = DEBUG_MODES[curDebugIdx]})
+    sunLight.setColor(th.sunCol).setIntensity(th.sunInt).setRot(th.sunAngle).setElevation(th.sunElev)
+    playerLight.setColor(th.playerCol).setIntensity(th.playerInt)
+    terrainLayer.setTint(th.terrainTint)
+    atmoTop.setGradient(th.hazeTop, '#00000000', 90)
+    atmoBot.setGradient('#00000000', th.hazeBot, 90)
+end
+
+func addScore(pts)
+    let prevExtra = score // 20000
+    score += pts
+    if score > highScore then highScore = score end
+    if score // 20000 > prevExtra and lives < 5 then
+        lives += 1
+        refreshLives()
+    end
+    scoreText.setText('1UP {score}')
+    highText.setText('HIGH {highScore}')
+end
+
+-- ---------------------------------------------------------------- 폭발 이펙트 (가산 발광 + 실시간 점광원)
+
+class Burst
+    let ring = nil
+    let core = nil
+    let glow = nil
+    let light = nil
+    let age = 0
+    let maxAge = 20
+    let maxR = 24
+    let lightMaxInt = 2.0
+    let alive = true
+
+    func init(x, y, maxR, col1, col2)
+        self.maxR = maxR
+        self.maxAge = if maxR >= 40 then 26 else 18
+
+        -- 외곽 충격파 링 (가산 합성)
+        self.ring = px.Circle(4, nil)
+        fxLayer.add(self.ring)
+        self.ring.setLineColor(col1).setLineWidth(3).setBlend('add').setX(x).setY(y)
+
+        -- 방사형 그라데이션 화구 (가산 합성)
+        self.core = px.Circle(math.max(6, math.floor(maxR * 0.55)), col2)
+        fxLayer.add(self.core)
+        self.core.setRadialGradient({{0, '#ffffff'}, {0.4, col1}, {0.75, col2}, {1, '#00000000'}}).setBlend('add').setX(x).setY(y)
+
+        -- 광역 블룸 글로우
+        self.glow = px.Circle(math.max(12, math.floor(maxR * 1.15)), col2)
+        fxLayer.add(self.glow)
+        self.glow.setRadialGradient({{0, col2}, {0.5, '#f9731644'}, {1, '#00000000'}}).setBlend('add').setAlpha(0.7).setX(x).setY(y)
+
+        -- 지형·강물·주변 크롬 기체를 비추는 동적 폭발 점광원
+        self.lightMaxInt = if maxR >= 40 then 2.4 else 1.45
+        self.light = px.PointLight(math.floor(maxR * 4.2 + 64), col1, {
+            intensity = self.lightMaxInt,
+            height = 34,
+            falloff = 'quad',
+        })
+        worldGroup.add(self.light)
+        self.light.setX(x).setY(y)
+    end
+
+    func step()
+        self.age += 1
+        let t = self.age / self.maxAge
+        if t >= 1 then
+            self.kill()
+            return false
+        end
+        let r = math.floor(4 + self.maxR * t)
+        self.ring.setRadius(r).setAlpha(clamp(1 - t, 0, 1))
+        let sc = 0.5 + 0.9 * t
+        self.core.setScale(sc).setAlpha(clamp(1 - t * 1.15, 0, 1))
+        self.glow.setScale(0.7 + 0.8 * t).setAlpha(clamp((1 - t) * 0.72, 0, 1))
+        let lt = (1 - t) * (1 - t)
+        self.light.setIntensity(self.lightMaxInt * lt)
+        return true
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.ring.remove()
+        self.core.remove()
+        self.glow.remove()
+        self.light.remove()
+    end
+end
+
+func spawnBurst(x, y, maxR, col1, col2)
+    bursts:push(Burst(x, y, maxR, col1, col2))
+end
+
+-- ---------------------------------------------------------------- 유기적 지형 스크롤 (노멀맵 초원 + 그라데이션 곡선 강 + 그림자 숲)
+
+class TerrainBand
+    let grp = nil
+    let y = 0
+
+    func init(startY, idx)
+        self.y = startY
+        self.grp = px.Group()
+        terrainLayer.add(self.grp)
+        self.grp.setX(0).setY(startY)
+        self.buildBand(idx)
+    end
+
+    func buildBand(idx)
+        -- 1) 구릉성 초원 베이스 (120x21 @ scale 4 = 480x84, NM_GRASS와 1:1 완전 대응)
+        let meadow = px.Rect(120, 21, '#205628')
+        self.grp.add(meadow)
+        meadow.setScale(4).setX(WIDTH / 2).setY(0)
+            .setGradient({{0, '#1d5025'}, {0.5, '#25612e'}, {1, '#1d5025'}}, 90)
+            .setNormalMap(NM_GRASS)
+            .setSpecular(0.16, 16)
+
+        -- 2) 80px 띠를 4개의 20px 곡선 세그먼트로 분할 (scale 2로 NM_WATER와 1:1 완전 대응)
+        for s = 0, 3 do
+            let subIdx = idx * 4 + s
+            let ry = -30 + s * 20
+            let rx = 240 + math.floor(math.sin(subIdx * 10) * 95)
+            let rw = 66 + math.floor(math.sin(subIdx * 23) * 10)
+            let bw = math.floor((rw + 38) / 2)
+            let ww = math.floor(rw / 2)
+
+            -- 강변 흙 턱 + 젖은 모래톱 (멀티스톱 그라데이션 + 해석식 베벨 노멀)
+            let bank = px.RoundRect(bw, 14, '#9c8656')
+            self.grp.add(bank)
+            bank.setCornerRadius(5).setScale(2)
+                .setGradient({
+                    {0.00, '#365028'},
+                    {0.14, '#7d6840'},
+                    {0.26, '#cbb37a'},
+                    {0.74, '#cbb37a'},
+                    {0.86, '#7d6840'},
+                    {1.00, '#365028'},
+                }, 0)
+                .setBevel(4, 1.05)
+                .setSpecular(0.22, 16)
+                .setX(rx).setY(ry)
+
+            -- 얕은 청록 → 깊은 진청 강물 (멀티스톱 그라데이션 + 물결 노멀맵 + 수면 스페큘러)
+            let water = px.RoundRect(ww, 14, '#1b6491')
+            self.grp.add(water)
+            water.setCornerRadius(4).setScale(2)
+                .setGradient({
+                    {0.00, '#2c86b8'},
+                    {0.22, '#1a6190'},
+                    {0.50, '#0d395c'},
+                    {0.78, '#1a6190'},
+                    {1.00, '#2c86b8'},
+                }, 0)
+                .setNormalMap(NM_WATER)
+                .setSpecular(1.15, 36)
+                .setX(rx).setY(ry)
+
+            -- 수면 햇빛 반짝임 (방사형 그라데이션 + 가산 합성)
+            if subIdx % 3 == 0 then
+                let glint = px.Circle(7, '#9be4ff')
+                self.grp.add(glint)
+                glint.setRadialGradient('#e0f7ff99', '#38bdf800')
+                    .setScaleX(1.6).setScaleY(0.55)
+                    .setBlend('add')
+                    .setX(rx - 10 + (subIdx % 4) * 7).setY(ry - 2)
+            end
+        end
+
+        let midRiverX = 240 + math.floor(math.sin(idx * 40) * 95)
+
+        -- 3) 입체 숲 수관 클러스터 (잎 돔 노멀맵 + 자연 틴트 + 원형 Occluder로 둥근 숲 그림자)
+        let lx = 46 + (idx * 41) % 66
+        if math.abs(lx - midRiverX) > 78 then
+            let ly1 = -10 + (idx % 2) * 20
+            let t1 = px.DotMap(DOTS_TREE)
+            self.grp.add(t1)
+            t1.setScale(3.4).setX(lx).setY(ly1)
+                .setNormalMap(NM_TREE).setSpecular(0.28, 16)
+                .setTint(TREE_TINTS[idx % 5])
+
+            let occ1 = px.Occluder('circle', 23, {height = 14, selfShadow = false, opacity = 0.36})
+            self.grp.add(occ1)
+            occ1.setX(lx).setY(ly1)
+
+            let t1b = px.DotMap(DOTS_TREE)
+            self.grp.add(t1b)
+            t1b.setScale(2.4).setX(lx + 26).setY(14 - (idx % 2) * 16)
+                .setNormalMap(NM_TREE).setSpecular(0.24, 16)
+                .setTint(TREE_TINTS[(idx + 2) % 5])
+        end
+
+        let rx2 = 434 - (idx * 57) % 68
+        if math.abs(rx2 - midRiverX) > 78 then
+            let ry2 = 12 - (idx % 2) * 22
+            let t2 = px.DotMap(DOTS_TREE)
+            self.grp.add(t2)
+            t2.setScale(3.2).setX(rx2).setY(ry2)
+                .setNormalMap(NM_TREE).setSpecular(0.28, 16)
+                .setTint(TREE_TINTS[(idx + 1) % 5])
+
+            let occ2 = px.Occluder('circle', 22, {height = 14, selfShadow = false, opacity = 0.36})
+            self.grp.add(occ2)
+            occ2.setX(rx2).setY(ry2)
+
+            let t2b = px.DotMap(DOTS_TREE)
+            self.grp.add(t2b)
+            t2b.setScale(2.3).setX(rx2 - 24).setY(-14 + (idx % 2) * 18)
+                .setNormalMap(NM_TREE).setSpecular(0.24, 16)
+                .setTint(TREE_TINTS[(idx + 3) % 5])
+        end
+
+        -- 4) 나스카 지상화 사막 대지 (음각 부조 노멀맵 + 사암 틴트 그라데이션)
+        if idx % 5 == 2 then
+            let dx = if midRiverX > 240 then 86 else 394
+            let nazca = px.DotMap(DOTS_NAZCA)
+            self.grp.add(nazca)
+            nazca.setScale(4.8).setX(dx).setY(0)
+                .setNormalMap(NM_NAZCA)
+                .setSpecular(0.25, 16)
+                .setTintGradient('#fff6e4', '#d8be96', 135)
+        end
+    end
+
+    func step(dy)
+        self.y += dy
+        if self.y > HEIGHT + 48 then
+            self.y -= 9 * 80
+        end
+        self.grp.setY(self.y)
+    end
+end
+
+-- ---------------------------------------------------------------- 분화구 (오목 노멀맵)
+
+class Crater
+    let spr = nil
+    let x = 0
+    let y = 0
+
+    func init(x, y)
+        self.x = x
+        self.y = y
+        self.spr = px.DotMap(DOTS_CRATER)
+        craterLayer.add(self.spr)
+        self.spr.setScale(2.5).setX(x).setY(y)
+            .setNormalMap(NM_CRATER)
+            .setSpecular(0.35, 24)
+    end
+
+    func step(dy)
+        self.y += dy
+        self.spr.setY(self.y)
+        if self.y > HEIGHT + 40 then
+            self.spr.remove()
+            return false
+        end
+        return true
+    end
+
+    func kill()
+        self.spr.remove()
+    end
+end
+
+-- ---------------------------------------------------------------- 적 탄환 (Spario - 발광 에너지구)
+
+class EnemyBullet
+    let glow = nil
+    let spr = nil
+    let x = 0
+    let y = 0
+    let vx = 0
+    let vy = 0
+    let age = 0
+    let alive = true
+
+    func init(x, y, vx, vy)
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+
+        self.glow = px.Circle(10, '#ef4444')
+        fxLayer.add(self.glow)
+        self.glow.setRadialGradient({
+            {0.0, '#ffffff'},
+            {0.35, '#fef08acc'},
+            {0.7, '#ef444488'},
+            {1.0, '#ef444400'},
+        }).setBlend('add').setX(x).setY(y)
+
+        self.spr = px.Circle(4, '#ffffff')
+        fxLayer.add(self.spr)
+        self.spr.setLineColor('#f97316').setLineWidth(1).setX(x).setY(y)
+    end
+
+    func step(dt)
+        self.age += 1
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.spr.setX(self.x).setY(self.y)
+        self.glow.setX(self.x).setY(self.y)
+        if self.age % 6 < 3 then
+            self.spr.setColor('#ffffff')
+            self.glow.setScale(1.15)
+        else
+            self.spr.setColor('#fef08a')
+            self.glow.setScale(0.92)
+        end
+        if self.x < -16 or self.x > WIDTH + 16 or self.y < -16 or self.y > HEIGHT + 16 then
+            self.kill()
+            return false
+        end
+        return true
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+        self.glow.remove()
+    end
+end
+
+func fireAimedBullet(x, y, speed)
+    if player == nil or respawnTimer > 0 then return end
+    let dx = player.getX() - x
+    let dy = player.getY() - y
+    let d = math.sqrt(dx * dx + dy * dy)
+    if d < 1 then d = 1 end
+    enemyBullets:push(EnemyBullet(x, y, (dx / d) * speed, (dy / d) * speed))
+end
+
+-- ---------------------------------------------------------------- 플레이어 무기
+
+class ZapperShot
+    let spr = nil
+    let glow = nil
+    let x = 0
+    let y = 0
+    let alive = true
+
+    func init(x, y)
+        self.x = x
+        self.y = y
+        self.spr = px.DotMap(DOTS_ZAP)
+        airLayer.add(self.spr)
+        self.spr.setScale(2.6).setX(x).setY(y).setEmissive(0.95)
+
+        self.glow = px.Circle(14, '#7dd3fc')
+        fxLayer.add(self.glow)
+        self.glow.setRadialGradient({
+            {0.0, '#ffffffaa'},
+            {0.45, '#38bdf866'},
+            {1.0, '#0284c700'},
+        }).setScaleX(0.95).setScaleY(1.6).setBlend('add').setX(x).setY(y)
+    end
+
+    func step(dt)
+        self.y -= 660 * dt
+        self.spr.setY(self.y)
+        self.glow.setY(self.y)
+        if self.y < -20 then
+            self.kill()
+            return false
+        end
+        return true
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+        self.glow.remove()
+    end
+end
+
+class BlasterBomb
+    let spr = nil
+    let glow = nil
+    let targetRing = nil
+    let startX = 0
+    let startY = 0
+    let targetX = 0
+    let targetY = 0
+    let x = 0
+    let y = 0
+    let elapsed = 0
+    let alive = true
+
+    func init(sx, sy, tx, ty)
+        self.startX = sx
+        self.startY = sy
+        self.targetX = tx
+        self.targetY = ty
+        self.x = sx
+        self.y = sy
+
+        -- 낙하지점 수축 링
+        self.targetRing = px.Circle(18, nil)
+        fxLayer.add(self.targetRing)
+        self.targetRing.setLineColor('#f97316').setLineWidth(2).setBlend('add').setAlpha(0.7).setX(tx).setY(ty)
+
+        -- 돔 노멀 + 크롬 스페큘러 금속 폭탄 (airLayer에서 조명 반영)
+        self.spr = px.DotMap(DOTS_BOMB)
+        airLayer.add(self.spr)
+        self.spr.setScale(2.4).setX(sx).setY(sy)
+            .setDome(1.25).setSpecular(1.8, 48)
+
+        self.glow = px.Circle(10, '#f97316')
+        fxLayer.add(self.glow)
+        self.glow.setRadialGradient('#fef08a88', '#f9731600').setBlend('add').setX(sx).setY(sy)
+    end
+
+    func step(dt)
+        self.elapsed += dt
+        let t = self.elapsed / BOMB_FLIGHT
+        if t >= 1 then
+            self.detonate()
+            return false
+        end
+        self.x = self.startX + (self.targetX - self.startX) * t
+        self.y = self.startY + (self.targetY - self.startY) * t
+        let sc = 2.4 - 1.1 * t + math.sin(t * 180) * 0.55
+        self.spr.setX(self.x).setY(self.y).setScale(sc).setRot(t * 360)
+        self.glow.setX(self.x).setY(self.y).setScale(sc * 0.5)
+        self.targetRing.setRadius(math.max(4, math.floor(18 * (1 - t * 0.72))))
+        return true
+    end
+
+    func detonate()
+        let bx = self.targetX
+        let by = self.targetY
+        self.kill()
+        spawnBurst(bx, by, 26, '#fde047', '#f97316')
+
+        let hitAny = false
+        for g in groundEnemies do
+            if g.alive and dist2(bx, by, g.x, g.y) <= (g.radius + 22) * (g.radius + 22) then
+                g.hit()
+                hitAny = true
+            end
+        end
+
+        if bossActive and bossObj ~= nil and bossObj.alive then
+            if bossObj.checkBombHit(bx, by) then
+                hitAny = true
+            end
+        end
+
+        if not hitAny then
+            craters:push(Crater(bx, by))
+        end
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+        self.glow.remove()
+        self.targetRing.remove()
+    end
+end
+
+-- ---------------------------------------------------------------- 지상 적 (노멀맵 + 스페큘러 + 실시간 동적 그림자)
+
+class GroundEnemy
+    let kind = 'barra'
+    let spr = nil
+    let occ = nil
+    let glow = nil
+    let x = 0
+    let y = 0
+    let radius = 16
+    let points = 100
+    let fireTimer = 1.5
+    let alive = true
+    let hidden = false
+
+    func init(kind, x, y)
+        self.kind = kind
+        self.x = x
+        self.y = y
+        let art = DOTS_BARRA
+        let sc = 2.5
+        if kind == 'barra' then
+            art = DOTS_BARRA
+            self.radius = 16
+            self.points = 100
+        elseif kind == 'zolbak' then
+            art = DOTS_ZOLBAK
+            self.radius = 17
+            self.points = 200
+        elseif kind == 'logram' then
+            art = DOTS_LOGRAM
+            self.radius = 19
+            self.points = 300
+            self.fireTimer = 1.4 + math.random(0, 10) * 0.1
+        elseif kind == 'derota' then
+            art = DOTS_DEROTA
+            sc = 2.6
+            self.radius = 22
+            self.points = 1000
+            self.fireTimer = 0.9 + math.random(0, 8) * 0.1
+        elseif kind == 'sol' then
+            art = DOTS_SOL
+            sc = 2.6
+            self.radius = 18
+            self.points = 2000
+            self.hidden = true
+        end
+
+        self.spr = px.DotMap(art)
+        groundLayer.add(self.spr)
+        self.spr.setScale(sc).setX(x).setY(y)
+
+        -- 개체별 전용 노멀맵·스페큘러·동적 그림자 차폐체(Occluder) 설정
+        if kind == 'barra' then
+            self.spr.setNormalMap(NM_BARRA).setSpecular(1.65, 48)
+                .setOccluder({height = 18, selfShadow = false, opacity = 0.65})
+        elseif kind == 'zolbak' then
+            self.spr.setDome(1.15).setSpecular(1.35, 32)
+            self.occ = px.Occluder('circle', 16, {height = 16, selfShadow = false, opacity = 0.62})
+            groundLayer.add(self.occ)
+            self.occ.setX(x).setY(y)
+        elseif kind == 'logram' then
+            self.spr.setDome(1.30).setSpecular(1.55, 48)
+            self.occ = px.Occluder('circle', 18, {height = 20, selfShadow = false, opacity = 0.65})
+            groundLayer.add(self.occ)
+            self.occ.setX(x).setY(y)
+            self.glow = px.Circle(16, '#38bdf8')
+            fxLayer.add(self.glow)
+            self.glow.setRadialGradient('#7dd3fc99', '#0284c700').setBlend('add').setX(x).setY(y)
+        elseif kind == 'derota' then
+            self.spr.setNormalMap(NM_DEROTA).setSpecular(1.55, 48)
+                .setOccluder({height = 24, selfShadow = false, opacity = 0.68})
+            self.glow = px.Circle(14, '#f97316')
+            fxLayer.add(self.glow)
+            self.glow.setRadialGradient('#fef08a88', '#ef444400').setBlend('add').setX(x).setY(y)
+        elseif kind == 'sol' then
+            self.spr.setNormalMap(NM_SOL).setSpecular(2.0, 64).setEmissive(0.28)
+            self.glow = px.Circle(28, '#fde047')
+            fxLayer.add(self.glow)
+            self.glow.setRadialGradient('#fef08acc', '#ca8a0400').setBlend('add').setAlpha(0).setX(x).setY(y)
+        end
+
+        if self.hidden then
+            self.spr.setAlpha(0)
+        end
+    end
+
+    func step(dt, dy)
+        self.y += dy
+        self.spr.setY(self.y)
+        if self.occ ~= nil then self.occ.setY(self.y) end
+        if self.glow ~= nil then
+            self.glow.setY(self.y)
+            if not self.hidden then
+                let p = 0.78 + math.sin(px.time() * 360 + self.x) * 0.22
+                self.glow.setAlpha(p)
+            end
+        end
+        if self.y > HEIGHT + 40 then
+            self.kill()
+            return false
+        end
+        if self.kind == 'logram' or self.kind == 'derota' then
+            if self.y > 40 and self.y < HEIGHT - 150 then
+                self.fireTimer -= dt
+                if self.fireTimer <= 0 then
+                    let spd = if self.kind == 'derota' then 210 else 155
+                    fireAimedBullet(self.x, self.y, spd + area * 12)
+                    self.fireTimer = if self.kind == 'derota' then 1.3 else 2.2
+                end
+            end
+        end
+        return true
+    end
+
+    func hit()
+        if not self.alive then return end
+        if self.hidden then
+            self.hidden = false
+            self.spr.setAlpha(1).setOccluder({height = 36, selfShadow = false, opacity = 0.75})
+            if self.glow ~= nil then self.glow.setAlpha(0.9) end
+            addScore(self.points)
+            spawnBurst(self.x, self.y, 34, '#fef08a', '#ffffff')
+            return
+        end
+        addScore(self.points)
+        spawnBurst(self.x, self.y, 28, '#f97316', '#fde047')
+        craters:push(Crater(self.x, self.y))
+        self.kill()
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+        if self.occ ~= nil then self.occ.remove() end
+        if self.glow ~= nil then self.glow.remove() end
+    end
+end
+
+-- ---------------------------------------------------------------- 공중 적 (회전 대응 노멀맵 + 크롬 스페큘러 + 부드러운 고도 그림자)
+
+class AirEnemy
+    let kind = 'toroid'
+    let spr = nil
+    let shd = nil
+    let x = 0
+    let y = 0
+    let vx = 0
+    let vy = 0
+    let age = 0
+    let radius = 16
+    let points = 30
+    let destructible = true
+    let phase = 0
+    let fired = false
+    let alive = true
+
+    func init(kind, x, y)
+        self.kind = kind
+        self.x = x
+        self.y = y
+        let art = DOTS_TOROID
+        let sc = 2.5
+        if kind == 'toroid' then
+            art = DOTS_TOROID
+            self.radius = 16
+            self.points = 30
+            self.vy = 185 + area * 14
+            self.vx = if x < WIDTH / 2 then 40 else -40
+        elseif kind == 'torkan' then
+            art = DOTS_TORKAN
+            self.radius = 18
+            self.points = 50
+            self.vy = 210
+        elseif kind == 'zoshi' then
+            art = DOTS_ZOSHI
+            self.radius = 16
+            self.points = 70
+            self.vy = 135 + area * 10
+            self.vx = if math.random(0, 1) == 0 then 110 else -110
+        elseif kind == 'bacura' then
+            art = DOTS_BACURA
+            sc = 2.6
+            self.radius = 19
+            self.points = 0
+            self.destructible = false
+            self.vy = 165 + area * 10
+        end
+
+        -- 공중 적의 부드러운 방사형 그라데이션 지상 투영 그림자
+        self.shd = px.Circle(17, '#060c08')
+        shadowLayer.add(self.shd)
+        self.shd.setRadialGradient('#050c0788', '#050c0700').setX(x + SHADOW_OX).setY(y + SHADOW_OY)
+
+        self.spr = px.DotMap(art)
+        airLayer.add(self.spr)
+        self.spr.setScale(sc).setX(x).setY(y)
+
+        if kind == 'toroid' then
+            self.spr.setNormalMap(NM_TOROID).setSpecular(1.9, 64)
+                .setTintGradient('#ffffff', '#d0e8ff', 135)
+        elseif kind == 'torkan' then
+            self.spr.setNormalMap(NM_TORKAN).setSpecular(1.6, 48)
+                .setTintGradient('#ffffff', '#ffd6d6', 135)
+        elseif kind == 'zoshi' then
+            self.spr.setDome(1.45).setSpecular(2.0, 64)
+                .setTintGradient('#f8ecff', '#d4b8ff', 135)
+        elseif kind == 'bacura' then
+            self.spr.setNormalMap(NM_BACURA).setSpecular(2.0, 64)
+                .setTintGradient('#ffffff', '#c8d6e8', 90)
+        end
+    end
+
+    func step(dt)
+        self.age += dt
+        if self.kind == 'toroid' then
+            self.x += self.vx * dt
+            self.y += self.vy * dt
+            if self.y > 240 and self.phase == 0 then
+                self.phase = 1
+                self.vx = if self.x < WIDTH / 2 then -170 else 170
+            end
+            self.spr.setRot(self.age * 380)
+        elseif self.kind == 'torkan' then
+            if self.phase == 0 then
+                self.y += self.vy * dt
+                if self.y >= 170 + (area % 3) * 24 then
+                    self.phase = 1
+                    self.age = 0
+                end
+            elseif self.phase == 1 then
+                if self.age >= 0.45 and not self.fired then
+                    self.fired = true
+                    fireAimedBullet(self.x, self.y, 185 + area * 12)
+                end
+                if self.age >= 0.85 then
+                    self.phase = 2
+                    self.vx = if self.x < WIDTH / 2 then -160 else 160
+                    self.vy = -210
+                end
+            else
+                self.x += self.vx * dt
+                self.y += self.vy * dt
+            end
+        elseif self.kind == 'zoshi' then
+            self.x += self.vx * dt
+            self.y += self.vy * dt
+            if self.x < 32 then self.vx = math.abs(self.vx) end
+            if self.x > WIDTH - 32 then self.vx = -math.abs(self.vx) end
+            if self.age > 0.7 and not self.fired then
+                self.fired = true
+                fireAimedBullet(self.x, self.y, 175 + area * 12)
+            end
+            self.spr.setRot(self.age * 240)
+        elseif self.kind == 'bacura' then
+            self.y += self.vy * dt
+            let sy = math.cos(self.age * 520) * 2.6
+            if math.abs(sy) < 0.4 then sy = 0.4 end
+            self.spr.setScaleY(sy)
+            self.shd.setScaleY(math.max(0.25, math.abs(sy) / 2.6))
+        end
+
+        self.spr.setX(self.x).setY(self.y)
+        self.shd.setX(self.x + SHADOW_OX).setY(self.y + SHADOW_OY)
+        if self.y > HEIGHT + 40 or self.y < -60 or self.x < -50 or self.x > WIDTH + 50 then
+            self.kill()
+            return false
+        end
+        return true
+    end
+
+    func hitByZapper()
+        if not self.destructible then
+            self.spr.flash('#ffffff', 0.08, 1)
+            spawnBurst(self.x, self.y + 8, 12, '#ffffff', '#7dd3fc')
+            return
+        end
+        addScore(self.points)
+        spawnBurst(self.x, self.y, 22, '#7dd3fc', '#fef08a')
+        self.kill()
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+        self.shd.remove()
+    end
+end
+
+-- ---------------------------------------------------------------- 보스: 안도아 제네시스 (계단 장갑 노멀맵 + 맥동 원자로 광원)
+
+class AndorGenesis
+    let shd = nil
+    let grp = nil
+    let body = nil
+    let core = nil
+    let coreGlow = nil
+    let turrets = {}
+    let turretAlive = {}
+    let turretOffX = {-56, 56, -56, 56}
+    let turretOffY = {-56, -56, 56, 56}
+    let x = 240
+    let y = -130
+    let vx = 42
+    let age = 0
+    let fireTimer = 1.2
+    let alive = true
+
+    func init()
+        -- 대형 부유 요새 부드러운 방사형 그림자 (지상 레이어 아래 투영)
+        self.shd = px.Circle(110, '#040a06')
+        craterLayer.add(self.shd)
+        self.shd.setRadialGradient({
+            {0.0, '#040a0699'},
+            {0.68, '#040a0666'},
+            {1.0, '#040a0600'},
+        }).setX(self.x + 26).setY(self.y + 34)
+
+        self.grp = px.Group()
+        groundLayer.add(self.grp)
+        self.grp.setX(self.x).setY(self.y)
+
+        self.body = px.DotMap(DOTS_BOSS)
+        self.grp.add(self.body)
+        self.body.setScale(6).setX(0).setY(0)
+            .setNormalMap(NM_BOSS)
+            .setSpecular(1.75, 48)
+            .setTintGradient('#ffffff', '#c8d6e5', 135)
+
+        self.core = px.DotMap(DOTS_CORE)
+        self.grp.add(self.core)
+        self.core.setScale(3.6).setX(0).setY(0)
+            .setDome(1.35).setSpecular(1.4, 32).setEmissive(0.88)
+
+        -- 중앙 원자로 가산 발광 오라
+        self.coreGlow = px.Circle(42, '#ef4444')
+        fxLayer.add(self.coreGlow)
+        self.coreGlow.setRadialGradient({
+            {0.0, '#fef08acc'},
+            {0.45, '#f9731688'},
+            {1.0, '#ef444400'},
+        }).setBlend('add').setX(self.x).setY(self.y)
+
+        for i = 0, 3 do
+            let t = px.DotMap(DOTS_LOGRAM)
+            self.grp.add(t)
+            t.setScale(2.3).setX(self.turretOffX[i]).setY(self.turretOffY[i])
+                .setDome(1.3).setSpecular(1.5, 48)
+            self.turrets:push(t)
+            self.turretAlive:push(true)
+        end
+    end
+
+    func step(dt)
+        self.age += dt
+        if self.y < 170 then
+            self.y += 65 * dt
+        else
+            self.x += self.vx * dt
+            if self.x < 125 then self.vx = math.abs(self.vx) end
+            if self.x > WIDTH - 125 then self.vx = -math.abs(self.vx) end
+        end
+        self.grp.setX(self.x).setY(self.y)
+        self.shd.setX(self.x + 26).setY(self.y + 34)
+        self.coreGlow.setX(self.x).setY(self.y)
+
+        let wave = math.sin(self.age * 460)
+        let pulse = 3.4 + wave * 0.45
+        self.core.setScale(pulse)
+        self.coreGlow.setScale(0.92 + wave * 0.22).setAlpha(0.75 + wave * 0.2)
+
+        -- 원자로 실시간 적열 점광원 동기화
+        bossLight.setX(self.x).setY(self.y).setIntensity(1.65 + wave * 0.55)
+
+        if self.y >= 120 then
+            self.fireTimer -= dt
+            if self.fireTimer <= 0 then
+                for i = 0, 3 do
+                    if self.turretAlive[i] then
+                        fireAimedBullet(self.x + self.turretOffX[i], self.y + self.turretOffY[i], 175 + area * 12)
+                    end
+                end
+                self.fireTimer = math.max(0.75, 1.45 - area * 0.1)
+            end
+        end
+        return self.alive
+    end
+
+    func isUnderSight(sx, sy)
+        if not self.alive then return false end
+        if dist2(sx, sy, self.x, self.y) <= 32 * 32 then return true end
+        for i = 0, 3 do
+            if self.turretAlive[i] then
+                if dist2(sx, sy, self.x + self.turretOffX[i], self.y + self.turretOffY[i]) <= 24 * 24 then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    func checkBombHit(bx, by)
+        if not self.alive then return false end
+        if dist2(bx, by, self.x, self.y) <= 34 * 34 then
+            addScore(4000)
+            spawnBurst(self.x, self.y, 72, '#ffffff', '#ef4444')
+            for i = 0, 3 do
+                spawnBurst(self.x + self.turretOffX[i], self.y + self.turretOffY[i], 40, '#fde047', '#f97316')
+            end
+            self.kill()
+            bossActive = false
+            bossObj = nil
+            area += 1
+            areaDist = 0
+            solSpawned = false
+            if not themeManual then
+                curThemeIdx = (area - 1) % len(AREA_THEMES)
+                applyVisualState()
+            end
+            areaText.setText('AREA {area}')
+            bannerText.setText('AREA {area} - {AREA_THEMES[curThemeIdx].name}')
+            bannerText.setAlpha(1)
+            areaBannerTimer = 2.4
+            return true
+        end
+        for i = 0, 3 do
+            if self.turretAlive[i] then
+                let tx = self.x + self.turretOffX[i]
+                let ty = self.y + self.turretOffY[i]
+                if dist2(bx, by, tx, ty) <= 26 * 26 then
+                    self.turretAlive[i] = false
+                    self.turrets[i].setTint('#3a2e2e').setAlpha(0.45)
+                    self.body.flash('#ffffff', 0.08, 1)
+                    addScore(1000)
+                    spawnBurst(tx, ty, 32, '#f97316', '#fde047')
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.grp.remove()
+        self.shd.remove()
+        self.coreGlow.remove()
+        bossLight.setIntensity(0)
+    end
+end
+
+-- ---------------------------------------------------------------- HUD 및 씬 관리
+
+func refreshLives()
+    for ic in lifeIcons do
+        ic.remove()
+    end
+    lifeIcons = {}
+    let show = math.max(0, lives - 1)
+    for i = 0, show - 1 do
+        let ic = px.DotMap(DOTS_SOLVALOU)
+        hudLayer.add(ic)
+        ic.setScale(1.3).setX(26 + i * 28).setY(HEIGHT - 22)
+            .setTintGradient('#ffffff', '#bae6fd', 90)
+        lifeIcons:push(ic)
+    end
+end
+
+func clearEntities()
+    for c in craters do c.kill() end
+    for g in groundEnemies do g.kill() end
+    for a in airEnemies do a.kill() end
+    for z in zappers do z.kill() end
+    for b in bombs do b.kill() end
+    for eb in enemyBullets do eb.kill() end
+    for fx in bursts do fx.kill() end
+    if bossObj ~= nil then
+        bossObj.kill()
+        bossObj = nil
+    end
+    craters = {}
+    groundEnemies = {}
+    airEnemies = {}
+    zappers = {}
+    bombs = {}
+    enemyBullets = {}
+    bursts = {}
+    bossActive = false
+    bossLight.setIntensity(0)
+end
+
+func syncPlayerVisuals(px0, py0, alphaVal, bankX)
+    player.setX(px0).setY(py0).setScaleX(2.6 - math.abs(bankX) * 0.28).setScaleY(2.6)
+    playerShadow.setX(px0 + SHADOW_OX + bankX * 3).setY(py0 + SHADOW_OY)
+    playerLight.setX(px0).setY(py0 - 6)
+
+    let flick = 0.85 + math.sin(px.time() * 1600) * 0.22
+    thrusterL.setX(px0 - 5).setY(py0 + 23).setScaleX(0.65).setScaleY(1.35 * flick).setAlpha(alphaVal * 0.9)
+    thrusterR.setX(px0 + 5).setY(py0 + 23).setScaleX(0.65).setScaleY(1.35 * flick).setAlpha(alphaVal * 0.9)
+    thrusterAura.setX(px0).setY(py0 + 24).setScale(0.95 + flick * 0.18).setAlpha(alphaVal * 0.55)
+end
+
+func startGame()
+    clearEntities()
+    score = 0
+    lives = 3
+    area = 1
+    scrollDist = 0
+    areaDist = 0
+    zapCooldown = 0
+    bombCooldown = 0
+    invulnTimer = 2.0
+    respawnTimer = 0
+    airSpawnTimer = 1.0
+    groundSpawnDist = 140
+    solSpawned = false
+    zapFlashTimer = 0
+    mode = 'play'
+
+    if not themeManual then
+        curThemeIdx = 0
+        applyVisualState()
+    end
+
+    player.setAlpha(1).setTint(nil)
+    playerShadow.setAlpha(0.38)
+    syncPlayerVisuals(WIDTH / 2, HEIGHT - 96, 1, 0)
+    sightNorm.setAlpha(0.92)
+    sightLock.setAlpha(0)
+    sightRing.setAlpha(0)
+
+    if titleGroup ~= nil then titleGroup.setAlpha(0) end
+    if overGroup ~= nil then overGroup.setAlpha(0) end
+
+    scoreText.setText('1UP 0')
+    highText.setText('HIGH {highScore}')
+    areaText.setText('AREA 1')
+    bannerText.setText('AREA 1 - SOLVALOU LAUNCH!')
+    bannerText.setAlpha(1)
+    areaBannerTimer = 2.0
+    refreshLives()
+end
+
+func triggerPlayerHit()
+    if invulnTimer > 0 or respawnTimer > 0 then return end
+    spawnBurst(player.getX(), player.getY(), 40, '#ffffff', '#ef4444')
+    lives -= 1
+    refreshLives()
+    player.setAlpha(0).setTint(nil)
+    playerShadow.setAlpha(0)
+    thrusterL.setAlpha(0)
+    thrusterR.setAlpha(0)
+    thrusterAura.setAlpha(0)
+    playerLight.setIntensity(0)
+    sightNorm.setAlpha(0)
+    sightLock.setAlpha(0)
+    sightRing.setAlpha(0)
+    if lives <= 0 then
+        mode = 'over'
+        if overGroup ~= nil then overGroup.setAlpha(1) end
+    else
+        respawnTimer = 1.2
+    end
+end
+
+-- ---------------------------------------------------------------- 적 스폰 로직
+
+func spawnGroundWave()
+    let roll = math.random(1, 100)
+    let x = math.random(54, WIDTH - 54)
+    if not solSpawned and areaDist > 900 and areaDist < 1500 then
+        solSpawned = true
+        groundEnemies:push(GroundEnemy('sol', WIDTH / 2, -24))
+    end
+
+    if roll <= 35 then
+        groundEnemies:push(GroundEnemy('barra', clamp(x - 24, 42, WIDTH - 42), -24))
+        groundEnemies:push(GroundEnemy('barra', clamp(x + 24, 42, WIDTH - 42), -44))
+    elseif roll <= 60 then
+        groundEnemies:push(GroundEnemy('zolbak', x, -24))
+    elseif roll <= 85 then
+        groundEnemies:push(GroundEnemy('logram', x, -24))
+    else
+        groundEnemies:push(GroundEnemy('derota', x, -28))
+    end
+end
+
+func spawnAirWave()
+    let roll = math.random(1, 100)
+    if roll <= 40 then
+        let baseX = math.random(60, WIDTH - 60)
+        for i = 0, 2 do
+            airEnemies:push(AirEnemy('toroid', clamp(baseX + (i - 1) * 28, 30, WIDTH - 30), -20 - i * 32))
+        end
+    elseif roll <= 68 then
+        airEnemies:push(AirEnemy('torkan', math.random(60, 200), -24))
+        airEnemies:push(AirEnemy('torkan', math.random(280, WIDTH - 60), -44))
+    elseif roll <= 88 then
+        airEnemies:push(AirEnemy('zoshi', math.random(50, WIDTH - 50), -20))
+    else
+        airEnemies:push(AirEnemy('bacura', math.random(60, WIDTH - 60), -20))
+    end
+end
+
+-- ---------------------------------------------------------------- 비주얼 단축키 처리
+
+func handleVisualHotkeys()
+    if px.keyPressed('t') then
+        themeManual = true
+        curThemeIdx = (curThemeIdx + 1) % len(AREA_THEMES)
+        applyVisualState()
+        bannerText.setText('LIGHTING : {AREA_THEMES[curThemeIdx].name}')
+        bannerText.setAlpha(1)
+        areaBannerTimer = 1.6
+    end
+    let nextDbg = -1
+    if px.keyPressed('1') then nextDbg = 0 end
+    if px.keyPressed('2') then nextDbg = 1 end
+    if px.keyPressed('3') then nextDbg = 2 end
+    if px.keyPressed('4') then nextDbg = 3 end
+    if nextDbg >= 0 and nextDbg ~= curDebugIdx then
+        curDebugIdx = nextDbg
+        applyVisualState()
+        bannerText.setText('VIEW : {DEBUG_LABELS[curDebugIdx]}')
+        bannerText.setAlpha(1)
+        areaBannerTimer = 1.4
+    end
+end
+
+-- ---------------------------------------------------------------- 메인 업데이트
+
+func update(dt)
+    handleVisualHotkeys()
+
+    let scrollDy = SCROLL_SPEED * dt
+
+    for band in terrainTiles do
+        band.step(scrollDy)
+    end
+
+    let nextBursts = {}
+    for fx in bursts do
+        if fx.step() then nextBursts:push(fx) end
+    end
+    bursts = nextBursts
+
+    if areaBannerTimer > 0 then
+        areaBannerTimer -= dt
+        if areaBannerTimer <= 0 then
+            bannerText.setAlpha(0)
+        end
+    end
+
+    if mode == 'title' then
+        let t = px.time()
+        let px0 = WIDTH / 2 + math.sin(t * 105) * 60
+        let py0 = HEIGHT - 120 + math.cos(t * 145) * 10
+        let bank = math.cos(t * 105) * 0.7
+        syncPlayerVisuals(px0, py0, 1, bank)
+        sightNorm.setX(px0).setY(py0 - SIGHT_OFFSET)
+        if px.pressed('a') or px.pressed('start') then
+            startGame()
+        end
+        return
+    end
+
+    if mode == 'over' then
+        let nextC = {}
+        for c in craters do
+            if c.step(scrollDy) then nextC:push(c) end
+        end
+        craters = nextC
+        if px.pressed('a') or px.pressed('start') then
+            startGame()
+        end
+        return
+    end
+
+    -- 1. 진행 거리 및 스폰
+    scrollDist += scrollDy
+    if not bossActive then
+        areaDist += scrollDy
+        if areaDist >= AREA_BOSS_DIST then
+            bossActive = true
+            bossObj = AndorGenesis()
+            bannerText.setText('WARNING! ANDOR GENESIS')
+            bannerText.setAlpha(1)
+            areaBannerTimer = 2.2
+        else
+            groundSpawnDist -= scrollDy
+            if groundSpawnDist <= 0 then
+                spawnGroundWave()
+                groundSpawnDist = math.max(115, 195 - area * 12) + math.random(0, 60)
+            end
+        end
+    end
+
+    airSpawnTimer -= dt
+    if airSpawnTimer <= 0 then
+        spawnAirWave()
+        airSpawnTimer = math.max(0.75, 1.55 - area * 0.1) + math.random(0, 6) * 0.1
+    end
+
+    -- 2. 플레이어 리스폰 / 이동 / 무기 발사
+    if respawnTimer > 0 then
+        respawnTimer -= dt
+        if respawnTimer <= 0 then
+            player.setAlpha(1)
+            playerShadow.setAlpha(0.38)
+            syncPlayerVisuals(WIDTH / 2, HEIGHT - 96, 1, 0)
+            invulnTimer = 2.4
+        end
+    else
+        let mx = 0
+        let my = 0
+        if px.down('left') then mx -= 1 end
+        if px.down('right') then mx += 1 end
+        if px.down('up') then my -= 1 end
+        if px.down('down') then my += 1 end
+        let bankX = mx
+        if mx ~= 0 and my ~= 0 then
+            mx *= 0.7071
+            my *= 0.7071
+        end
+        let nx = clamp(player.getX() + mx * PLAYER_SPEED * dt, 26, WIDTH - 26)
+        let ny = clamp(player.getY() + my * PLAYER_SPEED * dt, 150, HEIGHT - 34)
+
+        let vis = 1
+        if invulnTimer > 0 then
+            invulnTimer -= dt
+            vis = if px.frame() % 6 < 3 then 0.4 else 1
+            player.setAlpha(vis).setTint(if vis < 1 then '#9be4ff' else nil)
+            playerShadow.setAlpha(vis * 0.38)
+            if invulnTimer <= 0 then
+                vis = 1
+                player.setAlpha(1).setTint(nil)
+                playerShadow.setAlpha(0.38)
+            end
+        end
+
+        syncPlayerVisuals(nx, ny, vis, bankX)
+
+        -- 발사 시 솔발로우 전면 라이트 펄스
+        let basePInt = AREA_THEMES[curThemeIdx].playerInt
+        if zapFlashTimer > 0 then
+            zapFlashTimer -= dt
+            playerLight.setIntensity(basePInt + 1.1 * (zapFlashTimer / 0.10))
+        else
+            playerLight.setIntensity(basePInt)
+        end
+
+        let sx = nx
+        let sy = ny - SIGHT_OFFSET
+        sightLocked = false
+        for g in groundEnemies do
+            if g.alive and dist2(sx, sy, g.x, g.y) <= (g.radius + 16) * (g.radius + 16) then
+                sightLocked = true
+                break
+            end
+        end
+        if not sightLocked and bossActive and bossObj ~= nil then
+            if bossObj.isUnderSight(sx, sy) then
+                sightLocked = true
+            end
+        end
+
+        sightNorm.setX(sx).setY(sy)
+        sightLock.setX(sx).setY(sy)
+        sightRing.setX(sx).setY(sy)
+        if sightLocked then
+            sightNorm.setAlpha(0)
+            let pulse = 2.6 + math.sin(px.time() * 1200) * 0.35
+            sightLock.setAlpha(1).setScale(pulse)
+            sightRing.setAlpha(0.75).setScale(0.9 + math.sin(px.time() * 1200) * 0.18)
+        else
+            sightNorm.setAlpha(0.90)
+            sightLock.setAlpha(0)
+            sightRing.setAlpha(0)
+        end
+
+        if zapCooldown > 0 then zapCooldown -= dt end
+        if px.down('a') and zapCooldown <= 0 and len(zappers) < 5 then
+            zappers:push(ZapperShot(nx, ny - 26))
+            zapCooldown = 0.13
+            zapFlashTimer = 0.10
+        end
+
+        if bombCooldown > 0 then bombCooldown -= dt end
+        if px.pressed('b') and bombCooldown <= 0 and len(bombs) < 2 then
+            bombs:push(BlasterBomb(nx, ny - 10, sx, sy))
+            bombCooldown = 0.22
+        end
+    end
+
+    -- 3. 분화구 / 지상 적 / 보스 갱신
+    let nextCraters = {}
+    for c in craters do
+        if c.step(scrollDy) then nextCraters:push(c) end
+    end
+    craters = nextCraters
+
+    let nextGround = {}
+    for g in groundEnemies do
+        if g.alive and g.step(dt, scrollDy) then nextGround:push(g) end
+    end
+    groundEnemies = nextGround
+
+    if bossActive and bossObj ~= nil then
+        bossObj.step(dt)
+    end
+
+    -- 4. 공중 적 갱신
+    let nextAir = {}
+    for a in airEnemies do
+        if a.alive and a.step(dt) then nextAir:push(a) end
+    end
+    airEnemies = nextAir
+
+    -- 5. 대공 재퍼 갱신 및 공중 적 충돌 판정
+    let nextZaps = {}
+    for z in zappers do
+        if z.step(dt) then
+            let hit = false
+            for a in airEnemies do
+                if a.alive and dist2(z.x, z.y, a.x, a.y) <= (a.radius + 12) * (a.radius + 12) then
+                    a.hitByZapper()
+                    z.kill()
+                    hit = true
+                    break
+                end
+            end
+            if not hit then nextZaps:push(z) end
+        end
+    end
+    zappers = nextZaps
+
+    -- 6. 대지 블래스터 폭탄 갱신
+    let nextBombs = {}
+    for b in bombs do
+        if b.step(dt) then nextBombs:push(b) end
+    end
+    bombs = nextBombs
+
+    -- 7. 적 탄환 갱신 및 플레이어 피격 판정
+    let nextBullets = {}
+    for eb in enemyBullets do
+        if eb.step(dt) then
+            if respawnTimer <= 0 and invulnTimer <= 0 then
+                if dist2(eb.x, eb.y, player.getX(), player.getY()) <= 16 * 16 then
+                    eb.kill()
+                    triggerPlayerHit()
+                else
+                    nextBullets:push(eb)
+                end
+            else
+                nextBullets:push(eb)
+            end
+        end
+    end
+    enemyBullets = nextBullets
+
+    -- 8. 공중 적과 플레이어 충돌 판정
+    if respawnTimer <= 0 and invulnTimer <= 0 then
+        let px0 = player.getX()
+        let py0 = player.getY()
+        for a in airEnemies do
+            if a.alive and dist2(a.x, a.y, px0, py0) <= (a.radius + 12) * (a.radius + 12) then
+                if a.destructible then a.hitByZapper() end
+                triggerPlayerHit()
+                break
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 초기화
+
+func main()
+    initNormalMaps()
+
+    -- 조명 적용 월드 그룹 (지형·분화구·지상적·그림자·공중적·플레이어 + 광원 일괄 셰이딩)
+    worldGroup   = px.Group().setXY(0, 0).setLighting({ambient = AREA_THEMES[0].ambient})
+    terrainLayer = px.Group().setXY(0, 0)
+    craterLayer  = px.Group().setXY(0, 0)
+    groundLayer  = px.Group().setXY(0, 0)
+    shadowLayer  = px.Group().setXY(0, 0)
+    airLayer     = px.Group().setXY(0, 0)
+    playerLayer  = px.Group().setXY(0, 0)
+    worldGroup.add(terrainLayer, craterLayer, groundLayer, shadowLayer, airLayer, playerLayer)
+
+    -- 실시간 광원 (좌상단 태양 방향광 + 플레이어 전방 라이트 + 보스 원자로 라이트)
+    sunLight = px.DirLight(52, '#fff6dc', {
+        intensity = 1.28,
+        elevation = 50,
+        castShadow = true,
+        softness = 2.5,
+    })
+    playerLight = px.PointLight(145, '#8ce0ff', {
+        intensity = 0.65,
+        height = 30,
+        falloff = 'quad',
+    })
+    bossLight = px.PointLight(250, '#ff4824', {
+        intensity = 0,
+        height = 38,
+        falloff = 'quad',
+    })
+    worldGroup.add(sunLight, playerLight, bossLight)
+    playerLight.setXY(WIDTH / 2, HEIGHT - 120)
+    bossLight.setXY(WIDTH / 2, -130)
+
+    -- 비조명 상단 레이어 (가산 블룸 FX → 대기 원근 그라데이션 → HUD)
+    fxLayer   = px.Group().setXY(0, 0)
+    atmoLayer = px.Group().setXY(0, 0)
+    hudLayer  = px.Group().setXY(0, 0)
+
+    for i = 0, 8 do
+        terrainTiles:push(TerrainBand(i * 80 - 40, i))
+    end
+
+    -- 플레이어 지상 그림자 (고도감 표현)
+    playerShadow = px.DotMap(DOTS_SOL_SHD)
+    shadowLayer.add(playerShadow)
+    playerShadow.setScale(2.4).setAlpha(0.38).setX(WIDTH / 2 + SHADOW_OX).setY(HEIGHT - 120 + SHADOW_OY)
+
+    -- 플레이어 애프터버너 불꽃 & 글로우 (가산 합성)
+    thrusterAura = px.Circle(16, '#f97316')
+    fxLayer.add(thrusterAura)
+    thrusterAura.setRadialGradient('#fde04799', '#ef444400').setBlend('add')
+
+    thrusterL = px.Circle(5, '#fef08a')
+    fxLayer.add(thrusterL)
+    thrusterL.setRadialGradient({{0, '#ffffff'}, {0.45, '#fde047dd'}, {1, '#f9731600'}}).setBlend('add')
+
+    thrusterR = px.Circle(5, '#fef08a')
+    fxLayer.add(thrusterR)
+    thrusterR.setRadialGradient({{0, '#ffffff'}, {0.45, '#fde047dd'}, {1, '#f9731600'}}).setBlend('add')
+
+    -- 조준경 (가산 발광 + 록온 펄스 링)
+    sightRing = px.Circle(20, '#ef4444')
+    fxLayer.add(sightRing)
+    sightRing.setRadialGradient('#ff453a66', '#ff453a00').setBlend('add').setAlpha(0)
+
+    sightNorm = px.DotMap(DOTS_SIGHT_N)
+    fxLayer.add(sightNorm)
+    sightNorm.setScale(2.5).setBlend('add').setX(WIDTH / 2).setY(HEIGHT - 120 - SIGHT_OFFSET).setAlpha(0.90)
+
+    sightLock = px.DotMap(DOTS_SIGHT_L)
+    fxLayer.add(sightLock)
+    sightLock.setScale(2.7).setBlend('add').setX(WIDTH / 2).setY(HEIGHT - 120 - SIGHT_OFFSET).setAlpha(0)
+
+    -- 솔발로우 본체 (베벨 노멀맵 + 고광택 크롬 스페큘러)
+    player = px.DotMap(DOTS_SOLVALOU)
+    playerLayer.add(player)
+    player.setScale(2.6).setX(WIDTH / 2).setY(HEIGHT - 120)
+        .setNormalMap(NM_SOLVALOU)
+        .setSpecular(1.75, 48)
+        .setTintGradient('#ffffff', '#dce8f5', 135)
+
+    -- 대기 원근 그라데이션 (화면 상·하단 고도 안개)
+    atmoTop = px.Rect(WIDTH, 110, '#80ccff20')
+    atmoLayer.add(atmoTop)
+    atmoTop.setX(WIDTH / 2).setY(87)
+
+    atmoBot = px.Rect(WIDTH, 90, '#12382018')
+    atmoLayer.add(atmoBot)
+    atmoBot.setX(WIDTH / 2).setY(HEIGHT - 45)
+
+    applyVisualState()
+
+    -- 상단 HUD 바 (수직 메탈릭 그라데이션 + 하단 시안 발광 라인)
+    let hudBg = px.Rect(WIDTH, 34, '#0b1320')
+    hudLayer.add(hudBg)
+    hudBg.setX(WIDTH / 2).setY(17).setGradient('#070e1be6', '#10213acc', 90)
+
+    let hudTrim = px.Rect(WIDTH, 2, '#38bdf8')
+    hudLayer.add(hudTrim)
+    hudTrim.setX(WIDTH / 2).setY(34).setGradient({
+        {0.0, '#0284c733'},
+        {0.5, '#7dd3fcdd'},
+        {1.0, '#0284c733'},
+    }, 0)
+
+    scoreText = px.Text('1UP 0', '#ffffff')
+    hudLayer.add(scoreText)
+    scoreText.setScale(2).setX(82).setY(17).setGradient('#ffffff', '#cbd5e1', 90)
+
+    highText = px.Text('HIGH 10000', '#fde047')
+    hudLayer.add(highText)
+    highText.setScale(2).setX(WIDTH / 2).setY(17).setGradient('#fff9c4', '#f59e0b', 90)
+
+    areaText = px.Text('AREA 1', '#7dd3fc')
+    hudLayer.add(areaText)
+    areaText.setScale(2).setX(WIDTH - 64).setY(17).setGradient('#e0f2fe', '#38bdf8', 90)
+
+    bannerText = px.Text('', '#fef08a')
+    hudLayer.add(bannerText)
+    bannerText.setScale(2).setX(WIDTH / 2).setY(110).setGradient('#ffffff', '#f59e0b', 90).setAlpha(0)
+
+    -- 타이틀 오버레이 (둥근 패널 그라데이션 + 크롬-골드 로고 그라데이션)
+    titleGroup = px.Group()
+    hudLayer.add(titleGroup)
+    titleGroup.setX(WIDTH / 2).setY(HEIGHT / 2 - 36)
+
+    let tPanel = px.RoundRect(396, 232, '#0f172a')
+    titleGroup.add(tPanel)
+    tPanel.setCornerRadius(12)
+        .setGradient('#162440ec', '#070d1aef', 90)
+        .setLineColor('#7dd3fc').setLineWidth(2).setX(0).setY(0)
+
+    let tLogo = px.Text('XEVIOUS', '#e2e8f0')
+    titleGroup.add(tLogo)
+    tLogo.setScale(5).setX(0).setY(-68)
+        .setGradient({
+            {0.00, '#ffffff'},
+            {0.42, '#bae6fd'},
+            {0.58, '#fde047'},
+            {1.00, '#f59e0b'},
+        }, 90)
+
+    let tSub = px.Text('SOLVALOU INTERCEPTOR', '#7dd3fc')
+    titleGroup.add(tSub)
+    tSub.setScale(2).setX(0).setY(-24).setGradient('#e0f2fe', '#38bdf8', 90)
+
+    let tLine = px.Rect(310, 2, '#38bdf8')
+    titleGroup.add(tLine)
+    tLine.setX(0).setY(-4).setGradient({
+        {0.0, '#38bdf800'},
+        {0.5, '#7dd3fccc'},
+        {1.0, '#38bdf800'},
+    }, 0)
+
+    let tCtrl1 = px.Text('ARROWS / WASD : MOVE', '#cbd5e1')
+    titleGroup.add(tCtrl1)
+    tCtrl1.setScale(2).setX(0).setY(18)
+
+    let tCtrl2 = px.Text('Z : ZAPPER (AIR)   X : BLASTER (GROUND)', '#cbd5e1')
+    titleGroup.add(tCtrl2)
+    tCtrl2.setScale(1.5).setX(0).setY(42)
+
+    let tCtrl3 = px.Text('T : TIME OF DAY    1-4 : RENDER VIEW', '#94a3b8')
+    titleGroup.add(tCtrl3)
+    tCtrl3.setScale(1.5).setX(0).setY(62)
+
+    let tStart = px.Text('PRESS Z OR ENTER TO START', '#fde047')
+    titleGroup.add(tStart)
+    tStart.setScale(2).setX(0).setY(90).setGradient('#fff9c4', '#fb923c', 90)
+
+    -- 게임 오버 오버레이
+    overGroup = px.Group()
+    hudLayer.add(overGroup)
+    overGroup.setX(WIDTH / 2).setY(HEIGHT / 2 - 20).setAlpha(0)
+
+    let oPanel = px.RoundRect(336, 138, '#0f172a')
+    overGroup.add(oPanel)
+    oPanel.setCornerRadius(12)
+        .setGradient('#2b111aec', '#0b0812f0', 90)
+        .setLineColor('#ef4444').setLineWidth(2).setX(0).setY(0)
+
+    let oTitle = px.Text('GAME OVER', '#ef4444')
+    overGroup.add(oTitle)
+    oTitle.setScale(4).setX(0).setY(-24).setGradient('#fca5a5', '#dc2626', 90)
+
+    let oSub = px.Text('PRESS Z OR ENTER TO RETRY', '#fde047')
+    overGroup.add(oSub)
+    oSub.setScale(2).setX(0).setY(30).setGradient('#fff9c4', '#f59e0b', 90)
+
+    px.run(update)
+end

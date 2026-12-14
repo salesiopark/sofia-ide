@@ -1,0 +1,1250 @@
+{
+ "version": 1,
+ "name": "aria",
+ "fps": 60,
+ "parts": [
+  {
+   "id": "root",
+   "type": "group",
+   "parent": null,
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "cape_back",
+   "type": "shape",
+   "parent": "root",
+   "x": 0,
+   "y": -18,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.2
+   ],
+   "file": "cape.shape.json",
+   "points": [
+    [
+     -22,
+     -20
+    ],
+    [
+     22,
+     -20
+    ],
+    [
+     34,
+     18
+    ],
+    [
+     -34,
+     18
+    ]
+   ],
+   "color": "#4a1b2f"
+  },
+  {
+   "id": "hair_back",
+   "type": "image",
+   "parent": "root",
+   "x": 0,
+   "y": -56,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.18
+   ],
+   "file": "hair_back.png"
+  },
+  {
+   "id": "body_piv",
+   "type": "group",
+   "parent": "root",
+   "x": 0,
+   "y": -22,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "torso",
+   "type": "image",
+   "parent": "body_piv",
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "torso.png"
+  },
+  {
+   "id": "head_piv",
+   "type": "group",
+   "parent": "body_piv",
+   "x": 0,
+   "y": -20,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "face",
+   "type": "image",
+   "parent": "head_piv",
+   "x": 0,
+   "y": -10,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.72
+   ],
+   "file": "face.png"
+  },
+  {
+   "id": "eyes",
+   "type": "sprite",
+   "parent": "head_piv",
+   "x": 0,
+   "y": -18,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "eyes.png",
+   "fw": 36,
+   "fh": 14,
+   "n": 4,
+   "cols": 4,
+   "anims": [
+    {
+     "name": "open",
+     "frames": [
+      0,
+      0
+     ],
+     "time": 1,
+     "loops": 0
+    },
+    {
+     "name": "blink",
+     "frames": [
+      1,
+      2,
+      2,
+      1,
+      0
+     ],
+     "time": 0.22,
+     "loops": 1
+    },
+    {
+     "name": "smile",
+     "frames": [
+      3,
+      3
+     ],
+     "time": 1,
+     "loops": 0
+    }
+   ],
+   "seq": "open"
+  },
+  {
+   "id": "brows",
+   "type": "image",
+   "parent": "head_piv",
+   "x": 0,
+   "y": -26,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "brows.png"
+  },
+  {
+   "id": "mouth",
+   "type": "sprite",
+   "parent": "head_piv",
+   "x": 0,
+   "y": -7,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "mouth.png",
+   "fw": 16,
+   "fh": 10,
+   "n": 5,
+   "cols": 5,
+   "anims": [
+    {
+     "name": "closed",
+     "frames": [
+      0,
+      0
+     ],
+     "time": 1,
+     "loops": 0
+    },
+    {
+     "name": "talka",
+     "frames": [
+      1,
+      2,
+      1,
+      3,
+      2,
+      0,
+      1,
+      2,
+      3,
+      1
+     ],
+     "time": 0.72,
+     "loops": 0
+    },
+    {
+     "name": "talksoft",
+     "frames": [
+      1,
+      0,
+      3,
+      1,
+      2,
+      1,
+      0
+     ],
+     "time": 0.56,
+     "loops": 0
+    },
+    {
+     "name": "smile",
+     "frames": [
+      4,
+      4
+     ],
+     "time": 1,
+     "loops": 0
+    }
+   ],
+   "seq": "closed"
+  },
+  {
+   "id": "hair_l",
+   "type": "image",
+   "parent": "head_piv",
+   "x": -20,
+   "y": -27,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.55,
+    0.12
+   ],
+   "file": "hair_l.png"
+  },
+  {
+   "id": "hair_r",
+   "type": "image",
+   "parent": "head_piv",
+   "x": 20,
+   "y": -27,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.45,
+    0.12
+   ],
+   "file": "hair_r.png"
+  },
+  {
+   "id": "hair_front",
+   "type": "image",
+   "parent": "head_piv",
+   "x": 0,
+   "y": -36,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.18
+   ],
+   "file": "hair_front.png"
+  },
+  {
+   "id": "ahoge",
+   "type": "image",
+   "parent": "head_piv",
+   "x": 1,
+   "y": -39,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.45,
+    0.88
+   ],
+   "file": "ahoge.png"
+  },
+  {
+   "id": "scarf",
+   "type": "image",
+   "parent": "body_piv",
+   "x": 0,
+   "y": -15,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.45
+   ],
+   "file": "scarf.png"
+  },
+  {
+   "id": "brooch",
+   "type": "sprite",
+   "parent": "body_piv",
+   "x": 0,
+   "y": -11,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "brooch.png",
+   "fw": 12,
+   "fh": 12,
+   "n": 4,
+   "cols": 4,
+   "anims": [
+    {
+     "name": "calm",
+     "frames": [
+      0,
+      1,
+      2,
+      1
+     ],
+     "time": 1,
+     "loops": 0
+    },
+    {
+     "name": "glow",
+     "frames": [
+      1,
+      2,
+      3,
+      2
+     ],
+     "time": 0.4,
+     "loops": 0
+    }
+   ],
+   "seq": "calm"
+  }
+ ],
+ "clips": [
+  {
+   "name": "idle",
+   "length": 180,
+   "loop": true,
+   "markers": [
+    {
+     "f": 120,
+     "name": "blink"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "body_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -22,
+       "ease": "inout"
+      },
+      {
+       "f": 90,
+       "v": -23.5,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "body_piv",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 90,
+       "v": 1.018,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "head_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -20.1,
+       "ease": "inout"
+      },
+      {
+       "f": 10,
+       "v": -20,
+       "ease": "inout"
+      },
+      {
+       "f": 100,
+       "v": -21,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "head_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -1.2,
+       "ease": "inout"
+      },
+      {
+       "f": 90,
+       "v": 1.4,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "hair_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.8,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": 1.2,
+       "ease": "inout"
+      },
+      {
+       "f": 106,
+       "v": -1.4,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "hair_back",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -56,
+       "ease": "inout"
+      },
+      {
+       "f": 96,
+       "v": -57.5,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "hair_l",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1.4,
+       "ease": "inout"
+      },
+      {
+       "f": 98,
+       "v": -1.8,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "hair_r",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -1.4,
+       "ease": "inout"
+      },
+      {
+       "f": 98,
+       "v": 1.8,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "ahoge",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -3.5,
+       "ease": "inout"
+      },
+      {
+       "f": 98,
+       "v": 4.5,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "eyes",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "open"
+      },
+      {
+       "f": 118,
+       "v": "blink"
+      }
+     ]
+    },
+    {
+     "part": "brows",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -26,
+       "ease": "linear"
+      },
+      {
+       "f": 118,
+       "v": -26,
+       "ease": "out"
+      },
+      {
+       "f": 122,
+       "v": -24.8,
+       "ease": "inout"
+      },
+      {
+       "f": 132,
+       "v": -26
+      }
+     ]
+    },
+    {
+     "part": "mouth",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "closed"
+      }
+     ]
+    },
+    {
+     "part": "brooch",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "calm"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "blink",
+   "length": 16,
+   "loop": false,
+   "markers": [
+    {
+     "f": 4,
+     "name": "eye_close"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "eyes",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "blink"
+      }
+     ]
+    },
+    {
+     "part": "mouth",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "closed"
+      }
+     ]
+    },
+    {
+     "part": "brooch",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "calm"
+      }
+     ]
+    },
+    {
+     "part": "brows",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -26,
+       "ease": "out"
+      },
+      {
+       "f": 4,
+       "v": -24.4,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": -26
+      }
+     ]
+    },
+    {
+     "part": "head_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -20,
+       "ease": "out"
+      },
+      {
+       "f": 5,
+       "v": -19.2,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": -20
+      }
+     ]
+    },
+    {
+     "part": "ahoge",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "out"
+      },
+      {
+       "f": 6,
+       "v": 6,
+       "ease": "inout"
+      },
+      {
+       "f": 16,
+       "v": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "talk",
+   "length": 108,
+   "loop": true,
+   "markers": [
+    {
+     "f": 6,
+     "name": "syl"
+    },
+    {
+     "f": 16,
+     "name": "syl"
+    },
+    {
+     "f": 26,
+     "name": "syl"
+    },
+    {
+     "f": 36,
+     "name": "syl"
+    },
+    {
+     "f": 62,
+     "name": "syl"
+    },
+    {
+     "f": 74,
+     "name": "syl"
+    },
+    {
+     "f": 78,
+     "name": "blink"
+    },
+    {
+     "f": 86,
+     "name": "syl"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "body_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -22,
+       "ease": "inout"
+      },
+      {
+       "f": 28,
+       "v": -23.5,
+       "ease": "inout"
+      },
+      {
+       "f": 54,
+       "v": -22,
+       "ease": "inout"
+      },
+      {
+       "f": 82,
+       "v": -23.2,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "body_piv",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 28,
+       "v": 1.022,
+       "ease": "inout"
+      },
+      {
+       "f": 54,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 82,
+       "v": 1.018,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "head_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -2.5,
+       "ease": "inout"
+      },
+      {
+       "f": 24,
+       "v": 2.8,
+       "ease": "inout"
+      },
+      {
+       "f": 54,
+       "v": -1.8,
+       "ease": "inout"
+      },
+      {
+       "f": 80,
+       "v": 2.4,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "head_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -20,
+       "ease": "out"
+      },
+      {
+       "f": 16,
+       "v": -21.5,
+       "ease": "inout"
+      },
+      {
+       "f": 34,
+       "v": -19.5,
+       "ease": "inout"
+      },
+      {
+       "f": 64,
+       "v": -21.2,
+       "ease": "inout"
+      },
+      {
+       "f": 88,
+       "v": -19.8,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "brows",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -26,
+       "ease": "out"
+      },
+      {
+       "f": 16,
+       "v": -27.4,
+       "ease": "inout"
+      },
+      {
+       "f": 44,
+       "v": -26,
+       "ease": "out"
+      },
+      {
+       "f": 64,
+       "v": -27.2,
+       "ease": "inout"
+      },
+      {
+       "f": 82,
+       "v": -25,
+       "ease": "inout"
+      },
+      {
+       "f": 94,
+       "v": -26
+      }
+     ]
+    },
+    {
+     "part": "hair_l",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 2.5,
+       "ease": "inout"
+      },
+      {
+       "f": 28,
+       "v": -3.2,
+       "ease": "inout"
+      },
+      {
+       "f": 58,
+       "v": 2.2,
+       "ease": "inout"
+      },
+      {
+       "f": 86,
+       "v": -2.8,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "hair_r",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -2.5,
+       "ease": "inout"
+      },
+      {
+       "f": 28,
+       "v": 3.2,
+       "ease": "inout"
+      },
+      {
+       "f": 58,
+       "v": -2.2,
+       "ease": "inout"
+      },
+      {
+       "f": 86,
+       "v": 2.8,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "hair_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1.8,
+       "ease": "inout"
+      },
+      {
+       "f": 30,
+       "v": -2.2,
+       "ease": "inout"
+      },
+      {
+       "f": 60,
+       "v": 1.6,
+       "ease": "inout"
+      },
+      {
+       "f": 88,
+       "v": -1.8,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "ahoge",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -5,
+       "ease": "inout"
+      },
+      {
+       "f": 20,
+       "v": 9,
+       "ease": "inout"
+      },
+      {
+       "f": 46,
+       "v": -4,
+       "ease": "inout"
+      },
+      {
+       "f": 70,
+       "v": 8,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "mouth",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "talka"
+      },
+      {
+       "f": 46,
+       "v": "closed"
+      },
+      {
+       "f": 58,
+       "v": "talksoft"
+      },
+      {
+       "f": 98,
+       "v": "closed"
+      }
+     ]
+    },
+    {
+     "part": "eyes",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "open"
+      },
+      {
+       "f": 76,
+       "v": "blink"
+      }
+     ]
+    },
+    {
+     "part": "brooch",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "glow"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "happy",
+   "length": 72,
+   "loop": true,
+   "markers": [
+    {
+     "f": 18,
+     "name": "sparkle"
+    },
+    {
+     "f": 54,
+     "name": "sparkle"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "body_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -22,
+       "ease": "out"
+      },
+      {
+       "f": 18,
+       "v": -24.5,
+       "ease": "in"
+      },
+      {
+       "f": 36,
+       "v": -22,
+       "ease": "out"
+      },
+      {
+       "f": 54,
+       "v": -24.5,
+       "ease": "in"
+      }
+     ]
+    },
+    {
+     "part": "head_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -4.5,
+       "ease": "inout"
+      },
+      {
+       "f": 36,
+       "v": 4.5,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "hair_l",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 5.5,
+       "ease": "inout"
+      },
+      {
+       "f": 36,
+       "v": -5.5,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "hair_r",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -5.5,
+       "ease": "inout"
+      },
+      {
+       "f": 36,
+       "v": 5.5,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "hair_back",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 3,
+       "ease": "inout"
+      },
+      {
+       "f": 36,
+       "v": -3,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "ahoge",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": -10,
+       "ease": "inout"
+      },
+      {
+       "f": 18,
+       "v": 12,
+       "ease": "inout"
+      },
+      {
+       "f": 36,
+       "v": -10,
+       "ease": "inout"
+      },
+      {
+       "f": 54,
+       "v": 12,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "brows",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -27.2,
+       "ease": "inout"
+      },
+      {
+       "f": 36,
+       "v": -26.4,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "eyes",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "smile"
+      }
+     ]
+    },
+    {
+     "part": "mouth",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "smile"
+      }
+     ]
+    },
+    {
+     "part": "brooch",
+     "prop": "seq",
+     "keys": [
+      {
+       "f": 0,
+       "v": "glow"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

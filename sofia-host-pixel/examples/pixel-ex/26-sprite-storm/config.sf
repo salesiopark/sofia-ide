@@ -1,0 +1,7 @@
+-- 26-sprite-storm: 10,000개 이상 Sprite 애니메이션 동시 생성 쇼케이스 설정 (640x480)
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 480
+const TITLE = '26 SPRITE STORM (10,000+ Animated Sprites)'
+const FPS = 60
+const BACKGROUND = '#050716'

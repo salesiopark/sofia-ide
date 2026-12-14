@@ -1,0 +1,450 @@
+-- 23-shape-storm: 새로 추가된 px.Shape 계열 도형 8종을 10배 극한 밀도(수천~수만 개)로 생성하는 640x480 쇼케이스
+-- 핵심 최적화:
+--   * 모든 생성 도형을 stormGroup(px.Group)에 넣어:
+--     - 이동·회전·포물선 바운스·소멸을 전부 C 엔진의 d* / shift() / removeAfter()로 처리 (Sofia 프레임 루프 0!)
+--     - stormGroup.getNumChildren()으로 O(1) 실시간 개수 집계
+--     - stormGroup.flash('#ffffff', 0.1, 2) 단 한 줄로 수천 개 도형 전체 일제 번쩍임!
+-- 조작:
+--   좌·우 또는 1~4   : 생성 패턴 전환 (1:분수 / 2:나선 은하 / 3:도형 폭우 / 4:도형 폭죽)
+--   위·아래          : 생성 배율 조절 (1x / 2x / 4x / 8x — 기본 2x에서 5,000+ 도형 동시 생존!)
+--   Z 또는 왼쪽 클릭 : 커서 위치에서 320개 도형 대폭발!
+--   X 또는 오른쪽 클릭: 화면의 모든 도형(수천 개) 일제 흰색 flash()!
+--   C                : 도형 흰색 외곽선(setLineColor) 켜기/끄기
+--   ` (백틱)         : 상태 오버레이로 실시간 Shape 개수·메모리·FPS 확인, Esc 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- ---------------------------------------------------------------- 팔레트 & 효과음
+
+let PAL = {
+    '#38bdf8', -- cyan
+    '#f472b6', -- pink
+    '#fde047', -- gold
+    '#4ade80', -- mint
+    '#c084fc', -- violet
+    '#fb923c', -- orange
+    '#fb7185', -- coral
+    '#2dd4bf', -- teal
+}
+
+let sfxPop = px.Sound('pop.wav').setVolume(0.45)
+let sfxFlash = px.Sound('flash.wav').setVolume(0.45)
+
+-- ---------------------------------------------------------------- 사용자 정의 px.Shape 하위 클래스 3종
+
+class Gem(px.Shape)
+    func init(r, color)
+        super.init({
+            {0, -r},
+            {r * 0.72, -r * 0.32},
+            {r * 0.72, r * 0.32},
+            {0, r},
+            {-r * 0.72, r * 0.32},
+            {-r * 0.72, -r * 0.32},
+        }, color)
+    end
+end
+
+class Bolt(px.Shape)
+    func init(r, color)
+        super.init({
+            {r * 0.15, -r},
+            {-r * 0.55, r * 0.08},
+            {0, r * 0.08},
+            {-r * 0.22, r},
+            {r * 0.58, -r * 0.12},
+            {r * 0.05, -r * 0.12},
+        }, color)
+    end
+end
+
+class Crescent(px.Shape)
+    func init(r, color)
+        super.init({
+            {r * 0.45, -r},
+            {-r * 0.25, -r * 0.72},
+            {-r * 0.75, 0},
+            {-r * 0.25, r * 0.72},
+            {r * 0.45, r},
+            {-r * 0.02, r * 0.48},
+            {-r * 0.22, 0},
+            {-r * 0.02, -r * 0.48},
+        }, color)
+    end
+end
+
+-- ---------------------------------------------------------------- 상태 변수
+
+let MODES = {'FOUNTAIN', 'GALAXY', 'RAIN', 'FIREWORK'}
+let modeIdx = 0
+
+let RATES = {1, 2, 4, 8}
+let rateIdx = 1 -- 기본 2x (초당 ~2,400개 생성, 동시 ~5,000개 이상!)
+let useOutline = true
+
+let totalCreated = 0
+let galaxyAng = 0
+let fireworkCd = 0
+let burstCd = 0
+
+let stormGroup = nil
+let rockets = {}
+let bgMandala = {}
+
+-- UI ('ui' 층)
+let statTxt = nil
+let modePill = nil
+let modeTxt = nil
+let rateTxt = nil
+let outTxt = nil
+let compassArrow = nil
+
+-- ---------------------------------------------------------------- 랜덤 도형 팩토리 (8종 전부 생성, 10배 밀도용 컴팩트 크기)
+
+func makeRandomShape(kind, col, scaleMult)
+    let s = nil
+    if kind == 0 then
+        let r = math.max(3, math.floor(math.random(5, 9) * scaleMult))
+        s = px.Polygon(r, math.random(3, 8), col)
+    elseif kind == 1 then
+        let r = math.max(4, math.floor(math.random(5, 10) * scaleMult))
+        s = px.Star(r, col).setSpikes(math.random(4, 7)).setRatio(0.4 + math.random(0, 2) * 0.08)
+    elseif kind == 2 then
+        let r = math.max(4, math.floor(math.random(5, 9) * scaleMult))
+        s = px.Heart(r, col)
+    elseif kind == 3 then
+        let w = math.max(6, math.floor(math.random(9, 15) * scaleMult))
+        let h = math.max(5, math.floor(math.random(6, 10) * scaleMult))
+        s = px.RoundRect(w, h, col).setCornerRadius(math.random(2, 4))
+    elseif kind == 4 then
+        let w = math.max(5, math.floor(math.random(7, 11) * scaleMult))
+        s = px.Arrow(w, col).setTailWidth(math.max(2, math.floor(w * 0.4))).setTailHeight(math.floor(w * 0.85))
+    elseif kind == 5 then
+        s = Gem(math.max(4, math.floor(math.random(6, 10) * scaleMult)), col)
+    elseif kind == 6 then
+        s = Bolt(math.max(4, math.floor(math.random(6, 10) * scaleMult)), col)
+    else
+        s = Crescent(math.max(4, math.floor(math.random(6, 10) * scaleMult)), col)
+    end
+
+    if useOutline then
+        s.setLineColor('#ffffff').setLineWidth(1)
+    end
+    stormGroup.add(s)
+    totalCreated += 1
+    return s
+end
+
+-- ---------------------------------------------------------------- 배경 만다라 ('bg' 층)
+
+func buildBackdrop()
+    let cx = WIDTH / 2
+    let cy = HEIGHT / 2 + 12
+
+    let p1 = px.Polygon(195, 8, nil).setLineColor('#162044').setLineWidth(2)
+        .setXY(cx, cy).setDrot(6).setLayer('bg')
+    let p2 = px.Star(155, nil).setSpikes(8).setRatio(0.62).setLineColor('#1e1b4b').setLineWidth(2)
+        .setXY(cx, cy).setDrot(-9).setLayer('bg')
+    let p3 = px.Polygon(105, 6, nil).setLineColor('#1d2b58').setLineWidth(2)
+        .setXY(cx, cy).setDrot(14).setLayer('bg')
+    let p4 = px.Heart(48, nil).setLineColor('#3b1848').setLineWidth(2)
+        .setXY(cx, cy).setLayer('bg')
+    p1.wave({time = 5.0, scale = 1.07}, math.HUGE)
+    p2.wave({time = 4.2, scale = 1.1}, math.HUGE)
+    p4.wave({time = 1.4, scale = 1.18, alpha = 0.4}, math.HUGE)
+    bgMandala:push(p1)
+    bgMandala:push(p2)
+    bgMandala:push(p3)
+    bgMandala:push(p4)
+
+    for i = 0, 15 do
+        let a = i * (360 / 16)
+        let dist = 175 + (i % 2) * 52
+        let x = cx + math.cos(a) * dist
+        let y = cy + math.sin(a) * dist * 0.75
+        let col = PAL[i % len(PAL)]
+        let dec = nil
+        if i % 3 == 0 then
+            dec = px.Star(10, col).setSpikes(5).setRatio(0.45)
+        elseif i % 3 == 1 then
+            dec = px.Heart(9, col)
+        else
+            dec = px.Polygon(9, 6, col)
+        end
+        dec.setXY(x, y).setAlpha(0.28).setDrot(if i % 2 == 0 then 35 else -35).setLayer('bg')
+        dec.addTimer(0.12 * i + 0.01, func(n)
+            dec.wave({time = 1.8, scale = 1.4, alpha = 0.12}, math.HUGE)
+        end)
+        bgMandala:push(dec)
+    end
+end
+
+-- ---------------------------------------------------------------- 4가지 10배 대량 도형 생성 패턴 (전부 C-엔진 직행!)
+
+-- 1) FOUNTAIN: 3단계 shift() 포물선 + 바운스로 Sofia 물리 루프 없이 수천 개 동시 분출!
+func emitFountain(count)
+    for _ = 1, count do
+        let leftSide = math.random(0, 1) == 0
+        let sx = if leftSide then 72 else WIDTH - 72
+        let sy = HEIGHT - 18
+        let kind = math.random(0, 7)
+        let col = PAL[math.random(0, len(PAL) - 1)]
+        let s = makeRandomShape(kind, col, 0.92)
+        s.setXY(sx, sy)
+
+        let dir = if leftSide then 1 else -1
+        let spanX = dir * math.random(120, 440)
+        let peakY = math.random(58, 225)
+        let tUp = math.random(58, 92) / 100
+        let tDn = math.random(62, 96) / 100
+        let midX = sx + spanX * 0.52
+        let landX = sx + spanX
+        let endX = landX + dir * math.random(35, 95)
+        let bounceY = HEIGHT - math.random(68, 145)
+
+        if kind == 4 then
+            s.setRot(math.atan(peakY - sy, midX - sx) + 90)
+        else
+            s.setDrot(math.random(-320, 320))
+        end
+        s.wave({time = 0.5, scale = 1.25}, math.HUGE)
+        s.shift({
+            {time = tUp, x = midX, y = peakY},
+            {time = tDn, x = landX, y = HEIGHT - 24},
+            {time = 0.55, x = endX, y = bounceY, alpha = 0, onEnd = func(o, n) o.remove() end},
+        })
+    end
+end
+
+-- 2) GALAXY: 중앙에서 8개 나선 팔로 수천 개 도형 방사!
+func emitGalaxy(count)
+    let cx = WIDTH / 2
+    let cy = HEIGHT / 2 + 12
+    galaxyAng += 7
+    for i = 0, count - 1 do
+        let arm = (i + math.floor(galaxyAng)) % 8
+        let ang = galaxyAng + arm * 45 + math.random(-7, 7)
+        let spd = math.random(105, 235)
+        let kind = (arm + i) % 8
+        let col = PAL[(arm + math.floor(galaxyAng / 22)) % len(PAL)]
+        let s = makeRandomShape(kind, col, 0.88)
+        let life = 2.0
+        s.setXY(cx, cy).setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd)
+            .setDalpha(-0.45).removeAfter(life)
+
+        if kind == 4 then
+            s.setRot(ang + 90)
+        else
+            s.setDrot(math.random(-260, 260))
+        end
+        s.wave({time = 0.48, scale = 1.3}, math.HUGE)
+        if i % 6 == 0 then
+            s.flash('#ffffff', 0.24, math.HUGE)
+        end
+    end
+end
+
+-- 3) RAIN: 원·중·근경 3단계 시차 대각선 도형 폭우!
+func emitRain(count)
+    for _ = 1, count do
+        let sx = math.random(-50, WIDTH + 20)
+        let sy = 30
+        let kind = math.random(0, 7)
+        let col = PAL[math.random(0, len(PAL) - 1)]
+        let depth = math.random(0, 2)
+        let sc = 0.65 + depth * 0.25
+        let s = makeRandomShape(kind, col, sc)
+        let vy = 120 + depth * 70 + math.random(0, 40)
+        let vx = 32 + depth * 20
+        let life = 2.6
+        s.setXY(sx, sy).setAlpha(0.55 + depth * 0.2).setDx(vx).setDy(vy).removeAfter(life)
+        if kind == 4 then
+            s.setRot(math.atan(vy, vx) + 90)
+        else
+            s.setDrot(math.random(-200, 200))
+        end
+        s.wave({time = 0.85 + depth * 0.2, x = 22 + depth * 8}, math.HUGE)
+    end
+end
+
+-- 4) FIREWORK: Arrow 로켓이 치솟아 공중에서 120개 Shape 초신성으로 폭발!
+func launchFireworkRocket()
+    let sx = math.random(80, WIDTH - 80)
+    let col = PAL[math.random(0, len(PAL) - 1)]
+    let r = px.Arrow(11, col).setTailWidth(4).setTailHeight(12).setLineColor('#ffffff').setLineWidth(1)
+    stormGroup.add(r)
+    r.setXY(sx, HEIGHT - 14).flash('#ffffff', 0.14, math.HUGE)
+    totalCreated += 1
+    rockets:push({
+        o = r, x = sx, y = HEIGHT - 14,
+        vx = math.random(-55, 55), vy = -math.random(300, 410),
+        targetY = math.random(76, 240), col = col,
+    })
+end
+
+func detonateShapeBurst(cx, cy, count, baseCol)
+    let ring = px.Polygon(14, 8, nil).setLineColor(baseCol).setLineWidth(2)
+    stormGroup.add(ring)
+    ring.setXY(cx, cy).flash('#ffffff', 0.08, 2)
+        .shift({time = 0.42, scale = 7.5, alpha = 0, rot = 90, onEnd = func(o, n) o.remove() end})
+    totalCreated += 1
+
+    for i = 0, count - 1 do
+        let ang = i * (360 / count) + math.random(-5, 5)
+        let spd = math.random(65, 290)
+        let kind = i % 8
+        let col = if i % 3 == 0 then baseCol else PAL[i % len(PAL)]
+        let s = makeRandomShape(kind, col, 0.88)
+        let life = 1.1 + math.random(0, 45) / 100
+        s.setXY(cx, cy).setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd)
+            .setDalpha(-0.8).flash('#ffffff', 0.09, 2).removeAfter(life)
+        if kind == 4 then
+            s.setRot(ang + 90)
+        else
+            s.setDrot(math.random(-380, 380))
+        end
+        s.wave({time = 0.36, scale = 1.32}, math.HUGE)
+    end
+end
+
+-- stormGroup.flash() 단 한 줄로 수천~수만 개 도형 전체 일제 플래시!
+func flashEverything()
+    sfxFlash.play()
+    stormGroup.flash('#ffffff', 0.1, 2)
+    for m in bgMandala do
+        m.flash('#ffffff', 0.1, 2)
+    end
+    modePill.flash('#fde047', 0.1, 2).wave({time = 0.2, scale = 1.15})
+end
+
+-- ---------------------------------------------------------------- HUD ('ui' 층)
+
+func buildHud()
+    px.Rect(WIDTH, 34, '#080c22').setXY(WIDTH / 2, 17).setAlpha(0.9).setLayer('ui')
+    px.Rect(WIDTH, 1, '#1e3a8a').setXY(WIDTH / 2, 34).setLayer('ui')
+
+    modePill = px.RoundRect(118, 22, '#172554').setCornerRadius(8)
+        .setLineColor('#38bdf8').setLineWidth(1).setXY(68, 17).setLayer('ui')
+    modeTxt = px.Text('1:FOUNTAIN', '#7dd3fc').setXY(68, 17).setLayer('ui')
+
+    px.RoundRect(82, 22, '#1e1b4b').setCornerRadius(8)
+        .setLineColor('#c084fc').setLineWidth(1).setXY(176, 17).setLayer('ui')
+    rateTxt = px.Text('RATE: 2x', '#e9d5ff').setXY(176, 17).setLayer('ui')
+
+    px.RoundRect(84, 22, '#0f2922').setCornerRadius(8)
+        .setLineColor('#4ade80').setLineWidth(1).setXY(266, 17).setLayer('ui')
+    outTxt = px.Text('LINE: ON', '#86efac').setXY(266, 17).setLayer('ui')
+
+    statTxt = px.Text('LIVE 0  TOTAL 0', '#fde047').setXY(452, 17).setScale(1.2).setLayer('ui')
+
+    compassArrow = px.Arrow(12, '#fde047').setTailWidth(4).setTailHeight(10)
+        .setLineColor('#ffffff').setLineWidth(1).setXY(WIDTH - 24, 17).setLayer('ui')
+
+    px.Rect(WIDTH, 20, '#080c22').setXY(WIDTH / 2, HEIGHT - 10).setAlpha(0.84).setLayer('ui')
+    px.Text('1-4/LR:MODE   UP/DN:RATE(1x-8x)   Z/CLICK:320 BURST   X/R-CLICK:FLASH ALL   C:OUTLINE   `:STATUS', '#94a3b8')
+        .setXY(WIDTH / 2, HEIGHT - 10).setLayer('ui')
+end
+
+func refreshHud()
+    let mNum = modeIdx + 1
+    modeTxt.setText('{mNum}:{MODES[modeIdx]}')
+    rateTxt.setText('RATE: {RATES[rateIdx]}x')
+    outTxt.setText(if useOutline then 'LINE: ON' else 'LINE: OFF')
+    let liveCount = stormGroup.getNumChildren() + len(bgMandala)
+    statTxt.setText('LIVE {liveCount}  TOTAL {totalCreated}')
+end
+
+-- ---------------------------------------------------------------- 메인 루프
+
+func update(dt)
+    if dt > 0.05 then dt = 0.05 end
+    if burstCd > 0 then burstCd = math.max(0, burstCd - dt) end
+
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if mx >= 0 and my >= 0 then
+        compassArrow.setRot(math.atan(my - 17, mx - (WIDTH - 24)) + 90)
+    end
+
+    if px.pressed('right') then
+        modeIdx = (modeIdx + 1) % len(MODES)
+        modePill.flash('#ffffff', 0.08, 2).wave({time = 0.18, scale = 1.15})
+    elseif px.pressed('left') then
+        modeIdx = (modeIdx + len(MODES) - 1) % len(MODES)
+        modePill.flash('#ffffff', 0.08, 2).wave({time = 0.18, scale = 1.15})
+    elseif px.keyPressed('1') then modeIdx = 0
+    elseif px.keyPressed('2') then modeIdx = 1
+    elseif px.keyPressed('3') then modeIdx = 2
+    elseif px.keyPressed('4') then modeIdx = 3
+    end
+
+    if px.pressed('up') and rateIdx < len(RATES) - 1 then
+        rateIdx += 1
+        sfxPop.play()
+    elseif px.pressed('down') and rateIdx > 0 then
+        rateIdx -= 1
+        sfxPop.play()
+    end
+
+    if px.pressed('x') then
+        useOutline = not useOutline
+    end
+
+    -- Z 또는 왼쪽 클릭: 320개 도형 대폭발!
+    if (px.down('a') or px.mouseDown('left')) and burstCd <= 0 then
+        let bx = if mx >= 0 then mx else WIDTH / 2
+        let by = if my >= 40 then my else HEIGHT / 2
+        let col = PAL[math.random(0, len(PAL) - 1)]
+        detonateShapeBurst(bx, by, 320, col)
+        sfxPop.play()
+        burstCd = 0.22
+    end
+
+    if px.pressed('b') or px.mousePressed('right') then
+        flashEverything()
+    end
+
+    -- 현재 패턴에 따라 10배 극한 밀도 생성!
+    let mult = RATES[rateIdx]
+    if modeIdx == 0 then
+        emitFountain(20 * mult)
+    elseif modeIdx == 1 then
+        emitGalaxy(20 * mult)
+    elseif modeIdx == 2 then
+        emitRain(20 * mult)
+    else
+        fireworkCd -= dt * mult
+        if fireworkCd <= 0 then
+            fireworkCd = 0.14
+            launchFireworkRocket()
+            launchFireworkRocket()
+        end
+    end
+
+    -- 폭죽 로켓 업데이트
+    let curR = rockets
+    rockets = {}
+    for r in curR do
+        r.x += r.vx * dt
+        r.y += r.vy * dt
+        r.vy += 120 * dt
+        r.o.setXY(r.x, r.y).setRot(math.atan(r.vy, r.vx) + 90)
+        if r.y <= r.targetY or r.vy >= -20 then
+            r.o.remove()
+            detonateShapeBurst(r.x, r.y, 120, r.col)
+            sfxPop.play()
+        else
+            rockets:push(r)
+        end
+    end
+
+    refreshHud()
+end
+
+func main()
+    stormGroup = px.Group().setXY(0, 0)
+    buildBackdrop()
+    buildHud()
+    refreshHud()
+    px.run(update)
+end

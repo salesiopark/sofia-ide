@@ -1,0 +1,12 @@
+# 빌드 산출물(build.py가 다시 만든다)
+build/
+build-cmake/
+__pycache__/
+*.pyc
+*.o
+*.a
+*.tmp
+
+# 빌드 스크립트가 한 번 내려받는 것(SHA-256 확인)
+.sdl3/
+.box2d/

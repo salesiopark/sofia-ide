@@ -1,0 +1,7 @@
+-- 12-fireworks: shift(), d-특성, Group 대량 객체 생성·이동·소멸 쇼
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 360
+const TITLE = '12 SHIFT & D-PROPS SWARM'
+const FPS = 60
+const BACKGROUND = '#070b1a'

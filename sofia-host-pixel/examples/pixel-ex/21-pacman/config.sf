@@ -1,0 +1,6 @@
+const HOST = 'pixel'
+const WIDTH = 520
+const HEIGHT = 352
+const FPS = 60
+const TITLE = 'Pac-Man / Afterglow Arcade'
+const BACKGROUND = '#090b1b'

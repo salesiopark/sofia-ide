@@ -1,0 +1,1274 @@
+-- 31-castle-crush: Box2D v3.2.0 물리 엔진의 특성을 핵심 게임플레이로 삼은 6스테이지 공성 퍼즐 게임 (640x480)
+-- 물리 엔진 활용 요소:
+--   * 4종 재질(나무·얼음·돌·TNT)의 질량·마찰·반발과 충격 속도(직전 프레임 속도 차) 기반 파괴 및 연쇄 도미노 붕괴
+--   * 4종 특수 포탄: IRON(중량 철탄), BOUNCER(bounce=1.08 초탄성 반사탄), SPLIT(공중 3분열탄), BOMB(충격파 폭탄)
+--   * 스테이지별 Box2D 기믹: 반사 벙커·네온 범퍼(Stage 3), kinematic 이동 방패 + oneWay 천창(Stage 4),
+--     setAnchor+kinematic 회전 풍차 + 반중력 TNT 기뢰(gravityScale<0, Stage 5), 복합 최종 대성채(Stage 6)
+--   * px.Scene(Title -> Play -> Victory) 전환, bg/ui 층, wave 화면 흔들림(물리에 영향 없음), 포물선 조준선
+-- 조작:
+--   마우스 이동 / 위·아래·좌·우 : 포탄 각도와 세기 조준 (실시간 포물선 궤적 미리보기)
+--   좌클릭 / Z                  : 발사! (SPLIT·BOMB 비행 중 누르면 공중 특수 능력 발동)
+--   우클릭 / X                  : 남은 포탄 종류 바꾸기
+--   C                           : 현재 스테이지 즉시 다시 하기
+--   1~6                         : 스테이지 바로 이동
+--   ` (백틱)                    : Box2D 충돌 테두리 및 상태 표시, Esc 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- ---------------------------------------------------------------- 상수 & 팔레트
+
+const GRAV = 640
+const GROUND_Y = 442
+const CANNON_X = 68
+const CANNON_Y = 406
+
+const COL_BG_BAR = '#080e24'
+const COL_UI_LINE = '#1e3a8a'
+const COL_WHITE = '#ffffff'
+const COL_GOLD = '#fde047'
+const COL_SUB = '#94a3b8'
+const COL_WOOD = '#c98a4b'
+const COL_WOOD_CRACK = '#8c5624'
+const COL_WOOD_LINE = '#5c3412'
+const COL_ICE = '#7dd3fc'
+const COL_ICE_LINE = '#e0f2fe'
+const COL_STONE = '#94a3b8'
+const COL_STONE_CRACK = '#64748b'
+const COL_STONE_LINE = '#334155'
+const COL_TNT = '#ef4444'
+const COL_TNT_LINE = '#fde047'
+const COL_CORE = '#a3e635'
+const COL_CORE_LINE = '#365314'
+const COL_STEEL = '#475569'
+const COL_STEEL_LINE = '#cbd5e1'
+const COL_KIN = '#38bdf8'
+const COL_ONEWAY = '#a78bfa'
+
+-- 효과음 7종
+let sfxFire = px.Sound('fire.wav').setVolume(0.55)
+let sfxWood = px.Sound('wood.wav').setVolume(0.45)
+let sfxIce = px.Sound('ice.wav').setVolume(0.42)
+let sfxBoom = px.Sound('boom.wav').setVolume(0.65)
+let sfxBounce = px.Sound('bounce.wav').setVolume(0.4)
+let sfxPop = px.Sound('pop.wav').setVolume(0.55)
+let sfxWin = px.Sound('win.wav').setVolume(0.55)
+
+-- 포탄 정보
+let AMMO_COL = {
+    IRON = '#fb923c',
+    BOUNCER = '#38bdf8',
+    SPLIT = '#4ade80',
+    BOMB = '#f43f5e',
+}
+let AMMO_HINT = {
+    IRON = 'HEAVY WRECKER',
+    BOUNCER = 'SUPER BOUNCE (1.08)',
+    SPLIT = 'CLICK/Z MID-AIR: x3 SPLIT',
+    BOMB = 'CLICK/Z MID-AIR: BLAST!',
+}
+
+-- 전역 게임 진행 상태
+let curStage = 0
+let totalScore = 0
+let totalStars = 0
+let stageStars = {0, 0, 0, 0, 0, 0}
+
+let STAGE_NAMES = {
+    '1. TIMBER GATE',
+    '2. DOMINO SPIRES',
+    '3. BOUNCE VAULT',
+    '4. SKY SHIELD',
+    '5. WINDMILL KEEP',
+    '6. GRAND CITADEL',
+}
+
+-- ---------------------------------------------------------------- 배경 하늘('bg' 층: 모든 씬 아래에 고정)
+
+func buildSky()
+    math.randomSeed(31)
+    -- 먼 산 실루엣
+    px.Polygon(140, 3, '#101938').setXY(110, 440).setLayer('bg')
+    px.Polygon(175, 3, '#0e1633').setXY(310, 448).setLayer('bg')
+    px.Polygon(155, 3, '#121d42').setXY(530, 442).setLayer('bg')
+    -- 초승달
+    px.Circle(20, '#fef3c7').setXY(560, 86).setAlpha(0.9).setLayer('bg')
+    px.Circle(18, '#0b1128').setXY(568, 82).setLayer('bg')
+    -- 반짝이는 별
+    for _ = 1, 55 do
+        let sx = math.random(10, WIDTH - 10)
+        let sy = math.random(40, 290)
+        let sz = if math.random(0, 4) == 0 then 2 else 1
+        let st = px.Rect(sz, sz, '#e2e8f0').setXY(sx, sy).setAlpha(0.25 + math.random(0, 60) / 100).setLayer('bg')
+        st.shift({
+            {time = 0.6 + math.random(0, 120) / 100, alpha = 0.95},
+            {time = 0.6 + math.random(0, 120) / 100, alpha = 0.2},
+        }, px.INF)
+    end
+end
+buildSky()
+
+-- ---------------------------------------------------------------- 물리 엔티티 하위 클래스 (O(1) 충격 속도 판정용)
+
+class PhysBox(px.Rect)
+    let pvx = 0
+    let pvy = 0
+    let mat = 'wood'
+    let hp = 2
+    let dead = false
+    func init(w, h, col)
+        super.init(w, h, col)
+    end
+end
+
+class PhysBall(px.Circle)
+    let pvx = 0
+    let pvy = 0
+    let mat = 'core'
+    let hp = 1
+    let dead = false
+    let ammo = 'IRON'
+    let usedAbility = false
+    let bombTimer = -1
+    let trailCd = 0
+    let age = 0
+    let face = nil
+    func init(r, col)
+        super.init(r, col)
+    end
+end
+
+-- ---------------------------------------------------------------- 메인 플레이 씬
+
+class PlayScene(px.Scene)
+    let world = nil
+    let fx = nil
+    let aimGroup = nil
+    let aimDots = {}
+    let cannonBarrel = nil
+    let cannonWheel = nil
+
+    let pieces = {}
+    let shots = {}
+    let cores = {}
+    let ammoQueue = {}
+    let activeSpecial = nil
+
+    let aimAng = -34
+    let aimSpd = 560
+    let graceTimer = 0
+    let fireCd = 0
+    let hitSfxCd = 0
+    let stageScore = 0
+    let state = 'play' -- 'play', 'winning', 'cleared', 'failed'
+    let stateTimer = 0
+    let outTimer = 0
+
+    -- HUD ('ui' 층이 아니라 이 씬 안의 최상단 그룹으로 두어 씬 전환 시 함께 이동)
+    let hudGroup = nil
+    let stageTxt = nil
+    let scoreTxt = nil
+    let coreTxt = nil
+    let ammoLabel = nil
+    let ammoIcons = nil
+    let modalGroup = nil
+
+    func init()
+        super.init()
+        self.world = px.Group().setXY(0, 0)
+        self.fx = px.Group().setXY(0, 0)
+        self.aimGroup = px.Group().setXY(0, 0)
+        self.hudGroup = px.Group().setXY(0, 0)
+        self.ammoIcons = px.Group().setXY(0, 0)
+        self.modalGroup = px.Group().setXY(0, 0)
+
+        -- 포물선 미리보기 점 14개
+        self.aimDots = {}
+        for i = 0, 13 do
+            let r = if i < 6 then 2 else 1
+            let d = px.Circle(r, COL_GOLD)
+            self.aimGroup.add(d)
+            d.setAlpha(0.92 - i * 0.055).hide()
+            self.aimDots:push(d)
+        end
+
+        self.buildHud()
+    end
+
+    func buildHud()
+        let g = self.hudGroup
+        let bar = px.Rect(WIDTH, 34, COL_BG_BAR)
+        g.add(bar)
+        bar.setXY(WIDTH / 2, 17).setAlpha(0.92)
+
+        let sep = px.Rect(WIDTH, 1, COL_UI_LINE)
+        g.add(sep)
+        sep.setXY(WIDTH / 2, 34)
+
+        self.stageTxt = px.Text('', '#7dd3fc')
+        g.add(self.stageTxt)
+        self.stageTxt.setAnchor(0, 0.5).setXY(12, 17)
+
+        self.coreTxt = px.Text('', COL_CORE)
+        g.add(self.coreTxt)
+        self.coreTxt.setAnchor(0.5, 0.5).setXY(236, 17)
+
+        self.ammoLabel = px.Text('', COL_GOLD)
+        g.add(self.ammoLabel)
+        self.ammoLabel.setAnchor(0.5, 0.5).setXY(402, 17)
+
+        self.scoreTxt = px.Text('', COL_WHITE)
+        g.add(self.scoreTxt)
+        self.scoreTxt.setAnchor(1, 0.5).setXY(WIDTH - 12, 17)
+
+        let bot = px.Rect(WIDTH, 20, COL_BG_BAR)
+        g.add(bot)
+        bot.setXY(WIDTH / 2, HEIGHT - 10).setAlpha(0.9)
+
+        let hint = px.Text('MOUSE/ARROWS:AIM  CLICK/Z:FIRE & ABILITY  R-CLICK/X:AMMO  C:RETRY  1-6:STAGE  `:BOX2D', COL_SUB)
+        g.add(hint)
+        hint.setXY(WIDTH / 2, HEIGHT - 10)
+    end
+
+    func beforeShow()
+        self.loadStage(curStage)
+    end
+
+    -- ------------------------------------------------------------ 시각 효과 & 점수 팝업
+
+    func popup(x, y, text, col)
+        let t = px.Text(text, col)
+        self.fx.add(t)
+        t.setXY(x, y).shift({
+            time = 0.72,
+            y = y - 28,
+            alpha = 0,
+            onEnd = func(o, n) o.remove() end,
+        })
+    end
+
+    func burstParticles(x, y, col, count, spdMax)
+        if self.fx.getNumChildren() > 140 then return end
+        for _ = 1, count do
+            let ang = math.random(0, 359)
+            let spd = math.random(40, spdMax)
+            let sz = math.random(2, 4)
+            let p = px.Rect(sz, sz, col)
+            self.fx.add(p)
+            p.setXY(x, y).setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd - 30)
+                .setDrot(math.random(-360, 360)).setDalpha(-2.2).removeAfter(0.45)
+        end
+    end
+
+    func blastRing(x, y, col, sc)
+        let ring = px.Circle(14, nil).setLineColor(col).setLineWidth(2)
+        self.fx.add(ring)
+        ring.setXY(x, y).shift({
+            time = 0.28,
+            scale = sc,
+            alpha = 0,
+            onEnd = func(o, n) o.remove() end,
+        })
+    end
+
+    func addPoints(x, y, pts, col)
+        self.stageScore += pts
+        self.popup(x, y, '+{pts}', col)
+    end
+
+    -- ------------------------------------------------------------ 파괴·폭발 처리
+
+    func destroyPiece(p)
+        if p.dead then return end
+        p.dead = true
+        let x = p.getX()
+        let y = p.getY()
+        let m = p.mat
+
+        if m == 'tnt' then
+            p.remove()
+            self.detonate(x, y, 148, 700)
+            return
+        elseif m == 'core' then
+            if p.face ~= nil then p.face.remove() end
+            p.remove()
+            self.burstParticles(x, y, COL_CORE, 14, 210)
+            self.blastRing(x, y, COL_CORE, 3.2)
+            self.addPoints(x, y - 6, 500, COL_CORE)
+            sfxPop.play()
+        elseif m == 'ice' then
+            p.remove()
+            self.burstParticles(x, y, COL_ICE, 9, 170)
+            self.addPoints(x, y, 80, COL_ICE)
+            if self.hitSfxCd <= 0 then
+                sfxIce.play()
+                self.hitSfxCd = 0.05
+            end
+        elseif m == 'wood' then
+            p.remove()
+            self.burstParticles(x, y, COL_WOOD, 10, 170)
+            self.addPoints(x, y, 100, COL_GOLD)
+            if self.hitSfxCd <= 0 then
+                sfxWood.play()
+                self.hitSfxCd = 0.05
+            end
+        elseif m == 'stone' then
+            p.remove()
+            self.burstParticles(x, y, COL_STONE, 12, 160)
+            self.addPoints(x, y, 180, '#e2e8f0')
+            if self.hitSfxCd <= 0 then
+                sfxWood.play()
+                self.hitSfxCd = 0.05
+            end
+        end
+    end
+
+    func damagePiece(p, dmg)
+        if p.dead then return end
+        if p.mat == 'tnt' then
+            self.destroyPiece(p)
+            return
+        end
+        p.hp -= dmg
+        if p.hp <= 0 then
+            self.destroyPiece(p)
+        else
+            p.flash(COL_WHITE, 0.06)
+            if p.mat == 'wood' then
+                p.setColor(COL_WOOD_CRACK)
+            elseif p.mat == 'stone' and p.hp <= 2 then
+                p.setColor(COL_STONE_CRACK)
+            end
+            if self.hitSfxCd <= 0 then
+                sfxWood.play()
+                self.hitSfxCd = 0.06
+            end
+        end
+    end
+
+    -- Box2D 방사형 충격파 대폭발 (TNT & BOMB 공용)
+    func detonate(cx, cy, radius, power)
+        sfxBoom.play()
+        self.world.wave({time = 0.22, x = 6, y = 5})
+        self.blastRing(cx, cy, COL_GOLD, radius / 14)
+        self.blastRing(cx, cy, '#f97316', radius / 20)
+        self.burstParticles(cx, cy, '#f97316', 14, 290)
+        self.burstParticles(cx, cy, COL_GOLD, 10, 240)
+        self.popup(cx, cy - 10, 'BOOM!', '#fb923c')
+
+        let r2 = radius * radius
+        for p in self.pieces do
+            if not p.dead and p.getBody() == 'dynamic' then
+                let dx = p.getX() - cx
+                let dy = p.getY() - cy
+                let d2 = dx * dx + dy * dy
+                if d2 < r2 then
+                    let d = math.sqrt(d2)
+                    let nx = if d > 0.5 then dx / d else math.cos(math.random(0, 359))
+                    let ny = if d > 0.5 then dy / d else math.sin(math.random(0, 359))
+                    let f = 1 - d / radius
+                    let imp = f * power + 140
+                    p.setDx(p.getDx() + nx * imp).setDy(p.getDy() + ny * imp - 90)
+                    p.setDrot(p.getDrot() + math.random(-360, 360) * f)
+
+                    if p.mat == 'tnt' and d < radius * 0.88 then
+                        -- 연쇄 폭발: 0.09초 뒤 터져 짜릿한 체인 리액션!
+                        let target = p
+                        self.world.addTimer(0.09, func(n)
+                            if not target.dead then self.destroyPiece(target) end
+                        end)
+                    elseif p.mat == 'core' and d < radius * 0.78 then
+                        self.damagePiece(p, 2)
+                    elseif p.mat == 'ice' and d < radius * 0.95 then
+                        self.damagePiece(p, 2)
+                    elseif p.mat == 'wood' and d < radius * 0.76 then
+                        self.damagePiece(p, 2)
+                    elseif p.mat == 'stone' and d < radius * 0.65 then
+                        self.damagePiece(p, 2)
+                    end
+                end
+            end
+        end
+    end
+
+    -- 공통 충격 판정 콜백 생성기
+    func makeHitHandler()
+        return func(me, other, nx, ny)
+            if self.graceTimer > 0 or me.dead then return end
+            let ovx = other.getDx()
+            let ovy = other.getDy()
+            let isShot = false
+            if isObj(other, PhysBox) or isObj(other, PhysBall) then
+                ovx = other.pvx
+                ovy = other.pvy
+                if other.mat == 'shot' then isShot = true end
+            end
+            let rvx = ovx - me.pvx
+            let rvy = ovy - me.pvy
+            let relV = math.sqrt(rvx * rvx + rvy * rvy)
+            let dvx = me.getDx() - me.pvx
+            let dvy = me.getDy() - me.pvy
+            let dv = math.sqrt(dvx * dvx + dvy * dvy)
+            let impact = math.max(relV, dv)
+
+            let m = me.mat
+            if m == 'ice' then
+                if impact >= 72 or (isShot and impact >= 48) then
+                    self.damagePiece(me, 2)
+                end
+            elseif m == 'core' then
+                if impact >= 82 or (isShot and impact >= 48) then
+                    self.damagePiece(me, 2)
+                end
+            elseif m == 'tnt' then
+                if impact >= 95 or (isShot and impact >= 65) then
+                    self.destroyPiece(me)
+                end
+            elseif m == 'wood' then
+                if impact >= 250 then
+                    self.damagePiece(me, 2)
+                elseif impact >= 115 or (isShot and impact >= 80) then
+                    self.damagePiece(me, 1)
+                end
+            elseif m == 'stone' then
+                if impact >= 340 then
+                    self.damagePiece(me, 2)
+                elseif impact >= 175 then
+                    self.damagePiece(me, 1)
+                end
+            end
+        end
+    end
+
+    -- ------------------------------------------------------------ 스테이지 건축 도우미
+
+    func addWorld(obj)
+        self.world.add(obj)
+        return obj
+    end
+
+    func addBlock(mat, x, bottomY, w, h)
+        let col = COL_WOOD
+        let line = COL_WOOD_LINE
+        let hp = 2
+        let fric = 0.55
+        let bnc = 0.1
+        if mat == 'ice' then
+            col = COL_ICE
+            line = COL_ICE_LINE
+            hp = 1
+            fric = 0.08
+            bnc = 0.15
+        elseif mat == 'stone' then
+            col = COL_STONE
+            line = COL_STONE_LINE
+            hp = 4
+            fric = 0.72
+            bnc = 0.06
+        elseif mat == 'tnt' then
+            col = COL_TNT
+            line = COL_TNT_LINE
+            hp = 1
+            fric = 0.55
+            bnc = 0.12
+        end
+
+        let b = PhysBox(w, h, col)
+        b.setLineColor(line).setLineWidth(if mat == 'tnt' then 2 else 1)
+        b.mat = mat
+        b.hp = hp
+        self.addWorld(b)
+        b.setAnchor(0.5, 1).setXY(x, bottomY).setTag(mat)
+            .setBody('dynamic', {
+                rotate = true,
+                friction = fric,
+                bounce = bnc,
+                onHit = self.makeHitHandler(),
+            })
+        self.pieces:push(b)
+        return b
+    end
+
+    -- 반중력 TNT 기뢰 (천장/돌 덮개 아래 떠 있다가 덮개가 치워지면 위로 솟아 폭발!)
+    func addFloatTnt(x, y)
+        let b = PhysBox(22, 22, '#f43f5e')
+        b.setLineColor(COL_GOLD).setLineWidth(2)
+        b.mat = 'tnt'
+        b.hp = 1
+        self.addWorld(b)
+        b.setXY(x, y).setTag('tnt')
+            .setBody('dynamic', {
+                rotate = true,
+                friction = 0.3,
+                bounce = 0.4,
+                gravityScale = -0.18,
+                onHit = self.makeHitHandler(),
+            })
+        self.pieces:push(b)
+        return b
+    end
+
+    -- 표적: 왕관 쓴 슬라임 코어 (얼굴 그룹이 매 프레임 회전·이동 추적)
+    func addCore(x, bottomY)
+        let c = PhysBall(10, COL_CORE)
+        c.setLineColor(COL_CORE_LINE).setLineWidth(2)
+        c.mat = 'core'
+        c.hp = 1
+        self.addWorld(c)
+        c.setAnchor(0.5, 1).setXY(x, bottomY).setTag('core')
+            .setBody('dynamic', {
+                rotate = true,
+                friction = 0.45,
+                bounce = 0.35,
+                onHit = self.makeHitHandler(),
+            })
+
+        let fg = px.Group()
+        self.fx.add(fg)
+        fg.setXY(x, bottomY - 10)
+        let e1 = px.Rect(3, 3, '#0f172a')
+        let e2 = px.Rect(3, 3, '#0f172a')
+        let p1 = px.Rect(1, 1, COL_WHITE)
+        let p2 = px.Rect(1, 1, COL_WHITE)
+        let cr = px.Star(4, COL_GOLD)
+        fg.add(e1, e2, p1, p2, cr)
+        e1.setXY(-3, -1)
+        e2.setXY(3, -1)
+        p1.setXY(-4, -2)
+        p2.setXY(2, -2)
+        cr.setXY(0, -10)
+        c.face = fg
+
+        self.pieces:push(c)
+        self.cores:push(c)
+        return c
+    end
+
+    func addSteel(x, y, w, h, rotDeg, bnc)
+        let s = self.addWorld(px.Rect(w, h, COL_STEEL).setLineColor(COL_STEEL_LINE))
+        s.setXY(x, y).setRot(rotDeg).setTag('wall').setBody('static', {bounce = bnc, friction = 0.4})
+        return s
+    end
+
+    func addBumper(x, y, r)
+        let b = self.addWorld(px.Circle(r, '#38bdf8').setLineColor(COL_WHITE).setLineWidth(2))
+        b.setXY(x, y).setTag('bumper').setBody('static', {
+            bounce = 1.28,
+            friction = 0.05,
+            onHit = func(me, other, nx, ny)
+                me.flash(COL_WHITE, 0.07).wave({time = 0.16, scale = 1.32})
+                self.burstParticles(me.getX() - nx * r, me.getY() - ny * r, '#38bdf8', 5, 160)
+                sfxBounce.play()
+            end,
+        })
+        return b
+    end
+
+    func buildGroundAndCannon()
+        -- 지면 + 좌/우/천장 벽
+        self.addWorld(px.Rect(WIDTH, 18, '#3f6212')).setAnchor(0.5, 0).setXY(WIDTH / 2, GROUND_Y).setTag('wall').setBody('static', {friction = 0.75})
+        self.addWorld(px.Rect(WIDTH, 5, '#65a30d')).setAnchor(0.5, 0).setXY(WIDTH / 2, GROUND_Y)
+        self.addWorld(px.Rect(12, HEIGHT, '#1e293b')).setXY(-6, HEIGHT / 2).setTag('wall').setBody('static', {bounce = 0.6})
+        self.addWorld(px.Rect(12, HEIGHT, '#1e293b')).setXY(WIDTH + 6, HEIGHT / 2).setTag('wall').setBody('static', {bounce = 0.85})
+        self.addWorld(px.Rect(WIDTH, 12, '#1e293b')).setXY(WIDTH / 2, 28).setTag('wall').setBody('static', {bounce = 0.75})
+
+        -- 왼쪽 대포 언덕과 공성포
+        self.addWorld(px.RoundRect(68, 28, '#334155').setLineColor('#64748b')).setAnchor(0.5, 1).setXY(CANNON_X, GROUND_Y)
+        self.cannonBarrel = self.addWorld(px.Rect(38, 12, '#cbd5e1').setLineColor('#475569').setLineWidth(2))
+        self.cannonBarrel.setAnchor(0.22, 0.5).setXY(CANNON_X, CANNON_Y).setRot(self.aimAng)
+        self.cannonWheel = self.addWorld(px.Circle(12, '#92400e').setLineColor('#fde68a').setLineWidth(2))
+        self.cannonWheel.setXY(CANNON_X - 2, CANNON_Y + 8)
+    end
+
+    -- ------------------------------------------------------------ 6개 핸드크래프트 스테이지
+
+    func loadStage(idx)
+        curStage = idx
+        px.setGravity(0, GRAV)
+        self.world.clear()
+        self.fx.clear()
+        self.modalGroup.clear()
+        self.pieces = {}
+        self.shots = {}
+        self.cores = {}
+        self.activeSpecial = nil
+        self.graceTimer = 0.42
+        self.fireCd = 0.25
+        self.stageScore = 0
+        self.state = 'play'
+        self.stateTimer = 0
+        self.outTimer = 0
+
+        self.buildGroundAndCannon()
+
+        let g = GROUND_Y
+
+        if idx == 0 then
+            -- Stage 1: TIMBER GATE (입문 — 나무·유리 성문과 중앙 TNT 연쇄 붕괴)
+            self.ammoQueue = {'IRON', 'IRON', 'BOMB', 'SPLIT'}
+            let cx = 468
+            self.addBlock('stone', cx - 54, g, 14, 56)
+            self.addBlock('stone', cx + 54, g, 14, 56)
+            self.addBlock('wood', cx, g - 56, 130, 12)
+            self.addBlock('tnt', cx, g, 24, 24)
+            self.addCore(cx - 28, g)
+            self.addCore(cx + 28, g)
+            -- 2층 유리·나무 망루
+            self.addBlock('ice', cx - 34, g - 68, 12, 46)
+            self.addBlock('ice', cx + 34, g - 68, 12, 46)
+            self.addBlock('wood', cx, g - 114, 92, 12)
+            self.addCore(cx, g - 68)
+            self.addBlock('wood', cx - 18, g - 126, 10, 32)
+            self.addBlock('wood', cx + 18, g - 126, 10, 32)
+            self.addBlock('ice', cx, g - 158, 54, 10)
+
+        elseif idx == 1 then
+            -- Stage 2: DOMINO SPIRES (쌍둥이 탑 도미노 + 다리 붕괴)
+            self.ammoQueue = {'IRON', 'SPLIT', 'IRON', 'BOMB'}
+            let x1 = 365
+            let x2 = 515
+            -- 왼쪽 탑 (3층)
+            for f = 0, 2 do
+                let by = g - f * 56
+                self.addBlock('wood', x1 - 24, by, 10, 44)
+                self.addBlock('wood', x1 + 24, by, 10, 44)
+                self.addBlock('wood', x1, by - 44, 66, 12)
+            end
+            self.addCore(x1, g)
+            self.addCore(x1, g - 56)
+            -- 가운데 공중 다리 + 슬라임
+            self.addBlock('ice', (x1 + x2) / 2, g - 112, 92, 10)
+            self.addCore((x1 + x2) / 2, g - 122)
+            -- 오른쪽 탑 (3층 + 바닥 TNT)
+            for f = 0, 2 do
+                let by = g - f * 56
+                self.addBlock('stone', x2 - 26, by, 12, 44)
+                self.addBlock('wood', x2 + 26, by, 12, 44)
+                self.addBlock('wood', x2, by - 44, 70, 12)
+            end
+            self.addBlock('tnt', x2, g, 24, 24)
+            self.addCore(x2, g - 56)
+            -- 앞쪽 도미노 기둥 3개
+            self.addBlock('wood', 284, g, 10, 56)
+            self.addBlock('wood', 306, g, 10, 66)
+
+        elseif idx == 2 then
+            -- Stage 3: BOUNCE VAULT (강철 천장 벙커 — 오른쪽 반사벽 & 네온 범퍼로 BOUNCER 뱅크 샷!)
+            self.ammoQueue = {'BOUNCER', 'BOUNCER', 'BOMB', 'SPLIT', 'IRON'}
+            -- 정적 강철 벙커 지붕과 앞벽 (위·앞에서 직격 방어, 오른쪽 뒤가 열려 있음!)
+            self.addSteel(415, 290, 176, 14, 0, 0.9)
+            self.addSteel(334, 368, 14, 142, 0, 0.85)
+            -- 오른쪽 고반발 경사 반사판 + 네온 범퍼 2개
+            self.addSteel(596, 265, 16, 160, 24, 1.15)
+            self.addBumper(566, 165, 16)
+            self.addBumper(578, 378, 16)
+            -- 벙커 내부 보물 + TNT + 코어 4개
+            self.addBlock('ice', 376, g, 12, 46)
+            self.addBlock('ice', 456, g, 12, 46)
+            self.addBlock('wood', 416, g - 46, 102, 12)
+            self.addBlock('tnt', 416, g, 24, 24)
+            self.addCore(392, g - 58)
+            self.addCore(440, g - 58)
+            self.addCore(360, g)
+            self.addCore(476, g)
+
+        elseif idx == 3 then
+            -- Stage 4: SKY SHIELD (왕복 kinematic 강철 방패 + 위에서 뚫고 떨어지는 oneWay 천창!)
+            self.ammoQueue = {'SPLIT', 'IRON', 'BOMB', 'BOUNCER', 'IRON'}
+            -- 앞쪽 왕복 kinematic 방패
+            let shield = self.addWorld(px.Rect(14, 108, COL_KIN).setLineColor(COL_WHITE).setLineWidth(2))
+            shield.setXY(312, 370).setTag('wall').setBody('kinematic', {bounce = 0.85})
+            shield.shift({{time = 1.6, y = 210}, {time = 1.6, y = 370}}, px.INF)
+
+            -- 성채 앞벽 + 위쪽 oneWay 천창 (아래로 떨어지는 포탄은 걸리지 않고? 아니 oneWay는 위에서 서므로,
+            -- 아래에서 쏜 BOUNCER가 뚫고 올라갔다 떨어지며 위에 서거나, 위쪽 높은 아치로 유리 지붕을 깨는 구조!)
+            self.addSteel(374, 386, 14, 112, 0, 0.5)
+            let skyPlat = self.addWorld(px.Rect(120, 10, COL_ONEWAY).setLineColor(COL_WHITE))
+            skyPlat.setXY(470, 248).setTag('wall').setBody('static', {oneWay = true, bounce = 0.3})
+            -- 천창 위 보너스 요새 (유리 지붕 + 코어 2개)
+            self.addBlock('ice', 436, 243, 10, 40)
+            self.addBlock('ice', 504, 243, 10, 40)
+            self.addBlock('wood', 470, 203, 86, 10)
+            self.addCore(470, 243)
+            self.addBlock('tnt', 470, 193, 22, 22)
+
+            -- 하단 성채 (코어 3개 + TNT)
+            self.addBlock('wood', 426, g, 12, 54)
+            self.addBlock('wood', 514, g, 12, 54)
+            self.addBlock('stone', 470, g - 54, 110, 12)
+            self.addBlock('tnt', 470, g, 24, 24)
+            self.addCore(446, g)
+            self.addCore(494, g)
+            self.addCore(470, g - 66)
+
+        elseif idx == 4 then
+            -- Stage 5: WINDMILL KEEP (회전 풍차 방어 + 덮개를 깨면 위로 떠오르는 반중력 TNT 기뢰!)
+            self.ammoQueue = {'SPLIT', 'BOUNCER', 'BOMB', 'IRON', 'BOMB'}
+            -- 회전하는 거대 4날개 kinematic 풍차 (setAnchor + setDrot)
+            let wx = 310
+            let wy = 290
+            for k = 0, 3 do
+                let blade = self.addWorld(px.Rect(12, 74, COL_KIN).setLineColor(COL_WHITE))
+                blade.setAnchor(0.5, 1.0).setXY(wx, wy).setRot(k * 90).setTag('wall')
+                    .setBody('kinematic', {bounce = 0.7}).setDrot(58)
+            end
+            self.addWorld(px.Circle(9, '#1e293b').setLineColor(COL_WHITE).setLineWidth(2)).setXY(wx, wy)
+
+            -- 상단 선반 성채 (코어 3개)
+            self.addSteel(496, 250, 176, 12, 0, 0.3)
+            self.addBlock('ice', 446, 244, 10, 48)
+            self.addBlock('ice', 546, 244, 10, 48)
+            self.addBlock('wood', 496, 196, 122, 12)
+            self.addCore(468, 244)
+            self.addCore(496, 244)
+            self.addCore(524, 244)
+
+            -- 하단 벙커 + 반중력 TNT 기뢰 2개 (유리 덮개를 깨면 위로 둥실 떠올라 상단 선반을 강타!)
+            self.addBlock('wood', 432, g, 12, 58)
+            self.addBlock('wood', 560, g, 12, 58)
+            self.addBlock('ice', 496, g - 58, 148, 10)
+            self.addFloatTnt(468, g - 28)
+            self.addFloatTnt(524, g - 28)
+            self.addCore(496, g)
+            self.addCore(496, g - 68)
+
+        else
+            -- Stage 6: GRAND CITADEL (최종 대성채 — 회전 블레이드 + 이동 다리 + 3단 성채 + TNT 3개 + 코어 6개!)
+            self.ammoQueue = {'BOMB', 'SPLIT', 'BOUNCER', 'IRON', 'BOMB', 'SPLIT'}
+            -- 앞쪽 회전 방어 날개
+            let sp = self.addWorld(px.Rect(88, 10, COL_KIN).setLineColor(COL_WHITE))
+            sp.setXY(294, 300).setTag('wall').setBody('kinematic', {bounce = 0.8}).setDrot(-65)
+            self.addWorld(px.Circle(6, '#1e293b').setLineColor(COL_WHITE)).setXY(294, 300)
+
+            -- 오른쪽 반사 범퍼
+            self.addBumper(596, 190, 15)
+
+            -- 1층 석조 대성채 (3칸 아치 + TNT 2개 + 코어 3개)
+            let xs = {386, 446, 506, 566}
+            for x in xs do
+                self.addBlock('stone', x, g, 14, 58)
+            end
+            self.addBlock('stone', 416, g - 58, 58, 12)
+            self.addBlock('stone', 476, g - 58, 58, 12)
+            self.addBlock('stone', 536, g - 58, 58, 12)
+            self.addBlock('tnt', 416, g, 24, 24)
+            self.addCore(476, g)
+            self.addBlock('tnt', 536, g, 24, 24)
+            self.addCore(416, g - 70)
+            self.addCore(536, g - 70)
+
+            -- 2층 나무·유리 전각 (코어 2개 + 중앙 TNT)
+            self.addBlock('wood', 432, g - 70, 12, 54)
+            self.addBlock('wood', 520, g - 70, 12, 54)
+            self.addBlock('wood', 476, g - 124, 112, 12)
+            self.addBlock('tnt', 476, g - 70, 22, 22)
+            self.addCore(450, g - 70)
+            self.addCore(502, g - 70)
+
+            -- 3층 왕좌 유리 첨탑 (마지막 보스 코어)
+            self.addBlock('ice', 452, g - 136, 10, 44)
+            self.addBlock('ice', 500, g - 136, 10, 44)
+            self.addBlock('ice', 476, g - 180, 68, 10)
+            self.addCore(476, g - 136)
+        end
+
+        self.refreshHud()
+        self.rebuildAmmoIcons()
+    end
+
+    -- ------------------------------------------------------------ 포탄 발사 & 공중 특수 능력
+
+    func fireShot()
+        if len(self.ammoQueue) == 0 or self.state ~= 'play' then return end
+        let kind = self.ammoQueue[0]
+        let rest = {}
+        for i = 1, len(self.ammoQueue) - 1 do
+            rest:push(self.ammoQueue[i])
+        end
+        self.ammoQueue = rest
+
+        let rad = 10
+        let bnc = 0.35
+        let fric = 0.35
+        if kind == 'BOUNCER' then
+            rad = 9
+            bnc = 1.08
+            fric = 0.04
+        elseif kind == 'SPLIT' then
+            rad = 9
+            bnc = 0.45
+        elseif kind == 'BOMB' then
+            rad = 10
+            bnc = 0.28
+        end
+
+        let mx = CANNON_X + math.cos(self.aimAng) * 32
+        let my = CANNON_Y + math.sin(self.aimAng) * 32
+        let vx = math.cos(self.aimAng) * self.aimSpd
+        let vy = math.sin(self.aimAng) * self.aimSpd
+
+        let s = PhysBall(rad, AMMO_COL[kind])
+        s.setLineColor(COL_WHITE).setLineWidth(2)
+        s.mat = 'shot'
+        s.ammo = kind
+        s.pvx = vx
+        s.pvy = vy
+        self.addWorld(s)
+        s.setXY(mx, my).setTag('shot').setBody('dynamic', {
+            rotate = true,
+            bounce = bnc,
+            friction = fric,
+            onHit = func(me, other, nx, ny)
+                if me.ammo == 'BOUNCER' then
+                    sfxBounce.play()
+                    self.burstParticles(me.getX(), me.getY(), '#38bdf8', 4, 150)
+                elseif me.ammo == 'BOMB' and not me.usedAbility and me.bombTimer < 0 then
+                    me.bombTimer = 0.48
+                    me.blink(0.08, 6)
+                end
+            end,
+        })
+        s.setDx(vx).setDy(vy).setDrot(240)
+        self.shots:push(s)
+
+        if kind == 'SPLIT' or kind == 'BOMB' then
+            self.activeSpecial = s
+        else
+            self.activeSpecial = nil
+        end
+
+        self.cannonBarrel.wave({time = 0.14, scaleX = 0.72})
+        self.burstParticles(mx, my, COL_GOLD, 7, 170)
+        sfxFire.play()
+        self.fireCd = 0.42
+        self.rebuildAmmoIcons()
+        self.refreshHud()
+    end
+
+    func triggerAbility(s)
+        if s == nil or s.dead or s.usedAbility then return end
+        s.usedAbility = true
+        self.activeSpecial = nil
+        let x = s.getX()
+        let y = s.getY()
+        let vx = s.getDx()
+        let vy = s.getDy()
+
+        if s.ammo == 'SPLIT' then
+            sfxPop.play()
+            self.blastRing(x, y, '#4ade80', 2.4)
+            let baseAng = math.atan(vy, vx)
+            let spd = math.max(360, math.sqrt(vx * vx + vy * vy) * 1.08)
+            for off in {-14, 14} do
+                let a = baseAng + off
+                let child = PhysBall(7, '#4ade80')
+                child.setLineColor(COL_WHITE).setLineWidth(1)
+                child.mat = 'shot'
+                child.ammo = 'IRON'
+                child.usedAbility = true
+                child.pvx = math.cos(a) * spd
+                child.pvy = math.sin(a) * spd
+                self.addWorld(child)
+                child.setXY(x, y).setTag('shot').setBody('dynamic', {
+                    rotate = true,
+                    bounce = 0.42,
+                    friction = 0.3,
+                })
+                child.setDx(child.pvx).setDy(child.pvy).setDrot(320)
+                self.shots:push(child)
+            end
+            self.popup(x, y - 10, 'SPLIT x3!', '#4ade80')
+        elseif s.ammo == 'BOMB' then
+            s.dead = true
+            s.remove()
+            self.detonate(x, y, 142, 680)
+        end
+        self.fireCd = 0.32
+    end
+
+    func cycleAmmo()
+        if len(self.ammoQueue) <= 1 then return end
+        let first = self.ammoQueue[0]
+        let nextQ = {}
+        for i = 1, len(self.ammoQueue) - 1 do
+            nextQ:push(self.ammoQueue[i])
+        end
+        nextQ:push(first)
+        self.ammoQueue = nextQ
+        sfxBounce.play()
+        self.rebuildAmmoIcons()
+        self.refreshHud()
+    end
+
+    -- ------------------------------------------------------------ HUD & 결과 모달
+
+    func rebuildAmmoIcons()
+        self.ammoIcons.clear()
+        for i = 0, len(self.ammoQueue) - 1 do
+            let kind = self.ammoQueue[i]
+            let r = if i == 0 then 7 else 5
+            let ic = px.Circle(r, AMMO_COL[kind]).setLineColor(if i == 0 then COL_GOLD else COL_WHITE)
+            self.ammoIcons.add(ic)
+            ic.setXY(24 + i * 20, 52)
+        end
+    end
+
+    func countAliveCores()
+        let n = 0
+        for c in self.cores do
+            if not c.dead then n += 1 end
+        end
+        return n
+    end
+
+    func refreshHud()
+        self.stageTxt.setText(STAGE_NAMES[curStage])
+        let left = self.countAliveCores()
+        self.coreTxt.setText('CORES {left}')
+        if len(self.ammoQueue) > 0 then
+            let k = self.ammoQueue[0]
+            self.ammoLabel.setText('{k}: {AMMO_HINT[k]}').setColor(AMMO_COL[k])
+        elseif self.activeSpecial ~= nil and not self.activeSpecial.dead and not self.activeSpecial.usedAbility then
+            self.ammoLabel.setText('CLICK/Z: TRIGGER {self.activeSpecial.ammo}!').setColor(COL_GOLD)
+        else
+            self.ammoLabel.setText('NO AMMO LEFT').setColor(COL_SUB)
+        end
+        let shownScore = if self.state == 'cleared' then totalScore else totalScore + self.stageScore
+        self.scoreTxt.setText('SCORE {shownScore}')
+    end
+
+    func showModal(title, line1, line2, borderCol, stars)
+        self.modalGroup.clear()
+        let g = self.modalGroup
+        let dim = px.Rect(WIDTH, HEIGHT, '#020617')
+        g.add(dim)
+        dim.setXY(WIDTH / 2, HEIGHT / 2).setAlpha(0.55)
+
+        let card = px.RoundRect(320, 150, '#0f172a').setCornerRadius(10).setLineColor(borderCol).setLineWidth(2)
+        g.add(card)
+        card.setXY(WIDTH / 2, HEIGHT / 2)
+
+        let t = px.Text(title, borderCol).setScale(2)
+        g.add(t)
+        t.setXY(WIDTH / 2, HEIGHT / 2 - 42)
+
+        if stars > 0 then
+            for i = 0, 2 do
+                let st = px.Star(13, if i < stars then COL_GOLD else '#334155').setLineColor(COL_WHITE)
+                g.add(st)
+                st.setXY(WIDTH / 2 - 40 + i * 40, HEIGHT / 2 - 4)
+                if i < stars then
+                    st.wave({time = 0.6, scale = 1.2}, px.INF)
+                end
+            end
+        end
+
+        let l1 = px.Text(line1, COL_WHITE)
+        g.add(l1)
+        l1.setXY(WIDTH / 2, HEIGHT / 2 + 28)
+
+        let l2 = px.Text(line2, COL_GOLD)
+        g.add(l2)
+        l2.setXY(WIDTH / 2, HEIGHT / 2 + 52)
+    end
+
+    -- ------------------------------------------------------------ 프레임 갱신
+
+    func updateAimArc()
+        let showArc = self.state == 'play' and len(self.ammoQueue) > 0 and (self.activeSpecial == nil or self.activeSpecial.dead or self.activeSpecial.usedAbility)
+        let mx = CANNON_X + math.cos(self.aimAng) * 32
+        let my = CANNON_Y + math.sin(self.aimAng) * 32
+        let vx = math.cos(self.aimAng) * self.aimSpd
+        let vy = math.sin(self.aimAng) * self.aimSpd
+        for i = 0, len(self.aimDots) - 1 do
+            let dot = self.aimDots[i]
+            if not showArc then
+                dot.hide()
+            else
+                let t = (i + 1) * 0.055
+                let px0 = mx + vx * t
+                let py0 = my + vy * t + 0.5 * GRAV * t * t
+                if py0 >= GROUND_Y or px0 > WIDTH then
+                    dot.hide()
+                else
+                    dot.show().setXY(px0, py0)
+                end
+            end
+        end
+    end
+
+    func update(dt)
+        if self.graceTimer > 0 then self.graceTimer -= dt end
+        if self.fireCd > 0 then self.fireCd -= dt end
+        if self.hitSfxCd > 0 then self.hitSfxCd -= dt end
+
+        -- 스테이지 바로가기 (1~6) 및 리셋 (C)
+        if px.keyPressed('1') then
+            self.loadStage(0)
+            return
+        elseif px.keyPressed('2') then
+            self.loadStage(1)
+            return
+        elseif px.keyPressed('3') then
+            self.loadStage(2)
+            return
+        elseif px.keyPressed('4') then
+            self.loadStage(3)
+            return
+        elseif px.keyPressed('5') then
+            self.loadStage(4)
+            return
+        elseif px.keyPressed('6') then
+            self.loadStage(5)
+            return
+        elseif px.pressed('x') then
+            self.loadStage(curStage)
+            return
+        end
+
+        -- 모달 상태 처리 (클리어 / 실패)
+        if self.state == 'cleared' then
+            if px.pressed('start') or px.pressed('a') or px.mousePressed('left') then
+                if curStage + 1 < len(STAGE_NAMES) then
+                    self.loadStage(curStage + 1)
+                else
+                    px.goto(global.VictoryScene, 'slideRight', 0.35)
+                end
+            end
+            return
+        elseif self.state == 'failed' then
+            if px.pressed('start') or px.pressed('a') or px.mousePressed('left') then
+                self.loadStage(curStage)
+            end
+            return
+        end
+
+        -- 마우스 조준 또는 키보드 조준
+        let mx = px.mouseX()
+        let my = px.mouseY()
+        if mx >= 0 and my >= 36 and my <= HEIGHT - 20 then
+            let dx = math.max(12, mx - CANNON_X)
+            let dy = my - CANNON_Y
+            let a = math.atan(dy, dx)
+            if a < -82 then a = -82 end
+            if a > 12 then a = 12 end
+            self.aimAng = a
+            let dist = math.sqrt(dx * dx + dy * dy)
+            self.aimSpd = math.max(280, math.min(820, dist * 3.15))
+        end
+        if px.down('up') then self.aimAng = math.max(-82, self.aimAng - 55 * dt) end
+        if px.down('down') then self.aimAng = math.min(12, self.aimAng + 55 * dt) end
+        if px.down('right') then self.aimSpd = math.min(820, self.aimSpd + 280 * dt) end
+        if px.down('left') then self.aimSpd = math.max(280, self.aimSpd - 280 * dt) end
+        self.cannonBarrel.setRot(self.aimAng)
+        self.updateAimArc()
+
+        -- 포탄 종류 순환 (우클릭 또는 X)
+        if px.pressed('b') or px.mousePressed('right') then
+            self.cycleAmmo()
+        end
+
+        -- 발사 또는 공중 특수 능력 발동 (좌클릭 또는 Z)
+        if px.pressed('a') or px.mousePressed('left') then
+            if self.activeSpecial ~= nil and not self.activeSpecial.dead and not self.activeSpecial.usedAbility then
+                self.triggerAbility(self.activeSpecial)
+            elseif self.fireCd <= 0 and len(self.ammoQueue) > 0 then
+                self.fireShot()
+            end
+        end
+
+        -- 비행 중인 포탄 갱신 (연기 궤적 + BOMB 자동 폭발 카운트다운 + 정지 체크)
+        let activeMotion = false
+        for s in self.shots do
+            if not s.dead and s.getBody() == 'dynamic' then
+                s.age += dt
+                s.pvx = s.getDx()
+                s.pvy = s.getDy()
+                let spd2 = s.pvx * s.pvx + s.pvy * s.pvy
+                if spd2 > 400 and s.age < 4.0 then
+                    activeMotion = true
+                end
+                if spd2 > 14000 and s.age < 2.2 then
+                    s.trailCd -= dt
+                    if s.trailCd <= 0 then
+                        s.trailCd = 0.032
+                        let tr = px.Circle(2, '#e2e8f0')
+                        self.fx.add(tr)
+                        tr.setXY(s.getX(), s.getY()).setAlpha(0.65).setDalpha(-1.2).removeAfter(0.55)
+                    end
+                end
+                if s.bombTimer >= 0 then
+                    s.bombTimer -= dt
+                    if s.bombTimer <= 0 then
+                        self.triggerAbility(s)
+                    end
+                end
+                if s.getY() > HEIGHT + 40 or s.getX() > WIDTH + 60 or s.getX() < -60 then
+                    s.dead = true
+                    s.remove()
+                end
+            end
+        end
+
+        -- 파괴 가능 블록·코어의 직전 속도(pvx, pvy) 갱신 + 슬라임 얼굴 동기화 + 화면 밖 이탈 판정
+        for p in self.pieces do
+            if not p.dead and p.getBody() == 'dynamic' then
+                p.pvx = p.getDx()
+                p.pvy = p.getDy()
+                if p.pvx * p.pvx + p.pvy * p.pvy > 900 then
+                    activeMotion = true
+                end
+                if p.mat == 'core' and p.face ~= nil then
+                    let gp = p.getGlobalXY(0, -10)
+                    p.face.setXY(gp.x, gp.y).setRot(p.getRot())
+                end
+                if p.getY() > HEIGHT + 30 or p.getX() > WIDTH + 50 or p.getX() < -50 then
+                    self.destroyPiece(p)
+                end
+            end
+        end
+
+        -- 승패 판정
+        let leftCores = self.countAliveCores()
+        if self.state == 'play' then
+            if leftCores == 0 then
+                self.state = 'winning'
+                self.stateTimer = 0.95
+            elseif len(self.ammoQueue) == 0 and (self.activeSpecial == nil or self.activeSpecial.dead or self.activeSpecial.usedAbility) then
+                if activeMotion then
+                    self.outTimer = 0
+                else
+                    self.outTimer += dt
+                    if self.outTimer >= 1.35 then
+                        self.state = 'failed'
+                        self.showModal('OUT OF AMMO', 'CORES LEFT: {leftCores}', 'CLICK / C: RETRY STAGE', '#fb7185', 0)
+                    end
+                end
+            end
+        elseif self.state == 'winning' then
+            self.stateTimer -= dt
+            if self.stateTimer <= 0 then
+                self.state = 'cleared'
+                let unused = len(self.ammoQueue)
+                let bonus = unused * 1000
+                self.stageScore += bonus
+                totalScore += self.stageScore
+                let stars = 1
+                if unused >= 2 then stars = 3 elseif unused >= 1 then stars = 2 end
+                if stars > stageStars[curStage] then
+                    totalStars += stars - stageStars[curStage]
+                    stageStars[curStage] = stars
+                end
+                sfxWin.play()
+                let nextMsg = if curStage + 1 < len(STAGE_NAMES) then 'CLICK / ENTER: NEXT STAGE' else 'CLICK / ENTER: VICTORY!'
+                self.showModal('STAGE CLEAR!', 'STAGE +{self.stageScore}  (AMMO BONUS +{bonus})', nextMsg, COL_CORE, stars)
+            end
+        end
+
+        self.refreshHud()
+    end
+end
+
+-- ---------------------------------------------------------------- 타이틀 씬 (배경 라이브 물리 미니 성채!)
+
+class TitleScene(px.Scene)
+    let demoWorld = nil
+    let demoCd = 0
+
+    func init()
+        super.init()
+        px.setGravity(0, GRAV)
+        self.demoWorld = px.Group().setXY(0, 0)
+        self.spawnDemo()
+
+        px.Text('CASTLE CRUSH', COL_GOLD).setScale(4).setXY(WIDTH / 2, 108)
+        px.Text('BOX2D PHYSICS SIEGE PUZZLE', '#7dd3fc').setScale(2).setXY(WIDTH / 2, 152)
+
+        px.RoundRect(240, 42, '#172554').setCornerRadius(10).setLineColor(COL_GOLD).setLineWidth(2).setXY(WIDTH / 2, 232)
+        let startTxt = px.Text('CLICK OR PRESS Z TO PLAY', COL_GOLD).setXY(WIDTH / 2, 232)
+        startTxt.wave({time = 1.0, scale = 1.08}, px.INF)
+
+        px.Text('4 AMMO TYPES: IRON / BOUNCER / x3 SPLIT / BOMB', COL_SUB).setXY(WIDTH / 2, 286)
+        px.Text('6 STAGES: DOMINOES, BUMPERS, SHIELDS, WINDMILLS, ANTI-GRAV TNT', COL_SUB).setXY(WIDTH / 2, 304)
+    end
+
+    func spawnDemo()
+        self.demoWorld.clear()
+        let g = self.demoWorld
+        let fl = px.Rect(WIDTH, 18, '#3f6212')
+        g.add(fl)
+        fl.setAnchor(0.5, 0).setXY(WIDTH / 2, GROUND_Y).setBody('static')
+        let gr = px.Rect(WIDTH, 5, '#65a30d')
+        g.add(gr)
+        gr.setAnchor(0.5, 0).setXY(WIDTH / 2, GROUND_Y)
+
+        -- 타이틀 하단에 자동으로 무너지는 미니 블록 성채 데모
+        for row = 0, 4 do
+            for c = 0, 4 - row do
+                let b = px.Rect(18, 16, if (row + c) % 2 == 0 then COL_WOOD else COL_ICE).setLineColor('#1e293b')
+                g.add(b)
+                b.setAnchor(0.5, 1).setXY(420 + row * 9 + c * 19, GROUND_Y - row * 16)
+                    .setBody('dynamic', {rotate = true, friction = 0.55})
+            end
+        end
+        let ball = px.Circle(10, '#fb923c').setLineColor(COL_WHITE).setLineWidth(2)
+        g.add(ball)
+        ball.setXY(110, 390).setBody('dynamic', {rotate = true, bounce = 0.45}).setDx(430).setDy(-220)
+        self.demoCd = 3.2
+    end
+
+    func update(dt)
+        self.demoCd -= dt
+        if self.demoCd <= 0 then
+            self.spawnDemo()
+        end
+        if px.pressed('a') or px.pressed('start') or px.mousePressed('left') then
+            curStage = 0
+            totalScore = 0
+            totalStars = 0
+            stageStars = {0, 0, 0, 0, 0, 0}
+            sfxFire.play()
+            px.goto(global.PlayScene, 'slideRight', 0.35)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 최종 승리 씬
+
+class VictoryScene(px.Scene)
+    let scoreTxt = nil
+    let starTxt = nil
+
+    func init()
+        super.init()
+        px.Text('VICTORY!', COL_GOLD).setScale(4).setXY(WIDTH / 2, 118)
+        px.Text('ALL 6 FORTRESSES CRUSHED!', '#4ade80').setScale(2).setXY(WIDTH / 2, 166)
+
+        self.scoreTxt = px.Text('', COL_WHITE).setScale(2).setXY(WIDTH / 2, 230)
+        self.starTxt = px.Text('', COL_GOLD).setScale(2).setXY(WIDTH / 2, 268)
+
+        px.RoundRect(260, 40, '#172554').setCornerRadius(10).setLineColor('#38bdf8').setLineWidth(2).setXY(WIDTH / 2, 340)
+        px.Text('CLICK OR Z: PLAY AGAIN', '#7dd3fc').setXY(WIDTH / 2, 340)
+    end
+
+    func beforeShow()
+        self.scoreTxt.setText('FINAL SCORE  {totalScore}')
+        self.starTxt.setText('STARS  {totalStars} / 18')
+        sfxWin.play()
+    end
+
+    func update(dt)
+        if px.pressed('a') or px.pressed('start') or px.mousePressed('left') then
+            curStage = 0
+            totalScore = 0
+            totalStars = 0
+            stageStars = {0, 0, 0, 0, 0, 0}
+            px.goto(global.PlayScene, 'slideRight', 0.35)
+        end
+    end
+end
+
+-- 씬 클래스 등록 및 시작
+global.TitleScene = TitleScene
+global.PlayScene = PlayScene
+global.VictoryScene = VictoryScene
+px.goto(TitleScene)

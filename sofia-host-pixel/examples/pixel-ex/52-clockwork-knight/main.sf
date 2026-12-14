@@ -1,0 +1,1077 @@
+-- 52-clockwork-knight: 복합개체(애니메이션) 편집기 쇼케이스 — 태엽 기사단 결투장
+--   Sofia IDE의 복합개체 편집기로 만든 두 캐릭터(ani/knight, ani/golem)를
+--   import 하여 조작·타격·마커 이벤트(onEvent)·FK 뼈대 시각화·일시정지를 시연한다.
+--   IDE에서 ani/knight/ani-knight.json 또는 ani/golem/ani-golem.json을 열면
+--   부품 트리(group·image·sprite·shape), 키프레임 트랙, 보간 곡선, 이름표(marker)를 직접 고칠 수 있다.
+
+import pixel as px
+import ani.knight.knight
+import ani.golem.golem
+
+const W = 640
+const H = 400
+const GROUND_Y = 308
+const CHAR_SCALE = 2.4
+const ARENA_MIN_X = 88
+const ARENA_MAX_X = 552
+const GOLEM_HOME_X = 438
+const MAX_GOLEM_HP = 100
+
+-- 결정론적 난수 (LCG)
+let rngState = 24681357
+func rngNext()
+    rngState = (rngState * 1103515245 + 12345) % 2147483648
+    return rngState
+end
+func rngRange(lo, hi)
+    return lo + (rngNext() % 10000) / 10000 * (hi - lo)
+end
+
+-- 효과음
+let sndStep  = px.Sound(here('sounds/step.wav')).setVolume(0.45)
+let sndSlash = px.Sound(here('sounds/slash.wav')).setVolume(0.65)
+let sndClang = px.Sound(here('sounds/clang.wav')).setVolume(0.65)
+let sndJump  = px.Sound(here('sounds/jump.wav')).setVolume(0.55)
+let sndKo    = px.Sound(here('sounds/ko.wav')).setVolume(0.75)
+let sndCheer = px.Sound(here('sounds/cheer.wav')).setVolume(0.6)
+
+-- =========================================================================
+-- 1. 월드 레이어 (카메라 흔들림 대상)
+-- =========================================================================
+let world = px.Group().setXY(0, 0)
+
+let bgLayer     = px.Group()
+world.add(bgLayer)
+bgLayer.setXY(0, 0)
+
+let shadowLayer = px.Group()
+world.add(shadowLayer)
+shadowLayer.setXY(0, 0)
+
+let actorLayer  = px.Group()
+world.add(actorLayer)
+actorLayer.setXY(0, 0)
+
+let fxLayer     = px.Group()
+world.add(fxLayer)
+fxLayer.setXY(0, 0)
+
+let boneLayer   = px.Group()
+world.add(boneLayer)
+boneLayer.setXY(0, 0)
+
+-- ---- 하늘 · 달 · 별 · 시계탑 배경 ----
+let sky = px.Rect(W, 316, '#121a36')
+sky.setGradient({
+    {0.0, '#090e21'},
+    {0.48, '#152248'},
+    {0.84, '#24325c'},
+    {1.0, '#333b62'},
+}, 90)
+bgLayer.add(sky)
+sky.setXY(W / 2, 158)
+
+-- 반짝이는 별
+let stars = {}
+for i = 0, 35 do
+    let sx = rngRange(14, W - 14)
+    let sy = rngRange(44, 178)
+    let sz = if (i % 5) == 0 then 2 else 1
+    let st = px.Rect(sz, sz, if (i % 3) == 0 then '#c8e4ff' else '#ffecc4')
+    bgLayer.add(st)
+    st.setXY(sx, sy)
+    stars:push({obj = st, ph = rngRange(0, 360), spd = rngRange(45, 130)})
+end
+
+-- 달과 후광
+let moonGlow = px.Circle(78, '#7aa4ff')
+moonGlow.setRadialGradient({
+    {0.0, '#d8ecff70'},
+    {0.4, '#7aa4ff2e'},
+    {1.0, '#4466bb00'},
+})
+moonGlow.setBlend('add')
+bgLayer.add(moonGlow)
+moonGlow.setXY(508, 102)
+
+let moonDisc = px.Circle(28, '#eef5ff')
+moonDisc.setRadialGradient({
+    {0.0, '#ffffff'},
+    {0.72, '#dceaff'},
+    {1.0, '#9cb8e8'},
+}, -0.25, -0.25)
+bgLayer.add(moonDisc)
+moonDisc.setXY(508, 102)
+
+-- 원경 시계탑 실루엣
+let farTowers = {
+    {62,  160, 44, 150, '#121933'},
+    {132, 182, 56, 128, '#141d3a'},
+    {214, 198, 72, 112, '#131b36'},
+    {320, 146, 62, 164, '#162040'},
+    {402, 188, 66, 122, '#141d3a'},
+    {574, 166, 54, 144, '#121933'},
+}
+for i = 0, len(farTowers) - 1 do
+    let tw = farTowers[i]
+    let r = px.Rect(tw[2], tw[3], tw[4])
+    bgLayer.add(r)
+    r.setXY(tw[0], tw[1] + tw[3] / 2)
+end
+
+-- 중앙 시계탑 뾰족 지붕 + 시계 문자판
+let spire = px.Shape({{0, -48}, {34, 0}, {-34, 0}}, '#162040')
+bgLayer.add(spire)
+spire.setXY(320, 146)
+
+let clockRim = px.Circle(18, '#38466e')
+bgLayer.add(clockRim)
+clockRim.setXY(320, 178)
+
+let clockFace = px.Circle(15, '#1d2748')
+bgLayer.add(clockFace)
+clockFace.setXY(320, 178)
+
+let clockHandMin = px.Rect(2, 12, '#e6b85c')
+clockHandMin.setAnchor(0.5, 0.85)
+bgLayer.add(clockHandMin)
+clockHandMin.setXY(320, 178)
+
+let clockHandHr = px.Rect(2, 8, '#90b4e8')
+clockHandHr.setAnchor(0.5, 0.85)
+bgLayer.add(clockHandHr)
+clockHandHr.setXY(320, 178)
+
+-- 중경 성벽 난간 & 아치 기둥
+let parapet = px.Rect(W, 30, '#1c2440')
+parapet.setGradient('#263152', '#171d33', 90)
+bgLayer.add(parapet)
+parapet.setXY(W / 2, GROUND_Y - 15)
+
+for i = 0, 15 do
+    let cx = 20 + i * 40
+    let merlon = px.Rect(20, 12, '#283457')
+    bgLayer.add(merlon)
+    merlon.setXY(cx, GROUND_Y - 34)
+end
+
+-- ---- 바닥 석조 광장 ----
+let floorBase = px.Rect(W, 64, '#242b44')
+floorBase.setGradient({
+    {0.0, '#364166'},
+    {0.18, '#28304d'},
+    {1.0, '#161b2e'},
+}, 90)
+bgLayer.add(floorBase)
+floorBase.setXY(W / 2, GROUND_Y + 32)
+
+let floorTrim = px.Rect(W, 3, '#576899')
+bgLayer.add(floorTrim)
+floorTrim.setXY(W / 2, GROUND_Y + 1)
+
+for i = 0, 15 do
+    let tx = 20 + i * 40
+    let slab = px.Rect(36, 16, '#2d3657')
+    slab.setGradient('#3a466e', '#232b45', 90)
+    bgLayer.add(slab)
+    slab.setXY(tx, GROUND_Y + 13)
+end
+
+-- 좌우 화로(브레이저) + 일렁이는 불빛
+let braziers = {}
+let brazierXs = {46, W - 46}
+for i = 0, 1 do
+    let bx = brazierXs[i]
+    let stand = px.Shape({{-10, 0}, {10, 0}, {6, -24}, {-6, -24}}, '#2d3247')
+    bgLayer.add(stand)
+    stand.setXY(bx, GROUND_Y)
+
+    let bowl = px.Shape({{-14, -24}, {14, -24}, {10, -34}, {-10, -34}}, '#464d6b')
+    bgLayer.add(bowl)
+    bowl.setXY(bx, GROUND_Y)
+
+    let glow = px.Circle(58, '#ff9933')
+    glow.setRadialGradient({
+        {0.0, '#ffcf6e68'},
+        {0.45, '#ff772226'},
+        {1.0, '#ff440000'},
+    })
+    glow.setBlend('add')
+    bgLayer.add(glow)
+    glow.setXY(bx, GROUND_Y - 40)
+
+    let flameOuter = px.Shape({{0, -18}, {8, -4}, {5, 4}, {-5, 4}, {-8, -4}}, '#ff7b24')
+    flameOuter.setAnchor(0.5, 0.85)
+    bgLayer.add(flameOuter)
+    flameOuter.setXY(bx, GROUND_Y - 34)
+
+    let flameInner = px.Shape({{0, -11}, {4, -2}, {2, 3}, {-2, 3}, {-4, -2}}, '#fff099')
+    flameInner.setAnchor(0.5, 0.85)
+    bgLayer.add(flameInner)
+    flameInner.setXY(bx, GROUND_Y - 34)
+
+    braziers:push({x = bx, y = GROUND_Y - 38, glow = glow, outer = flameOuter, inner = flameInner, ph = i * 140})
+end
+
+-- ---- 캐릭터 발밑 그림자 ----
+let knightShadow = px.Circle(26, '#070a14')
+knightShadow.setScaleY(0.28)
+knightShadow.setAlpha(0.55)
+shadowLayer.add(knightShadow)
+knightShadow.setXY(210, GROUND_Y + 3)
+
+let golemShadow = px.Circle(30, '#070a14')
+golemShadow.setScaleY(0.28)
+golemShadow.setAlpha(0.58)
+shadowLayer.add(golemShadow)
+golemShadow.setXY(GOLEM_HOME_X, GROUND_Y + 3)
+
+-- =========================================================================
+-- 2. 복합개체 캐릭터 생성 (ani.knight.knight & ani.golem.golem)
+-- =========================================================================
+let kHero = knight.spawn(210, GROUND_Y)
+actorLayer.add(kHero)
+kHero.setXY(210, GROUND_Y)
+kHero.setScaleX(CHAR_SCALE)
+kHero.setScaleY(CHAR_SCALE)
+
+let gDummy = golem.spawn(GOLEM_HOME_X, GROUND_Y)
+actorLayer.add(gDummy)
+gDummy.setXY(GOLEM_HOME_X, GROUND_Y)
+gDummy.setScaleX(CHAR_SCALE)
+gDummy.setScaleY(CHAR_SCALE)
+
+-- 골렘 머리 위 가드(내구도) 바
+let golemHud = px.Group()
+actorLayer.add(golemHud)
+golemHud.setXY(GOLEM_HOME_X, GROUND_Y - 122)
+
+let golemBarBg = px.Rect(68, 8, '#101526')
+golemHud.add(golemBarBg)
+golemBarBg.setXY(0, 0)
+
+let golemBarFill = px.Rect(64, 4, '#f2b830')
+golemBarFill.setAnchor(0, 0.5)
+golemHud.add(golemBarFill)
+golemBarFill.setXY(-32, 0)
+
+let golemLabel = px.Text('훈련 골렘', '#d4def8')
+golemLabel.setFont('galmuri').setFontSize(12)
+golemHud.add(golemLabel)
+golemLabel.setXY(0, -13)
+
+-- =========================================================================
+-- 3. 파티클 · 충격파 · 대미지 팝업 · FK 뼈대 시각화
+-- =========================================================================
+let particles = {}
+let rings = {}
+let popups = {}
+
+func spawnParticle(x, y, vx, vy, sz, col, life, grav, isAdd)
+    let p = px.Rect(sz, sz, col)
+    if isAdd then
+        p.setBlend('add')
+    end
+    fxLayer.add(p)
+    p.setXY(x, y)
+    particles:push({obj = p, x = x, y = y, vx = vx, vy = vy, life = life, maxLife = life, grav = grav, rotSpd = rngRange(-240, 240)})
+end
+
+func spawnRing(x, y, r0, r1, col, life)
+    let c = px.Circle(r0, nil)
+    c.setLineColor(col).setLineWidth(2)
+    c.setBlend('add')
+    fxLayer.add(c)
+    c.setXY(x, y)
+    rings:push({obj = c, r0 = r0, r1 = r1, life = life, maxLife = life})
+end
+
+func spawnPopup(x, y, msg, col)
+    let t = px.Text(msg, col)
+    t.setFont('galmuri').setFontSize(12)
+    fxLayer.add(t)
+    t.setXY(x, y)
+    popups:push({obj = t, x = x, y = y, vy = -44, life = 0.72, maxLife = 0.72})
+end
+
+func spawnDust(x, y, count, spread)
+    for i = 0, count - 1 do
+        let vx = rngRange(-spread, spread)
+        let vy = rngRange(-38, -10)
+        let sz = if (i % 2) == 0 then 4 else 3
+        spawnParticle(x + rngRange(-6, 6), y, vx, vy, sz, '#8f9bb8', rngRange(0.24, 0.44), 95, false)
+    end
+end
+
+func spawnSparks(x, y, count, col1, col2)
+    for i = 0, count - 1 do
+        let ang = rngRange(0, 360)
+        let spd = rngRange(55, 195)
+        let vx = math.cos(ang) * spd
+        let vy = math.sin(ang) * spd - 30
+        let col = if (i % 2) == 0 then col1 else col2
+        spawnParticle(x, y, vx, vy, if (i % 3) == 0 then 4 else 2, col, rngRange(0.22, 0.48), 260, true)
+    end
+end
+
+func spawnConfetti(x, y, count)
+    let cols = {'#ffe066', '#7ef9ff', '#ff5c77', '#8cf080', '#ffffff'}
+    for i = 0, count - 1 do
+        let vx = rngRange(-95, 95)
+        let vy = rngRange(-170, -75)
+        let col = cols[i % len(cols)]
+        spawnParticle(x + rngRange(-16, 16), y, vx, vy, 4, col, rngRange(0.65, 1.15), 210, false)
+    end
+end
+
+-- FK 뼈대 오버레이 (h.part(id).getGlobalXY() 를 실시간으로 연결)
+let showBones = false
+let knightEdges = {
+    {'root', 'leg_back'},
+    {'root', 'leg_front'},
+    {'root', 'arm_back'},
+    {'root', 'body_piv'},
+    {'body_piv', 'head_piv'},
+    {'body_piv', 'arm_front'},
+    {'arm_front', 'wrist'},
+    {'wrist', 'sword'},
+}
+let golemEdges = {
+    {'root', 'chassis'},
+    {'chassis', 'arm_l'},
+    {'chassis', 'arm_r'},
+    {'chassis', 'eye'},
+}
+let boneLines = {}
+let boneDots = {}
+
+func makeBoneEdge(col)
+    let bar = px.Rect(64, 2, col)
+    bar.setAnchor(0, 0.5)
+    bar.setAlpha(0.9)
+    bar.hide()
+    boneLayer.add(bar)
+    return bar
+end
+
+func makeBoneDot(col)
+    let dot = px.Circle(3, col)
+    dot.setLineColor('#0b1024').setLineWidth(1)
+    dot.hide()
+    boneLayer.add(dot)
+    return dot
+end
+
+for i = 0, len(knightEdges) - 1 do
+    boneLines:push({who = 'k', a = knightEdges[i][0], b = knightEdges[i][1], obj = makeBoneEdge('#5ceeff')})
+end
+for i = 0, len(golemEdges) - 1 do
+    boneLines:push({who = 'g', a = golemEdges[i][0], b = golemEdges[i][1], obj = makeBoneEdge('#ffc452')})
+end
+
+let knightJointIds = {'root', 'body_piv', 'head_piv', 'leg_back', 'leg_front', 'arm_back', 'arm_front', 'wrist', 'sword'}
+let golemJointIds  = {'root', 'chassis', 'arm_l', 'arm_r', 'eye'}
+for i = 0, len(knightJointIds) - 1 do
+    boneDots:push({who = 'k', id = knightJointIds[i], obj = makeBoneDot('#a8fbff')})
+end
+for i = 0, len(golemJointIds) - 1 do
+    boneDots:push({who = 'g', id = golemJointIds[i], obj = makeBoneDot('#ffe08c')})
+end
+
+func updateBonesOverlay()
+    if not showBones then
+        for i = 0, len(boneLines) - 1 do boneLines[i].obj.hide() end
+        for i = 0, len(boneDots) - 1 do boneDots[i].obj.hide() end
+        return
+    end
+    for i = 0, len(boneLines) - 1 do
+        let e = boneLines[i]
+        let h = if e.who == 'k' then kHero else gDummy
+        let p1 = h.part(e.a).getGlobalXY()
+        let p2 = h.part(e.b).getGlobalXY()
+        let dx = p2.x - p1.x
+        let dy = p2.y - p1.y
+        let dist = math.sqrt(dx * dx + dy * dy)
+        if dist > 0.5 then
+            e.obj.show()
+            e.obj.setXY(p1.x, p1.y)
+            e.obj.setScaleX(dist / 64)
+            e.obj.setRot(math.atan(dy, dx))
+        else
+            e.obj.hide()
+        end
+    end
+    for i = 0, len(boneDots) - 1 do
+        let d = boneDots[i]
+        let h = if d.who == 'k' then kHero else gDummy
+        let p = h.part(d.id).getGlobalXY()
+        d.obj.show()
+        d.obj.setXY(p.x, p.y)
+    end
+end
+
+-- =========================================================================
+-- 4. 상단 HUD & 하단 도크 UI (UI 레이어 — 카메라 흔들림 없음)
+-- =========================================================================
+let uiLayer = px.Group().setXY(0, 0)
+
+-- 상단 바
+let topBar = px.Rect(W, 38, '#0b1024')
+topBar.setAlpha(0.88)
+uiLayer.add(topBar)
+topBar.setXY(W / 2, 19)
+
+let topLine = px.Rect(W, 1, '#586999')
+uiLayer.add(topLine)
+topLine.setXY(W / 2, 38)
+
+let titleTxt = px.Text('태엽 기사단 · 복합개체 애니메이션', '#eef4ff')
+titleTxt.setFont('galmuri').setFontSize(12).setAnchor(0, 0.5)
+uiLayer.add(titleTxt)
+titleTxt.setXY(12, 13)
+
+let subTxt = px.Text('ani-knight.json · ani-golem.json', '#8ea3d1')
+subTxt.setFont('galmuri').setFontSize(12).setAnchor(0, 0.5)
+uiLayer.add(subTxt)
+subTxt.setXY(12, 28)
+
+let stateKnightTxt = px.Text('기사: idle', '#7ef9ff')
+stateKnightTxt.setFont('galmuri').setFontSize(12).setAnchor(0, 0.5)
+uiLayer.add(stateKnightTxt)
+stateKnightTxt.setXY(258, 13)
+
+let stateGolemTxt = px.Text('골렘: idle', '#ffd166')
+stateGolemTxt.setFont('galmuri').setFontSize(12).setAnchor(0, 0.5)
+uiLayer.add(stateGolemTxt)
+stateGolemTxt.setXY(258, 28)
+
+let comboTxt = px.Text('연타: 0', '#ffb454')
+comboTxt.setFont('galmuri').setFontSize(12).setAnchor(0, 0.5)
+uiLayer.add(comboTxt)
+comboTxt.setXY(368, 20)
+
+-- 실시간 마커 이벤트 피드 알약
+let eventPillBg = px.Rect(184, 22, '#172347')
+eventPillBg.setLineColor('#4765a8').setLineWidth(1)
+uiLayer.add(eventPillBg)
+eventPillBg.setXY(W - 102, 19)
+
+let eventTxt = px.Text('onEvent 대기 중', '#a5bce8')
+eventTxt.setFont('galmuri').setFontSize(12)
+uiLayer.add(eventTxt)
+eventTxt.setXY(W - 102, 19)
+
+-- 일시정지 배너 (숨김 상태 시작)
+let pauseBg = px.Rect(220, 28, '#101830')
+pauseBg.setAlpha(0.92).setLineColor('#ffd166').setLineWidth(1)
+pauseBg.hide()
+uiLayer.add(pauseBg)
+pauseBg.setXY(W / 2, 74)
+
+let pauseTxt = px.Text('일시정지  (h.pause() 적용 중)', '#ffe066')
+pauseTxt.setFont('galmuri').setFontSize(12)
+pauseTxt.hide()
+uiLayer.add(pauseTxt)
+pauseTxt.setXY(W / 2, 74)
+
+-- 하단 도크
+let dockBg = px.Rect(W, 52, '#0a0f21')
+dockBg.setAlpha(0.92)
+uiLayer.add(dockBg)
+dockBg.setXY(W / 2, H - 26)
+
+let dockLine = px.Rect(W, 1, '#586999')
+uiLayer.add(dockLine)
+dockLine.setXY(W / 2, H - 52)
+
+let hintTxt = px.Text('←→ 이동 · Space 점프 · Z/클릭 베기 · X 회전베기 · IDE에서 ani-knight.json 직접 편집', '#8d9ec4')
+hintTxt.setFont('galmuri').setFontSize(12)
+uiLayer.add(hintTxt)
+hintTxt.setXY(W / 2, H - 10)
+
+-- 도크 버튼 목록
+let dockButtons = {}
+func addDockBtn(id, label, x, y, w, h, kind)
+    let bg = px.Rect(w, h, '#1a2442')
+    bg.setLineColor('#475a8a').setLineWidth(1)
+    uiLayer.add(bg)
+    bg.setXY(x, y)
+    let txt = px.Text(label, '#d8e4ff')
+    txt.setFont('galmuri').setFontSize(12)
+    uiLayer.add(txt)
+    txt.setXY(x, y)
+    dockButtons:push({id = id, bg = bg, txt = txt, x = x, y = y, w = w, h = h, kind = kind})
+end
+
+let clipDefs = {
+    {'idle',    '1 대기'},
+    {'walk',    '2 걷기'},
+    {'jump',    '3 점프'},
+    {'attack',  '4 베기'},
+    {'spin',    '5 회전'},
+    {'victory', '6 승리'},
+}
+for i = 0, len(clipDefs) - 1 do
+    addDockBtn(clipDefs[i][0], clipDefs[i][1], 36 + i * 56, H - 34, 52, 22, 'clip')
+end
+
+addDockBtn('taunt', 'V 도발', 388, H - 34, 58, 22, 'act')
+addDockBtn('pause', 'P 정지', 452, H - 34, 58, 22, 'tog')
+addDockBtn('bones', 'B 뼈대', 516, H - 34, 58, 22, 'tog')
+addDockBtn('demo',  'A 자동', 580, H - 34, 58, 22, 'tog')
+
+-- =========================================================================
+-- 5. 게임·애니메이션 상태 및 이벤트 콜백
+-- =========================================================================
+let knightX = 210
+let facing = 1
+let actionLock = false
+let manualClipHold = nil
+let paused = false
+let autoDemo = true
+let demoTimer = 0
+let demoStep = 0
+let golemHp = MAX_GOLEM_HP
+let golemDown = false
+let comboCount = 0
+let comboTimer = 0
+let shakeMag = 0
+let eventFlash = 0
+let clockTime = 0
+let emberTimer = 0
+
+func showEvent(tag, col)
+    eventTxt.setText(tag)
+    eventTxt.setColor(col)
+    eventPillBg.setLineColor(col)
+    eventFlash = 0.55
+end
+
+func addShake(amt)
+    if amt > shakeMag then
+        shakeMag = amt
+    end
+end
+
+func refreshGolemBar()
+    let ratio = if golemHp < 0 then 0 else golemHp / MAX_GOLEM_HP
+    golemBarFill.setScaleX(ratio)
+    if ratio > 0.5 then
+        golemBarFill.setColor('#f2b830')
+    elseif ratio > 0.25 then
+        golemBarFill.setColor('#ff8c38')
+    else
+        golemBarFill.setColor('#ff4757')
+    end
+end
+
+func onGolemAnimEnd(me)
+    golemDown = false
+    gDummy.play('idle')
+end
+
+func damageGolem(dmg, isCrit, hitX, hitY)
+    if golemDown then
+        return
+    end
+    golemHp = golemHp - dmg
+    comboCount = comboCount + 1
+    comboTimer = 3.2
+    comboTxt.setText('연타: {comboCount}')
+    spawnSparks(hitX, hitY, if isCrit then 18 else 12, '#ffe066', '#7ef9ff')
+    spawnRing(hitX, hitY, 6, if isCrit then 42 else 30, '#ffe066', 0.25)
+    spawnPopup(GOLEM_HOME_X + rngRange(-14, 14), GROUND_Y - 102, if isCrit then '강타 -{dmg}!' else '-{dmg}', if isCrit then '#7ef9ff' else '#ffe066')
+    if golemHp <= 0 then
+        golemHp = 0
+        golemDown = true
+        refreshGolemBar()
+        addShake(7.5)
+        gDummy.play('ko', 1, onGolemAnimEnd)
+    else
+        refreshGolemBar()
+        addShake(if isCrit then 5.0 else 3.5)
+        gDummy.play('hit', 1, onGolemAnimEnd)
+    end
+end
+
+func trySwordHit(dmg, reach, isCrit)
+    let tip = kHero.part('sword').getGlobalXY()
+    spawnSparks(tip.x, tip.y, 8, '#7ef9ff', '#ffffff')
+    spawnRing(tip.x, tip.y, 5, 24, '#7ef9ff', 0.2)
+    let dx = GOLEM_HOME_X - knightX
+    let dist = math.abs(dx)
+    let facingOk = (dx * facing >= -24) or (reach > 120)
+    if dist <= reach and facingOk then
+        damageGolem(dmg, isCrit, (tip.x + GOLEM_HOME_X) * 0.5, tip.y)
+    end
+end
+
+func setKnightClip(name)
+    if kHero.playing() ~= name then
+        kHero.play(name)
+    end
+end
+
+func onKnightActionEnd(me)
+    actionLock = false
+    manualClipHold = nil
+    kHero.play('idle')
+end
+
+func triggerKnightClip(name, isManual)
+    if paused then
+        return
+    end
+    if isManual then
+        autoDemo = false
+    end
+    if name == 'idle' or name == 'walk' or name == 'victory' then
+        actionLock = false
+        manualClipHold = name
+        kHero.play(name)
+    else
+        actionLock = true
+        manualClipHold = nil
+        kHero.play(name, 1, onKnightActionEnd)
+    end
+end
+
+-- ---- 마커(onEvent) 콜백: 애니메이션 타임라인의 정확한 프레임에 발동! ----
+kHero.onEvent = func(ev)
+    showEvent('기사: {ev}', '#7ef9ff')
+    if ev == 'step_l' or ev == 'step_r' then
+        sndStep.play()
+        spawnDust(knightX - facing * 6, GROUND_Y, 4, 28)
+    elseif ev == 'jump_launch' then
+        sndJump.play()
+        spawnDust(knightX, GROUND_Y, 8, 55)
+        spawnRing(knightX, GROUND_Y - 4, 6, 26, '#90d8ff', 0.22)
+    elseif ev == 'land' then
+        sndStep.play()
+        addShake(2.2)
+        spawnDust(knightX, GROUND_Y, 9, 64)
+    elseif ev == 'windup' then
+        let corePos = kHero.part('core').getGlobalXY()
+        spawnRing(corePos.x, corePos.y, 4, 20, '#7ef9ff', 0.2)
+    elseif ev == 'slash_hit' then
+        sndSlash.play()
+        trySwordHit(26, 128, false)
+    elseif ev == 'spin_hit_1' then
+        sndSlash.play()
+        trySwordHit(24, 145, false)
+    elseif ev == 'spin_hit_2' then
+        sndSlash.play()
+        trySwordHit(28, 145, true)
+    elseif ev == 'cheer' then
+        sndCheer.play()
+        spawnConfetti(knightX, GROUND_Y - 108, 14)
+    end
+end
+
+gDummy.onEvent = func(ev)
+    showEvent('골렘: {ev}', '#ffd166')
+    if ev == 'clang' then
+        sndClang.play()
+        addShake(2.6)
+        let tp = gDummy.part('torso').getGlobalXY()
+        spawnRing(tp.x, tp.y, 8, 44, '#ffae42', 0.28)
+        spawnSparks(tp.x, tp.y, 7, '#ffd166', '#ff8c42')
+    elseif ev == 'recoil' then
+        sndClang.play()
+    elseif ev == 'collapse' then
+        sndKo.play()
+        addShake(7.0)
+        spawnDust(GOLEM_HOME_X + 24, GROUND_Y, 14, 85)
+        spawnSparks(GOLEM_HOME_X + 18, GROUND_Y - 20, 16, '#ffd166', '#ff5c5c')
+        spawnPopup(GOLEM_HOME_X + 12, GROUND_Y - 72, 'BREAK!!', '#ff6b6b')
+    elseif ev == 'reboot' then
+        golemHp = MAX_GOLEM_HP
+        refreshGolemBar()
+        let tp = gDummy.part('torso').getGlobalXY()
+        spawnRing(tp.x, tp.y, 8, 36, '#7ef9ff', 0.3)
+        spawnPopup(GOLEM_HOME_X, GROUND_Y - 94, '복구 완료', '#7ef9ff')
+    end
+end
+
+func togglePause()
+    paused = not paused
+    if paused then
+        kHero.pause()
+        gDummy.pause()
+        pauseBg.show()
+        pauseTxt.show()
+        showEvent('h.pause()', '#ffe066')
+    else
+        kHero.resume()
+        gDummy.resume()
+        pauseBg.hide()
+        pauseTxt.hide()
+        showEvent('h.resume()', '#8cf080')
+    end
+end
+
+func triggerTaunt()
+    if paused then
+        return
+    end
+    if not golemDown then
+        gDummy.play('taunt', 1, onGolemAnimEnd)
+    end
+end
+
+-- 시작 자세: 기사 걷기 + 골렘 대기 (자동 데모 시연 시작)
+kHero.play('idle')
+gDummy.play('idle')
+refreshGolemBar()
+
+-- =========================================================================
+-- 6. 입력 상태 & 자동 데모 안무
+-- =========================================================================
+
+func updateDockHighlight()
+    let curClip = kHero.playing()
+    for i = 0, len(dockButtons) - 1 do
+        let b = dockButtons[i]
+        let active = false
+        if b.kind == 'clip' then
+            active = (curClip == b.id)
+        elseif b.id == 'pause' then
+            active = paused
+        elseif b.id == 'bones' then
+            active = showBones
+        elseif b.id == 'demo' then
+            active = autoDemo
+        elseif b.id == 'taunt' then
+            active = (gDummy.playing() == 'taunt')
+        end
+        if active then
+            b.bg.setColor('#2a457d')
+            b.bg.setLineColor('#7ef9ff')
+            b.txt.setColor('#ffffff')
+        else
+            b.bg.setColor('#18213d')
+            b.bg.setLineColor('#3f507d')
+            b.txt.setColor('#c4d4f5')
+        end
+    end
+end
+
+func handleDockClick(mx, my)
+    for i = 0, len(dockButtons) - 1 do
+        let b = dockButtons[i]
+        if mx >= b.x - b.w / 2 and mx <= b.x + b.w / 2 and my >= b.y - b.h / 2 and my <= b.y + b.h / 2 then
+            if b.kind == 'clip' then
+                triggerKnightClip(b.id, true)
+            elseif b.id == 'taunt' then
+                autoDemo = false
+                triggerTaunt()
+            elseif b.id == 'pause' then
+                togglePause()
+            elseif b.id == 'bones' then
+                showBones = not showBones
+                showEvent(if showBones then 'FK 뼈대 ON' else 'FK 뼈대 OFF', '#7ef9ff')
+            elseif b.id == 'demo' then
+                autoDemo = not autoDemo
+                if autoDemo then
+                    manualClipHold = nil
+                    demoStep = 0
+                    demoTimer = 0
+                end
+                showEvent(if autoDemo then '자동 시연 ON' else '수동 조작', '#8cf080')
+            end
+            return true
+        end
+    end
+    return false
+end
+
+-- 자동 시연 안무: 이동 -> 베기 -> 도약 -> 회전베기(KO) -> 승리 -> 후퇴 -> 도발 반복
+func updateAutoDemo(dt)
+    demoTimer = demoTimer + dt
+    if demoStep == 0 then
+        -- 골렘 앞으로 걸어가기
+        let targetX = GOLEM_HOME_X - 92
+        if knightX < targetX - 3 then
+            facing = 1
+            knightX = knightX + 128 * dt
+            kHero.setScaleX(facing * CHAR_SCALE)
+            setKnightClip('walk')
+        else
+            knightX = targetX
+            demoStep = 1
+            demoTimer = 0
+            triggerKnightClip('attack', false)
+        end
+    elseif demoStep == 1 then
+        if (not actionLock) and demoTimer > 0.72 then
+            demoStep = 2
+            demoTimer = 0
+            triggerKnightClip('attack', false)
+        end
+    elseif demoStep == 2 then
+        if (not actionLock) and demoTimer > 0.72 then
+            demoStep = 3
+            demoTimer = 0
+            triggerKnightClip('spin', false)
+        end
+    elseif demoStep == 3 then
+        if (not actionLock) and demoTimer > 0.95 then
+            demoStep = 4
+            demoTimer = 0
+            triggerKnightClip('victory', false)
+        end
+    elseif demoStep == 4 then
+        if demoTimer > 1.35 then
+            demoStep = 5
+            demoTimer = 0
+            triggerKnightClip('jump', false)
+        end
+    elseif demoStep == 5 then
+        -- 점프하며 뒤로 도약
+        if knightX > 206 then
+            knightX = knightX - 165 * dt
+        end
+        if (not actionLock) and demoTimer > 0.85 then
+            demoStep = 6
+            demoTimer = 0
+            facing = 1
+            kHero.setScaleX(CHAR_SCALE)
+            setKnightClip('idle')
+            triggerTaunt()
+        end
+    elseif demoStep == 6 then
+        if demoTimer > 0.95 then
+            demoStep = 0
+            demoTimer = 0
+        end
+    end
+end
+
+-- =========================================================================
+-- 7. 메인 루프
+-- =========================================================================
+px.run(func(dt)
+    -- 단축키 처리
+    if px.keyPressed('p') then togglePause() end
+    if px.keyPressed('b') then
+        showBones = not showBones
+        showEvent(if showBones then 'FK 뼈대 ON' else 'FK 뼈대 OFF', '#7ef9ff')
+    end
+    if px.keyPressed('a') then
+        autoDemo = not autoDemo
+        if autoDemo then
+            manualClipHold = nil
+            demoStep = 0
+            demoTimer = 0
+        end
+        showEvent(if autoDemo then '자동 시연 ON' else '수동 조작', '#8cf080')
+    end
+    if px.keyPressed('v') then
+        autoDemo = false
+        triggerTaunt()
+    end
+    if px.keyPressed('1') then triggerKnightClip('idle', true) end
+    if px.keyPressed('2') then triggerKnightClip('walk', true) end
+    if px.keyPressed('3') then triggerKnightClip('jump', true) end
+    if px.keyPressed('4') then triggerKnightClip('attack', true) end
+    if px.keyPressed('5') then triggerKnightClip('spin', true) end
+    if px.keyPressed('6') then triggerKnightClip('victory', true) end
+
+    -- 마우스 클릭 (도크 우선, 그 외 무대 클릭은 공격/회전베기)
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if px.mousePressed('left') then
+        if not handleDockClick(mx, my) then
+            if my > 38 and my < H - 52 then
+                autoDemo = false
+                if mx < knightX - 10 then
+                    facing = -1
+                    kHero.setScaleX(-CHAR_SCALE)
+                elseif mx > knightX + 10 then
+                    facing = 1
+                    kHero.setScaleX(CHAR_SCALE)
+                end
+                triggerKnightClip('attack', true)
+            end
+        end
+    end
+    if px.mousePressed('right') then
+        if my > 38 and my < H - 52 then
+            autoDemo = false
+            triggerKnightClip('spin', true)
+        end
+    end
+
+    -- 키보드 액션/이동
+    let goLeft  = px.keyDown('left')
+    let goRight = px.keyDown('right')
+    let keyJump = px.keyPressed('space') or px.keyPressed('up')
+    let keyAtk  = px.keyPressed('z')
+    let keySpin = px.keyPressed('x')
+    let keyVic  = px.keyPressed('c')
+
+    if goLeft or goRight or keyJump or keyAtk or keySpin or keyVic then
+        autoDemo = false
+    end
+
+    if not paused then
+        clockTime = clockTime + dt
+
+        if autoDemo then
+            updateAutoDemo(dt)
+        else
+            if keyAtk and (not actionLock) then
+                triggerKnightClip('attack', true)
+            elseif keySpin and (not actionLock) then
+                triggerKnightClip('spin', true)
+            elseif keyJump and (not actionLock) then
+                triggerKnightClip('jump', true)
+            elseif keyVic and (not actionLock) then
+                triggerKnightClip('victory', true)
+            end
+
+            let moveDir = 0
+            if goLeft then moveDir = moveDir - 1 end
+            if goRight then moveDir = moveDir + 1 end
+
+            if moveDir ~= 0 then
+                manualClipHold = nil
+                facing = moveDir
+                kHero.setScaleX(facing * CHAR_SCALE)
+                let spd = if actionLock then 75 else 155
+                knightX = knightX + moveDir * spd * dt
+                if not actionLock then
+                    setKnightClip('walk')
+                end
+            elseif (not actionLock) and (manualClipHold == nil) then
+                setKnightClip('idle')
+            end
+        end
+
+        if knightX < ARENA_MIN_X then knightX = ARENA_MIN_X end
+        if knightX > ARENA_MAX_X then knightX = ARENA_MAX_X end
+        kHero.setX(knightX)
+
+        -- 콤보 리셋
+        if comboTimer > 0 then
+            comboTimer = comboTimer - dt
+            if comboTimer <= 0 then
+                comboCount = 0
+                comboTxt.setText('연타: 0')
+            end
+        end
+
+        -- 배경 시계 바늘 & 별 & 화로 불꽃
+        clockHandMin.setRot(clockTime * 36)
+        clockHandHr.setRot(clockTime * 6 + 45)
+        for i = 0, len(stars) - 1 do
+            let s = stars[i]
+            s.obj.setAlpha(0.35 + 0.55 * (0.5 + 0.5 * math.sin(clockTime * s.spd + s.ph)))
+        end
+        emberTimer = emberTimer + dt
+        for i = 0, len(braziers) - 1 do
+            let b = braziers[i]
+            let fl = 0.88 + 0.16 * math.sin(clockTime * 420 + b.ph) + 0.08 * math.sin(clockTime * 710 + b.ph)
+            b.outer.setScaleY(fl)
+            b.outer.setRot(6 * math.sin(clockTime * 290 + b.ph))
+            b.inner.setScaleY(0.85 + 0.2 * math.sin(clockTime * 540 + b.ph))
+            b.glow.setAlpha(0.75 + 0.2 * math.sin(clockTime * 360 + b.ph))
+        end
+        if emberTimer >= 0.14 then
+            emberTimer = 0
+            for i = 0, len(braziers) - 1 do
+                let b = braziers[i]
+                spawnParticle(b.x + rngRange(-6, 6), b.y - 6, rngRange(-12, 12), rngRange(-42, -20), 2, '#ffbe55', rngRange(0.45, 0.85), -18, true)
+            end
+        end
+
+        -- 파티클 갱신
+        let aliveP = {}
+        for i = 0, len(particles) - 1 do
+            let p = particles[i]
+            p.life = p.life - dt
+            if p.life > 0 then
+                p.vy = p.vy + p.grav * dt
+                p.x = p.x + p.vx * dt
+                p.y = p.y + p.vy * dt
+                p.obj.setXY(p.x, p.y)
+                p.obj.setRot(p.obj.getRot() + p.rotSpd * dt)
+                p.obj.setAlpha(p.life / p.maxLife)
+                aliveP:push(p)
+            else
+                p.obj.remove()
+            end
+        end
+        particles = aliveP
+
+        -- 충격파 링 갱신
+        let aliveR = {}
+        for i = 0, len(rings) - 1 do
+            let r = rings[i]
+            r.life = r.life - dt
+            if r.life > 0 then
+                let u = 1 - r.life / r.maxLife
+                let sc = (r.r0 + (r.r1 - r.r0) * u) / r.r0
+                r.obj.setScale(sc)
+                r.obj.setAlpha((1 - u) * 0.85)
+                aliveR:push(r)
+            else
+                r.obj.remove()
+            end
+        end
+        rings = aliveR
+
+        -- 대미지 팝업 갱신
+        let alivePop = {}
+        for i = 0, len(popups) - 1 do
+            let pop = popups[i]
+            pop.life = pop.life - dt
+            if pop.life > 0 then
+                pop.y = pop.y + pop.vy * dt
+                pop.vy = pop.vy * 0.94
+                pop.obj.setXY(pop.x, pop.y)
+                pop.obj.setAlpha(pop.life / pop.maxLife)
+                alivePop:push(pop)
+            else
+                pop.obj.remove()
+            end
+        end
+        popups = alivePop
+
+        -- 카메라 흔들림 감쇠
+        if shakeMag > 0.1 then
+            world.setXY(rngRange(-shakeMag, shakeMag), rngRange(-shakeMag * 0.7, shakeMag * 0.7))
+            shakeMag = shakeMag * 0.82
+        else
+            shakeMag = 0
+            world.setXY(0, 0)
+        end
+
+        -- 이벤트 피드 플래시 감쇠
+        if eventFlash > 0 then
+            eventFlash = eventFlash - dt
+            if eventFlash <= 0 then
+                eventPillBg.setLineColor('#4765a8')
+            end
+        end
+    end
+
+    -- 발밑 그림자 높이 연동 (knight root의 y에 따라 축소)
+    let kRootY = kHero.part('root').getY()
+    let lift = if kRootY < 0 then -kRootY else 0
+    let shScale = 1 - lift / 95
+    if shScale < 0.45 then shScale = 0.45 end
+    knightShadow.setXY(knightX + kHero.part('root').getX() * facing * CHAR_SCALE, GROUND_Y + 3)
+    knightShadow.setScaleX(shScale)
+    knightShadow.setScaleY(0.28 * shScale)
+    knightShadow.setAlpha(0.55 * shScale)
+
+    -- HUD 텍스트 갱신
+    let kPlay = kHero.playing()
+    let gPlay = gDummy.playing()
+    stateKnightTxt.setText(if kPlay ~= nil then '기사: {kPlay}' else '기사: 정지')
+    stateGolemTxt.setText(if gPlay ~= nil then '골렘: {gPlay}' else '골렘: 정지')
+
+    updateBonesOverlay()
+    updateDockHighlight()
+end)

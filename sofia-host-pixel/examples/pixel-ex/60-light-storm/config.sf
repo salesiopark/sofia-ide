@@ -1,0 +1,7 @@
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 480
+const SCALE = 2
+const TITLE = '60-light-storm — 32 동적 광원 × 소프트 그림자 × 스페큘러 헤비 쇼케이스'
+const FPS = 60
+const BACKGROUND = '#060812'

@@ -1,0 +1,127 @@
+-- 29-physics: 판정과 물리 몸 (규격 5.5)
+-- 조작: 왼쪽·오른쪽(걷기), Z·위(뛰기), X(공 던지기), C(중력 뒤집기), 클릭(그 자리에 상자), Esc 끝내기
+-- 보여 주는 것:
+--   1. static 몸: 벽, 바닥, 천장, 왼쪽 선반(oneWay: 아래에서 뛰어 올라가고 위에 선다), 튀는 판(bounce)
+--   2. dynamic 몸: 돌지 않는 주인공(isOnGround로 뛰기), 쌓인 상자와 공(rotate = true)
+--   3. kinematic 몸: shift로 오가는 oneWay 승강대. 탄 것을 함께 나른다
+--   4. 센서: 동전(onHit에서 지우기), 노란 구역(onHit과 onLeave로 안에 있는 동안 표시)
+--   5. 사건의 법선: 주인공의 onHit이 받은 (nx, ny)로 머리를 부딪혔는지 안다
+--   6. 몸 없는 겹침 검사: 오른쪽 위의 별은 hits로 주인공과 겹치는지만 본다
+--   백틱(`)으로 상태 표시를 켜면 몸의 테두리가 보인다(static 회색, kinematic 파랑, dynamic 초록, 센서 노랑)
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const WALL = '#5a6380'
+const WHITE = '#ffffff'
+const GOLD = '#f7d84a'
+const SUBTEXT = '#8a93b8'
+const CRATE = '#c98a4b'
+const BALL = '#4fb3f0'
+
+let gravity = 900
+px.setGravity(0, gravity)
+
+-- 1. 벽과 바닥(static). 이름표는 onHit에서 상대를 가릴 때 쓴다
+px.Rect(WIDTH, 16, WALL).setXY(WIDTH / 2, HEIGHT - 8).setTag('wall').setBody('static')
+px.Rect(WIDTH, 16, WALL).setXY(WIDTH / 2, 8).setTag('wall').setBody('static')
+px.Rect(16, HEIGHT, WALL).setXY(8, HEIGHT / 2).setTag('wall').setBody('static')
+px.Rect(16, HEIGHT, WALL).setXY(WIDTH - 8, HEIGHT / 2).setTag('wall').setBody('static')
+px.Rect(90, 6, '#8a7fd0').setAnchor(0, 0.5).setXY(16, 190).setTag('wall').setBody('static', {oneWay = true})
+px.Rect(40, 6, '#f07ab4').setXY(140, HEIGHT - 19).setTag('pad').setBody('static', {bounce = 1})
+
+-- 2. 쌓인 상자: 피라미드(돌 수 있는 dynamic)
+func crate(x, y)
+    return px.Rect(18, 18, CRATE).setLineColor('#7a4e22').setXY(x, y).setTag('crate').setBody('dynamic', {rotate = true, friction = 0.6})
+end
+for row = 0, 3 do
+    for k = 0, 3 - row do
+        crate(350 + row * 9 + k * 19, HEIGHT - 25 - row * 18)
+    end
+end
+
+-- 3. 승강대: kinematic, oneWay. shift가 x를 옮기면 그 변위가 걸음의 속도가 되어 탄 것을 나른다
+let lift = px.Rect(70, 8, '#50a0ff').setXY(170, 230).setBody('kinematic', {oneWay = true})
+lift.shift({{time = 2.5, x = 290}, {time = 2.5, x = 170}}, px.INF)
+
+-- 4. 동전(static 센서)과 노란 구역
+let coins = {}
+let score = 0
+let scoreText = px.Text('COINS 0', GOLD).setAnchor(0, 0).setXY(24, 22).setLayer('ui')
+func placeCoins()
+    for p in {{40, 170}, {70, 170}, {200, 200}, {260, 200}, {300, 140}, {120, 120}} do
+        let c = px.Circle(4, GOLD).setLineColor('#a07010').setXY(p[0], p[1]).setTag('coin')
+        c.setBody('static', {sensor = true})
+        c.wave({time = 1, scaleX = 0.2}, px.INF)             -- 도는 것처럼 보이게(그림만, 몸은 그대로)
+        coins:push(c)
+    end
+end
+placeCoins()
+
+let zone = px.Rect(60, 50, nil).setLineColor(GOLD).setXY(420, 80).setTag('zone')
+zone.setBody('static', {sensor = true})
+let zoneText = px.Text('', GOLD).setAnchor(0.5, 1).setXY(420, 50)
+
+-- 6. 몸 없는 별: 겹침 검사만
+let star = px.Star(9, '#ffe080').setXY(440, 150).setDrot(60)
+
+-- 2. 주인공: 돌지 않는 dynamic. 걷기는 setDx, 뛰기는 setDy (몸의 속도는 초당 변화량 그대로)
+let face = 1
+let bumps = 0
+let hero = px.Rect(14, 20, '#7fd650').setLineColor(WHITE).setXY(60, HEIGHT - 40).setTag('hero')
+hero.setBody('dynamic', {friction = 0, onHit = func(me, other, nx, ny)
+    let tag = other.getTag()
+    if tag == 'coin' then
+        other.remove()
+        score += 1
+        scoreText.setText('COINS {score}')
+    elseif tag == 'zone' then
+        zoneText.setText('IN THE ZONE')
+        zone.flash(WHITE, 0.2, 2)
+    elseif ny * gravity > 0 then                           -- 법선이 중력 쪽: 위에서 무엇에 머리를 박았다
+        bumps += 1
+        me.flash('#ff6060', 0.1)
+    end
+end, onLeave = func(me, other)
+    if other.getTag() == 'zone' then zoneText.setText('') end
+end})
+
+px.Text('<- -> WALK  Z JUMP  X BALL  C GRAVITY  CLICK CRATE  ` OUTLINES', SUBTEXT).setAnchor(1, 0).setXY(WIDTH - 24, 22).setLayer('ui')
+
+func update(dt)
+    let speed = 0
+    if px.down('left') then
+        speed = -130
+        face = -1
+    end
+    if px.down('right') then
+        speed = 130
+        face = 1
+    end
+    hero.setDx(speed)
+    if (px.pressed('a') or px.pressed('up')) and hero.isOnGround() then
+        hero.setDy(gravity > 0 and -380 or 380)
+    end
+    if px.pressed('b') then                                -- X: 보는 쪽으로 공(1초 뒤부터 8초 동안 남는다)
+        let b = px.Circle(5, BALL).setXY(hero.getX() + face * 14, hero.getY() - 6).setTag('ball')
+        b.setBody('dynamic', {rotate = true, bounce = 0.6})
+        b.setDx(face * 260).setDy(gravity > 0 and -120 or 120)
+        b.removeAfter(8)
+    end
+    if px.pressed('x') then                                -- C: 중력 뒤집기 (잠든 몸도 깨어난다)
+        gravity = -gravity
+        px.setGravity(0, gravity)
+    end
+    if px.mousePressed('left') then
+        crate(px.mouseX(), px.mouseY())
+    end
+    let left = 0
+    for c in coins do
+        if c.getBody() ~= nil then left += 1 end
+    end
+    if left == 0 then
+        coins = {}
+        placeCoins()
+    end
+    star.setColor(star.hits(hero) and '#ff6060' or '#ffe080')
+end
+px.run(update)

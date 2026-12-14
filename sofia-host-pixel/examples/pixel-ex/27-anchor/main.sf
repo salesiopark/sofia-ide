@@ -1,0 +1,245 @@
+-- 27-anchor: 디스플레이 객체의 기준점 anchorX, anchorY (규격 5장)
+-- 조작: Z(점수 +10, HP 변화), X(캐릭터 좌우 뒤집기), C(기준점 바꾸기), 클릭(통통 튀기), Esc 끝내기
+-- 보여 주는 것:
+--   1. 회전 축: 같은 자리에 놓고 setAnchor(0, 0), (0.5, 0.5), (1, 1)로 돌리기
+--   2. 글자 정렬: setAnchorX(0), (0.5), (1) — 글이 길어져도 기준 끝이 고정, wave 배율도 기준점 축
+--   3. 게이지·바닥 성장: setAnchor(0, 0.5) HP 막대(scaleX), setAnchor(0.5, 1) 바닥에서 자라는 기둥(scaleY)
+--   4. 시계·진자: setAnchor(0.5, 0.85) 시계 바늘, setAnchor(0.5, 0) 못에 매달려 흔들리는 간판
+--   5. 0~1 밖 기준점: Group이나 sin/cos 없이 setAnchor(0.5, 3.2) / (0.5, -1.5)로 공전, getGlobalXY로 중심 추적
+--   6. 뒤집기와 기준점 전환: setScaleX 음수 뒤집기가 기준점 축으로 접히는 모습
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const BG_PANEL = '#1b2345'
+const LINE_PANEL = '#334073'
+const SUBTEXT = '#8a93b8'
+const WHITE = '#ffffff'
+const GOLD = '#f7d84a'
+const RED = '#f05252'
+const GREEN = '#7fd650'
+const BLUE = '#4fb3f0'
+const PINK = '#f07ab4'
+const ORANGE = '#f2994a'
+
+-- 패널 상자(왼쪽 위 기준점 0, 0으로 화면 점에 꼭 맞춘다)와 제목
+func panel(x, y, w, h, title)
+    px.Rect(w, h, BG_PANEL).setLineColor(LINE_PANEL).setAnchor(0, 0).setXY(x, y)
+    px.Text(title, GOLD).setAnchor(0, 0).setXY(x + 6, y + 5)
+end
+
+-- 기준점(x, y)을 표시하는 작은 빨간 십자/점
+func pivotDot(x, y)
+    px.Rect(5, 1, RED).setXY(x, y)
+    px.Rect(1, 5, RED).setXY(x, y)
+    px.Rect(3, 3, '#fff0f0').setXY(x, y)
+end
+
+-- 위 제목과 아래 조작 안내
+px.Text('ANCHOR  (anchorX, anchorY)', GOLD).setScale(2).setAnchor(0.5, 0).setXY(WIDTH / 2, 10)
+px.Text('Z: SCORE/HP   X: FLIP   C: ANCHOR   CLICK: BOUNCE', SUBTEXT).setAnchor(0.5, 1).setXY(WIDTH / 2, HEIGHT - 6)
+
+-- ============================================================================
+-- 1. 회전 축: (0, 0), (0.5, 0.5), (1, 1)
+-- ============================================================================
+panel(10, 34, 148, 126, '1. ROTATE PIVOT')
+
+let pivots = {
+    {40,  0,   0,   GREEN, '(0,0)'},
+    {84,  0.5, 0.5, BLUE,  '(.5,.5)'},
+    {128, 1,   1,   PINK,  '(1,1)'},
+}
+for p in pivots do
+    px.Rect(18, 10, p[3]).setLineColor(WHITE).setAnchor(p[1], p[2]).setXY(p[0], 98).setDrot(70)
+    pivotDot(p[0], 98)
+    px.Text(p[4], SUBTEXT).setAnchor(0.5, 0).setXY(p[0], 142)
+end
+
+-- ============================================================================
+-- 2. 글자 정렬: 왼쪽(0), 가운데(0.5), 오른쪽(1) — 길이가 바뀌어도 기준 끝 고정
+-- ============================================================================
+panel(166, 34, 148, 126, '2. TEXT ALIGN')
+
+let guideX = 240
+px.Rect(1, 78, RED).setAnchor(0.5, 0).setXY(guideX, 58)
+
+let leftText = px.Text('SCORE 0', GREEN).setAnchor(0, 0.5).setXY(guideX, 72)
+let midText  = px.Text('LV 1', WHITE).setAnchor(0.5, 0.5).setXY(guideX, 98)
+let rightText = px.Text('0 PTS', BLUE).setAnchor(1, 0.5).setXY(guideX, 124)
+
+px.Text('L(0)  C(.5)  R(1)', SUBTEXT).setAnchor(0.5, 0).setXY(guideX, 142)
+
+let score = 0
+let lv = 1
+func addScore()
+    score += 10
+    if score > 9990 then score = 0 end
+    lv = score // 50 + 1
+    leftText.setText('SCORE {score}')
+    midText.setText('LV {lv}')
+    rightText.setText('{score} PTS')
+    -- 오른쪽 기준점(1, 0.5)이라 배율 효과도 오른쪽 끝을 고정하고 왼쪽으로 부푼다
+    rightText.wave({time = 0.25, scale = 1.4})
+end
+px.Timer(1.2, func(n) addScore() end, px.INF)
+
+-- ============================================================================
+-- 3. 배율 축: 왼쪽 기준 HP 막대(scaleX) + 바닥 기준 기둥(scaleY)
+-- ============================================================================
+panel(322, 34, 148, 126, '3. SCALE & BAR')
+
+-- HP 막대: anchor(0, 0.5)라 setScaleX만 바꾸면 왼쪽 끝에서 줄고 는다
+px.Text('HP', SUBTEXT).setAnchor(0, 0.5).setXY(334, 70)
+px.Rect(104, 12, '#10152b').setLineColor(LINE_PANEL).setAnchor(0, 0.5).setXY(352, 70)
+let hpBar = px.Rect(100, 8, GREEN).setAnchor(0, 0.5).setXY(354, 70)
+pivotDot(354, 70)
+
+let hp = 100
+func stepHp()
+    hp -= 20
+    if hp <= 0 then hp = 100 end
+    hpBar.setScaleX(hp / 100)
+    if hp <= 20 then
+        hpBar.setColor(RED)
+    elseif hp <= 40 then
+        hpBar.setColor(ORANGE)
+    else
+        hpBar.setColor(GREEN)
+    end
+end
+px.Timer(1.5, func(n) stepHp() end, px.INF)
+
+-- 바닥 기준 기둥 셋: anchor(0.5, 1)이라 바닥(y=138)에 발이 붙은 채 위로 자란다
+let floorY = 138
+px.Rect(124, 2, LINE_PANEL).setAnchor(0.5, 0).setXY(396, floorY)
+let barColors = {BLUE, PINK, GOLD}
+for i = 0, 2 do
+    let bx = 360 + i * 36
+    let col = px.Rect(16, 16, barColors[i]).setLineColor(WHITE).setAnchor(0.5, 1).setXY(bx, floorY)
+    col.addTimer(0.18 * i + 0.01, func(n) col.wave({time = 1.1, scaleY = 2.6}, px.INF) end)
+    pivotDot(bx, floorY)
+end
+px.Text('anchor(0.5, 1)', SUBTEXT).setAnchor(0.5, 0).setXY(396, 144)
+
+-- ============================================================================
+-- 4. 시계 바늘과 매달린 간판: (0.5, 0.85) / (0.5, 0)
+-- ============================================================================
+panel(10, 168, 148, 130, '4. CLOCK & SIGN')
+
+-- 시계: 바늘을 anchor(0.5, 0.85)로 두어 핀 뒤로 꼬리가 살짝 나온다
+let cx = 54
+let cy = 232
+px.Circle(28, '#10152b').setLineColor(LINE_PANEL).setLineWidth(2).setXY(cx, cy)
+for k = 0, 11 do
+    px.Rect(2, 4, SUBTEXT).setAnchor(0.5, 6.5).setXY(cx, cy).setRot(k * 30)
+end
+px.Rect(3, 16, WHITE).setAnchor(0.5, 0.85).setXY(cx, cy).setDrot(6)
+px.Rect(2, 22, BLUE).setAnchor(0.5, 0.85).setXY(cx, cy).setDrot(36)
+px.Rect(1, 25, RED).setAnchor(0.5, 0.85).setXY(cx, cy).setDrot(120)
+pivotDot(cx, cy)
+
+-- 못에 매달린 간판: anchor(0.5, 0)라 위쪽 못을 축으로 진자처럼 흔들린다
+let sx = 122
+let sy = 204
+let sign = px.RoundRect(36, 48, '#8a5530').setLineColor('#e8b04a').setLineWidth(2)
+    .setAnchor(0.5, 0).setXY(sx, sy)
+sign.setRot(-24).wave({time = 1.8, rot = 48}, px.INF)
+let signText = px.Text('OPEN', '#fff1c1').setAnchor(0.5, -3.5).setXY(sx, sy)
+signText.setRot(-24).wave({time = 1.8, rot = 48}, px.INF)
+pivotDot(sx, sy)
+px.Text('clock     (0.5, 0)', SUBTEXT).setAnchor(0.5, 0).setXY(84, 282)
+
+-- ============================================================================
+-- 5. 0~1 밖 기준점: Group 없이 공전 + getGlobalXY로 중심 추적
+-- ============================================================================
+panel(166, 168, 148, 130, '5. ORBIT (> 1)')
+
+let ox = 240
+let oy = 234
+-- 행성(Circle r=5 -> 높이 11): anchorY = 3.5 -> 반지름 (3.5 - 0.5) * 11 = 33점
+let planet = px.Circle(5, BLUE).setLineColor('#d8f0ff').setAnchor(0.5, 3.5).setXY(ox, oy).setDrot(75)
+-- 위성(Star r=6): anchorY = -1.2 -> 반지름 1.7 * 높이
+let moon = px.Star(6, PINK).setAnchor(0.5, -1.2).setXY(ox, oy).setDrot(-130)
+
+let rPlanet = math.floor((planet.getAnchorY() - 0.5) * planet.getHeight() + 0.5)
+let rMoon = math.floor((0.5 - moon.getAnchorY()) * moon.getHeight() + 0.5)
+px.Circle(rPlanet, nil).setLineColor('#2a3668').setXY(ox, oy)
+px.Circle(rMoon, nil).setLineColor('#2a3668').setXY(ox, oy)
+px.Circle(7, GOLD).setXY(ox, oy)
+pivotDot(ox, oy)
+planet.toFront()
+moon.toFront()
+
+-- getGlobalXY()는 기준점(태양), getGlobalXY(0, -o)는 행성 자체의 가운데다
+let glint = px.Circle(1, WHITE)
+px.Text('ay=3.5 / ay=-1.2', SUBTEXT).setAnchor(0.5, 0).setXY(ox, 282)
+
+-- ============================================================================
+-- 6. 뒤집기(scaleX < 0)와 기준점 전환: X 뒤집기, C 기준점 바꾸기
+-- ============================================================================
+panel(322, 168, 148, 130, '6. FLIP & CYCLE')
+
+let fx = 396
+let fy = 236
+-- 비대칭 화살표 깃발 캐릭터(오른쪽을 본다)
+let flag = px.DotMap({
+    {WHITE, WHITE, nil,   nil,   nil,   nil,   nil,   nil},
+    {WHITE, GOLD,  GOLD,  GOLD,  GOLD,  nil,   nil,   nil},
+    {WHITE, GOLD,  ORANGE,ORANGE,GOLD,  GOLD,  GOLD,  nil},
+    {WHITE, GOLD,  ORANGE,WHITE, ORANGE,GOLD,  GOLD,  GOLD},
+    {WHITE, GOLD,  ORANGE,ORANGE,GOLD,  GOLD,  GOLD,  nil},
+    {WHITE, GOLD,  GOLD,  GOLD,  GOLD,  nil,   nil,   nil},
+    {WHITE, WHITE, nil,   nil,   nil,   nil,   nil,   nil},
+    {WHITE, WHITE, nil,   nil,   nil,   nil,   nil,   nil},
+    {WHITE, WHITE, nil,   nil,   nil,   nil,   nil,   nil},
+}).setScale(3).setXY(fx, fy)
+
+-- 기준선과 기준점 표시
+px.Rect(1, 56, '#4c2c3c').setXY(fx, fy)
+px.Rect(56, 1, '#4c2c3c').setXY(fx, fy)
+pivotDot(fx, fy)
+
+let presets = {
+    {0,   0.5, '(0, 0.5)'},
+    {0.5, 0.5, '(0.5, 0.5)'},
+    {1,   0.5, '(1, 0.5)'},
+    {0,   0,   '(0, 0)'},
+    {0.5, 1,   '(0.5, 1)'},
+}
+let presetIdx = 0
+let facing = 1
+let flipInfo = px.Text('', SUBTEXT).setAnchor(0.5, 0).setXY(fx, 282)
+
+func applyFlag()
+    let p = presets[presetIdx]
+    flag.setAnchor(p[0], p[1]).setScaleX(3 * facing)
+    let dir = facing > 0 and '+3' or '-3'
+    flipInfo.setText('a={p[2]} sx={dir}')
+end
+applyFlag()
+
+-- ============================================================================
+-- 프레임 갱신
+-- ============================================================================
+px.run(func(dt)
+    -- 행성 자체의 가운데를 getGlobalXY(0, -oy_offset)로 따라간다
+    let centerY = -(planet.getAnchorY() - 0.5) * planet.getHeight()
+    let gp = planet.getGlobalXY(0, centerY)
+    glint.setXY(gp.x, gp.y)
+
+    if px.pressed('a') then
+        addScore()
+        stepHp()
+    end
+    if px.pressed('b') then
+        facing = -facing
+        applyFlag()
+    end
+    if px.pressed('x') then
+        presetIdx = (presetIdx + 1) % len(presets)
+        applyFlag()
+    end
+    if px.mousePressed('left') then
+        flag.wave({time = 0.28, scaleY = 1.35})
+        sign.flash(WHITE, 0.08, 2)
+    end
+end)

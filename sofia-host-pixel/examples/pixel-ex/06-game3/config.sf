@@ -1,0 +1,6 @@
+-- 06-game3: 문 패트롤 화면 설정
+const HOST = 'pixel'
+const WIDTH = 288
+const HEIGHT = 176
+const TITLE = '06 문 패트롤'
+const BACKGROUND = '#000000'

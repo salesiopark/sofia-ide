@@ -1,0 +1,6 @@
+-- 57-silver-mage-portrait: 640x480 은발 마법사 Live2D (B방식 컷아웃 리깅 · 원본 584x448 해상도 유지)
+const TITLE = '57 Silver Mage Portrait'
+const WIDTH = 640
+const HEIGHT = 480
+const FPS = 60
+const BACKGROUND = '#3d7ab7'

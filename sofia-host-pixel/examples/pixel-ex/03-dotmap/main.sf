@@ -1,0 +1,62 @@
+-- 03-dotmap: px.DotMap(점 그림)으로 그린 주인공이 걷는다. 왼쪽·오른쪽으로 걷고(보는 쪽으로 뒤집힌다), Z로 뛴다. Esc로 끝
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const W = '#ffffff'
+const Y = '#f7d84a'
+const R = '#e53b3b'
+const B = '#8a5530'
+const G = '#7fd650'
+const D = '#1e6b3a'
+
+-- 주인공 8x8: 오른쪽을 본다 (nil은 투명한 점)
+let hero = px.DotMap({
+    {nil, nil, W, W, W, W, nil, nil},
+    {nil, W, W, W, W, W, W, nil},
+    {W, W, W, Y, W, Y, W, nil},
+    {W, W, W, W, W, W, W, nil},
+    {nil, W, W, W, W, W, nil, nil},
+    {nil, R, R, R, R, R, nil, nil},
+    {nil, R, nil, nil, nil, R, nil, nil},
+    {nil, B, nil, nil, nil, B, nil, nil},
+}).setScale(2)
+
+-- 땅: 화면 너비의 점 그림 하나. 위 네 줄은 풀, 그 아래는 흙
+const GROUND_H = 24
+let ground = px.DotMap(WIDTH, GROUND_H)
+for y = 0, GROUND_H - 1 do
+    for x = 0, WIDTH - 1 do
+        let c = if y == 0 then G elseif y < 4 then (if (x + y) % 3 == 0 then D else G) else B
+        if y == 0 and x % 4 == 2 then c = nil end
+        ground.point(x, y, c)
+    end
+end
+ground.setY(HEIGHT - GROUND_H / 2)
+
+px.Circle(16, Y).setX(WIDTH - 50).setY(40)
+px.Text('LEFT/RIGHT: WALK  Z: JUMP', '#1b2340').setX(70).setY(10)
+
+const FLOOR = HEIGHT - GROUND_H - 8       -- 주인공 가운데의 가장 낮은 자리
+let x = 60
+let y = FLOOR
+let vy = 0
+
+func update(dt)
+    if px.down('left') then
+        x -= 1.5
+        hero.setScaleX(-2)                   -- 음수 배율: 좌우로 뒤집기
+    end
+    if px.down('right') then
+        x += 1.5
+        hero.setScaleX(2)
+    end
+    x = math.clamp(x, 8, WIDTH - 8)
+    if px.pressed('a') and y == FLOOR then vy = -4 end
+    vy += 0.25
+    y = math.min(y + vy, FLOOR)
+    if y == FLOOR then vy = 0 end
+    hero.setX(x).setY(y)
+end
+
+hero.toFront()
+px.run(update)

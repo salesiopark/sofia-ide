@@ -1,0 +1,6 @@
+-- 07-shooter: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '07 돌 막기'
+const BACKGROUND = '#0b0f24'

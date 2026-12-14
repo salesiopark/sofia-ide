@@ -1,0 +1,6 @@
+-- 37-clip-lab: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '37 그룹의 클립 (setClip)'
+const BACKGROUND = '#141a33'

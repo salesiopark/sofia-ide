@@ -1,0 +1,43 @@
+-- Shape 편집기가 만든 모듈입니다. 고치지 말고 편집기에서 다시 내보내세요.
+-- 쓰기: import rock   let s = rock.spawn()   (그림만: rock.make(), 몸은 rock.body(s))
+import pixel as px
+
+let COLOR = '#7d6b5a'
+let POINTS = {{-5, -12}, {6, -12}, {11, -5}, {10, 5}, {5, 11}, {-5, 10}, {-13, 1}, {-13, -3}}
+-- 판정: 꼭짓점 상자의 가운데에서 잰 좌표. HIT는 호스트가 지금 받는 볼록 한 조각
+let HIT = {{{-12, -2.5}, {-4, -11.5}, {7, -11.5}, {12, -4.5}, {11, 5.5}, {6, 11.5}, {-4, 10.5}, {-12, 1.5}}}
+let BODY_KIND = 'dynamic'
+let BODY = {bounce = 0.3, friction = 0.4, damping = 0, rotate = true, sensor = false, gravityScale = 1}
+
+-- 그림과 판정 모양만 만든다(몸은 body). color를 주면 그 색
+func make(color = nil)
+    let s = px.Shape(POINTS, if color == nil then COLOR else color)
+    s.setHitPolygon(HIT[0])
+    s.setTag('meteor')
+    return s
+end
+
+-- 편집기에서 정한 몸을 붙인다. kind를 주면 그 종류, opts의 키(onHit 같은 함수도)는 정한 값을 덮는다
+func body(s, kind = nil, opts = nil)
+    let k = if kind == nil then BODY_KIND else kind
+    if k == 'none' then
+        return s
+    end
+    let o = {bounce = BODY.bounce, friction = BODY.friction, sensor = BODY.sensor}
+    if k == 'dynamic' then
+        o.damping = BODY.damping
+        o.rotate = BODY.rotate
+        o.gravityScale = BODY.gravityScale
+    end
+    if opts ~= nil then
+        for key, v in opts do
+            o[key] = v
+        end
+    end
+    return s.setBody(k, o)
+end
+
+-- 만들고 몸까지
+func spawn(kind = nil, opts = nil)
+    return body(make(), kind, opts)
+end

@@ -1,0 +1,6 @@
+-- 01-hello: 화면 설정 (pixel 호스트가 프로그램보다 먼저 읽는다)
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '01 안녕 픽셀'
+const BACKGROUND = '#1b2340'     -- 배경색

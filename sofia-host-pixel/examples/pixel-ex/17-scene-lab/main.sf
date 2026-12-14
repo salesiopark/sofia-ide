@@ -1,0 +1,671 @@
+-- 17-scene-lab: pixel.Scene 클래스의 모든 쓰임을 한눈에 보고 체험하는 인터랙티브 쇼케이스
+-- 보여주는 기능 (규격 7.3 & 5.3):
+--   1) px.Scene 상속 & px.goto(SceneClass, effect, secs) 6가지 전환 효과
+--      (fade, slideRight, slideLeft, rotateRight, rotateLeft, nil)
+--   2) 숨은 씬 자동 정지 vs 전역 타이머/배경 연속 동작 (FreezeScene)
+--   3) init(최초 1회) + beforeShow / afterShow / beforeHide / afterHide 실시간 호출 로그 (HooksScene)
+--   4) 씬 인스턴스 상태 유지 및 beforeShow() 초기화 패턴 (StateScene)
+--   5) bg / scene / ui 3개 층(setLayer)과 씬 전환의 결합 (LayerScene)
+-- 조작:
+--   1~5 / 좌·우 / 상단 탭 클릭 : 씬 이동
+--   위·아래 / E / 하단 효과 버튼 : 전환 효과 변경
+--   Z 또는 화면 클릭            : 각 씬의 인터랙티브 체험
+--   R / C (4번 씬)             : 스탬프 초기화 / beforeShow 자동 초기화 토글
+--   Esc                        : 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- ---------------------------------------------------------------- 효과음
+
+let sfxSwitch = px.Sound('switch.wav').setVolume(0.45)
+let sfxSelect = px.Sound('select.wav').setVolume(0.4)
+let sfxStamp = px.Sound('stamp.wav').setVolume(0.45)
+
+-- ---------------------------------------------------------------- 공유 상태 & 전환 설정
+
+let EFFECTS = {'slideRight', 'slideLeft', 'fade', 'rotateRight', 'rotateLeft', nil}
+let EFFECT_LABELS = {'SLIDERIGHT', 'SLIDELEFT', 'FADE', 'ROTATERIGHT', 'ROTATELEFT', 'NONE (INSTANT)'}
+let effectIdx = 0
+
+let SCENE_CLASSES = {}
+let SCENE_NAMES = {'1:HUB', '2:FREEZE', '3:HOOKS', '4:STATE', '5:LAYERS'}
+let SCENE_COLORS = {'#38bdf8', '#fbbf24', '#a78bfa', '#4ade80', '#fb7185'}
+let currentIdx = 0
+
+-- 전역 타이머(px.Timer): 어느 씬이 보이든 멈추지 않고 계속 증가 (규격 7.3)
+let globalTicks = 0
+px.Timer(0.5, func(n)
+    globalTicks = n
+end, math.HUGE)
+
+-- 수명주기 실시간 로그 (모든 씬의 init / beforeShow / afterShow / beforeHide / afterHide 기록)
+let hookLog = {}
+let initCounts = {0, 0, 0, 0, 0}
+let showCounts = {0, 0, 0, 0, 0}
+let hooksRefreshFn = nil
+
+func fmt1(sec)
+    let t = math.floor(sec * 10)
+    let a = math.floor(t / 10)
+    let b = t % 10
+    return '{a}.{b}s'
+end
+
+func logHook(sceneName, hookName)
+    let ts = fmt1(px.time())
+    hookLog:push('[{ts}] {sceneName}.{hookName}()')
+    if len(hookLog) > 9 then
+        let trimmed = {}
+        for i = 1, len(hookLog) - 1 do
+            trimmed:push(hookLog[i])
+        end
+        hookLog = trimmed
+    end
+    if hooksRefreshFn ~= nil then
+        hooksRefreshFn()
+    end
+end
+
+-- ---------------------------------------------------------------- 1) 'bg' 층 (모든 씬 뒤에서 계속 흐르는 별하늘)
+
+class BgStar(px.Rect)
+    let spd = 12
+    func init(x, y, sz, col, speed)
+        super.init(sz, sz, col)
+        self.setXY(x, y).setAlpha(0.45 + math.random() * 0.45).setLayer('bg')
+        self.spd = speed
+    end
+    func update(dt)
+        let nx = self.getX() - self.spd * dt
+        if nx < -4 then
+            nx = WIDTH + 4
+            self.setY(math.random(32, HEIGHT - 32))
+        end
+        self.setX(nx)
+    end
+end
+
+for _ = 1, 44 do
+    let big = math.random(0, 4) == 0
+    let col = if big then '#7dd3fc' else '#cbd5e1'
+    BgStar(math.random(0, WIDTH), math.random(30, HEIGHT - 30), if big then 2 else 1, col, if big then 26 else 11)
+end
+
+-- 배경 천천히 회전하는 은하 링 ('bg' 층이므로 씬이 슬라이드/회전해도 제자리에 고정!)
+let bgRing = px.Circle(115, nil).setXY(WIDTH / 2, HEIGHT / 2)
+    .setLineColor('#1e293b').setLineWidth(2).setAlpha(0.7).setLayer('bg')
+bgRing.shift({{time = 4.0, scale = 1.08, alpha = 0.45}, {time = 4.0, scale = 0.96, alpha = 0.75}}, math.HUGE)
+
+-- ---------------------------------------------------------------- 2) 'ui' 층 (모든 씬 위에 고정되는 탭바, 시계, 커서)
+
+let tabBgs = {}
+let tabLabels = {}
+let fxPillText = nil
+let globalClockText = nil
+let uiCursor = nil
+
+func buildUiLayer()
+    -- 상단 탭 바 (y = 0..28)
+    px.Rect(WIDTH, 28, '#0b1224').setXY(WIDTH / 2, 14).setLayer('ui')
+    px.Rect(WIDTH, 1, '#1e3a5f').setXY(WIDTH / 2, 28).setLayer('ui')
+
+    let tabW = 90
+    for i = 0, 4 do
+        let tx = 48 + i * 96
+        let bg = px.Rect(tabW, 20, '#131d36').setXY(tx, 14)
+            .setLineColor('#334155').setLineWidth(1).setLayer('ui')
+        let lb = px.Text(SCENE_NAMES[i], '#94a3b8').setXY(tx, 14).setLayer('ui')
+        tabBgs:push(bg)
+        tabLabels:push(lb)
+    end
+
+    -- 하단 상태/전환 효과 바 (y = 294..320)
+    px.Rect(WIDTH, 26, '#0b1224').setXY(WIDTH / 2, HEIGHT - 13).setLayer('ui')
+    px.Rect(WIDTH, 1, '#1e3a5f').setXY(WIDTH / 2, HEIGHT - 26).setLayer('ui')
+
+    px.Text('< > / 1-5: SCENE', '#94a3b8').setXY(72, HEIGHT - 13).setLayer('ui')
+
+    px.Rect(178, 18, '#172554').setXY(248, HEIGHT - 13)
+        .setLineColor('#38bdf8').setLineWidth(1).setLayer('ui')
+    fxPillText = px.Text('FX: SLIDERIGHT', '#7dd3fc').setXY(248, HEIGHT - 13).setLayer('ui')
+
+    globalClockText = px.Text('GLB 0.0s', '#fde047').setXY(422, HEIGHT - 13).setLayer('ui')
+
+    -- 커스텀 마우스 커서 ('ui' 층: 어떤 씬 전환 위에서도 항상 최상단)
+    uiCursor = px.Group().setXY(-50, -50).setLayer('ui')
+    let cRing = px.Circle(5, nil).setLineColor('#fde047').setLineWidth(1)
+    let cDot = px.Rect(2, 2, '#ffffff')
+    uiCursor.add(cRing, cDot)
+end
+
+func refreshUiTabs()
+    for i = 0, 4 do
+        if i == currentIdx then
+            tabBgs[i].setColor('#1e293b').setLineColor(SCENE_COLORS[i]).setLineWidth(2)
+            tabLabels[i].setColor(SCENE_COLORS[i])
+        else
+            tabBgs[i].setColor('#0f172a').setLineColor('#334155').setLineWidth(1)
+            tabLabels[i].setColor('#94a3b8')
+        end
+    end
+    fxPillText.setText('UP/DN FX: {EFFECT_LABELS[effectIdx]}')
+end
+
+func goScene(idx)
+    if idx < 0 then idx = 4 end
+    if idx > 4 then idx = 0 end
+    if idx == currentIdx then return end
+    currentIdx = idx
+    refreshUiTabs()
+    sfxSwitch.play()
+    let fx = EFFECTS[effectIdx]
+    if fx == nil then
+        px.goto(SCENE_CLASSES[idx])
+    else
+        px.goto(SCENE_CLASSES[idx], fx, 0.5)
+    end
+end
+
+func cycleEffect(delta)
+    effectIdx = (effectIdx + delta + len(EFFECTS)) % len(EFFECTS)
+    refreshUiTabs()
+    sfxSelect.play()
+end
+
+-- 공통 씬 카드 테두리 도우미 (각 씬의 init 안에서 호출 → 해당 씬 소속!)
+func makeSceneFrame(title, subtitle, accent)
+    let card = px.Rect(444, 246, '#0d152a').setXY(WIDTH / 2, 161)
+        .setLineColor(accent).setLineWidth(2).setAlpha(0.92)
+    px.Rect(440, 28, '#131f3d').setXY(WIDTH / 2, 54).setAlpha(0.95)
+    px.Text(title, accent).setXY(WIDTH / 2, 50).setScale(1.8)
+    px.Text(subtitle, '#cbd5e1').setXY(WIDTH / 2, 74)
+    return card
+end
+
+-- ================================================================
+-- Scene 1: HubScene — 전환 효과 6종 & 씬 구조 안내
+-- ================================================================
+
+class HubScene(px.Scene)
+    let fxRows = {}
+    let previewBox = nil
+
+    func init()
+        super.init()
+        initCounts[0] += 1
+        logHook('Hub', 'init')
+
+        makeSceneFrame('PIXEL.SCENE LAB', 'CHOOSE A TRANSITION EFFECT & JUMP TO ANY SCENE', SCENE_COLORS[0])
+
+        -- 좌측: 6가지 전환 효과 선택 리스트
+        px.Text('TRANSITION EFFECTS (UP/DOWN):', '#7dd3fc').setXY(128, 100)
+        for i = 0, 5 do
+            let ry = 122 + i * 24
+            let row = px.Rect(172, 18, '#131d36').setXY(128, ry)
+                .setLineColor('#334155').setLineWidth(1)
+            let txt = px.Text(EFFECT_LABELS[i], '#94a3b8').setXY(128, ry)
+            self.fxRows:push({bg = row, txt = txt, y = ry})
+        end
+
+        -- 우측: 5개 씬 안내 카드 + 라이브 데모 박스
+        px.Text('WHAT EACH SCENE PROVES:', '#fde047').setXY(336, 100)
+        px.Text('2 FREEZE : HIDDEN SCENES PAUSE', '#fbbf24').setXY(336, 122)
+        px.Text('3 HOOKS  : 4 LIFECYCLE CALLS', '#a78bfa').setXY(336, 140)
+        px.Text('4 STATE  : KEEP OR RESET STATE', '#4ade80').setXY(336, 158)
+        px.Text('5 LAYERS : BG / SCENE / UI', '#fb7185').setXY(336, 176)
+
+        -- Z를 누르면 다음 씬으로 전환!
+        self.previewBox = px.Rect(184, 44, '#162447').setXY(336, 224)
+            .setLineColor('#38bdf8').setLineWidth(2)
+        let hint = px.Text('PRESS Z OR CLICK -> NEXT', '#4ade80').setXY(336, 224).setScale(1.2)
+        hint.shift({{time = 0.6, alpha = 0.35}, {time = 0.6, alpha = 1.0}}, math.HUGE)
+    end
+
+    func beforeShow()
+        showCounts[0] += 1
+        logHook('Hub', 'beforeShow')
+        self.syncRows()
+    end
+
+    func afterShow()
+        logHook('Hub', 'afterShow')
+    end
+
+    func beforeHide()
+        logHook('Hub', 'beforeHide')
+    end
+
+    func afterHide()
+        logHook('Hub', 'afterHide')
+    end
+
+    func syncRows()
+        for i = 0, 5 do
+            let r = self.fxRows[i]
+            if i == effectIdx then
+                r.bg.setColor('#1d4ed8').setLineColor('#7dd3fc').setLineWidth(2)
+                r.txt.setColor('#ffffff')
+            else
+                r.bg.setColor('#131d36').setLineColor('#334155').setLineWidth(1)
+                r.txt.setColor('#94a3b8')
+            end
+        end
+    end
+
+    func update(dt)
+        self.syncRows()
+        if px.pressed('a') then
+            goScene(1)
+            return
+        end
+        if px.mousePressed('left') then
+            let mx = px.mouseX()
+            let my = px.mouseY()
+            -- 효과 행 클릭
+            if mx >= 42 and mx <= 214 and my >= 112 and my <= 252 then
+                for i = 0, 5 do
+                    if math.abs(my - self.fxRows[i].y) <= 10 then
+                        effectIdx = i
+                        refreshUiTabs()
+                        sfxSelect.play()
+                        return
+                    end
+                end
+            end
+            -- 우측 NEXT 버튼 클릭
+            if mx >= 244 and mx <= 428 and my >= 202 and my <= 246 then
+                goScene(1)
+            end
+        end
+    end
+end
+
+-- ================================================================
+-- Scene 2: FreezeScene — 숨은 씬 자동 정지 vs 전역 타이머 비교!
+-- ================================================================
+
+class FreezeScene(px.Scene)
+    let sceneTime = 0
+    let sceneTicks = 0
+    let orbit = nil
+    let sceneClockTxt = nil
+    let sceneTickTxt = nil
+    let globalClockTxt = nil
+    let globalTickTxt = nil
+    let diffTxt = nil
+
+    func init()
+        super.init()
+        initCounts[1] += 1
+        logHook('Freeze', 'init')
+
+        makeSceneFrame('2. HIDDEN SCENES PAUSE!', 'LEAVE THIS SCENE FOR 3 SEC, THEN COME BACK', SCENE_COLORS[1])
+
+        -- 왼쪽 패널: 이 씬에 속한 객체·타이머·시계 (숨으면 완전히 정지!)
+        px.Rect(194, 152, '#131b2e').setXY(134, 174).setLineColor('#fbbf24').setLineWidth(1)
+        px.Text('THIS SCENE (PAUSES)', '#fbbf24').setXY(134, 108)
+
+        -- 회전하는 궤도 (setDrot) — 숨으면 회전도 멈춤!
+        self.orbit = px.Group().setXY(134, 162).setDrot(120)
+        let ring = px.Circle(28, nil).setLineColor('#475569').setLineWidth(1)
+        let sun = px.Circle(7, '#fbbf24')
+        let planet = px.Circle(5, '#38bdf8')
+        self.orbit.add(ring, sun, planet)
+        planet.setXY(28, 0)
+
+        -- 씬 소속 객체 타이머 (addTimer) — 숨으면 카운트 정지!
+        self.orbit.addTimer(0.5, func(n)
+            self.sceneTicks += 1
+        end, math.HUGE)
+
+        -- 왕복하는 공 (shift) — 숨으면 이동 정지!
+        let ball = px.Circle(5, '#4ade80').setXY(66, 204)
+        ball.shift({{time = 0.9, x = 202}, {time = 0.9, x = 66}}, math.HUGE)
+
+        self.sceneClockTxt = px.Text('SCENE TIME: 0.0s', '#fde047').setXY(134, 224)
+        self.sceneTickTxt = px.Text('addTimer: 0', '#a7f3d0').setXY(134, 238)
+
+        -- 오른쪽 패널: 전역 시계 & px.Timer (씬이 숨어도 계속 흐름!)
+        px.Rect(194, 152, '#131b2e').setXY(346, 174).setLineColor('#38bdf8').setLineWidth(1)
+        px.Text('GLOBAL (NEVER PAUSES)', '#38bdf8').setXY(346, 108)
+
+        px.Text('px.time() & px.Timer', '#94a3b8').setXY(346, 130)
+        self.globalClockTxt = px.Text('GLOBAL: 0.0s', '#7dd3fc').setXY(346, 156).setScale(1.4)
+        self.globalTickTxt = px.Text('px.Timer: 0', '#7dd3fc').setXY(346, 178).setScale(1.3)
+
+        self.diffTxt = px.Text('PAUSED FOR: 0.0s', '#fb7185').setXY(346, 212).setScale(1.3)
+        px.Text('PRESS Z: RESET SCENE CLOCK', '#94a3b8').setXY(346, 236)
+    end
+
+    func beforeShow()
+        showCounts[1] += 1
+        logHook('Freeze', 'beforeShow')
+    end
+
+    func afterShow()
+        logHook('Freeze', 'afterShow')
+    end
+
+    func beforeHide()
+        logHook('Freeze', 'beforeHide')
+    end
+
+    func afterHide()
+        logHook('Freeze', 'afterHide')
+    end
+
+    func update(dt)
+        self.sceneTime += dt
+        if px.pressed('a') then
+            self.sceneTime = 0
+            self.sceneTicks = 0
+            sfxSelect.play()
+        end
+        let pausedFor = math.max(0, px.time() - self.sceneTime)
+        self.sceneClockTxt.setText('SCENE TIME: {fmt1(self.sceneTime)}')
+        self.sceneTickTxt.setText('addTimer TICKS: {self.sceneTicks}')
+        self.globalClockTxt.setText('GLOBAL: {fmt1(px.time())}')
+        self.globalTickTxt.setText('px.Timer: {globalTicks}')
+        self.diffTxt.setText('FROZEN TIME: {fmt1(pausedFor)}')
+    end
+end
+
+-- ================================================================
+-- Scene 3: HooksScene — init(1회) & 4개 수명주기 메서드 실시간 로그!
+-- ================================================================
+
+class HooksScene(px.Scene)
+    let logLines = {}
+    let countLines = {}
+
+    func init()
+        super.init()
+        initCounts[2] += 1
+        logHook('Hooks', 'init')
+
+        makeSceneFrame('3. SCENE LIFECYCLE HOOKS', 'init() RUNS ONCE; SHOW/HIDE HOOKS RUN EVERY SWITCH', SCENE_COLORS[2])
+
+        -- 왼쪽: 실시간 호출 로그 9줄
+        px.Rect(246, 156, '#0a1020').setXY(156, 176).setLineColor('#a78bfa').setLineWidth(1)
+        px.Text('LIVE HOOK CALL LOG:', '#c4b5fd').setXY(156, 108)
+        for i = 0, 8 do
+            let t = px.Text('', '#e2e8f0').setXY(156, 124 + i * 14)
+            self.logLines:push(t)
+        end
+
+        -- 오른쪽: 씬별 init vs show 횟수 표
+        px.Rect(154, 156, '#0a1020').setXY(366, 176).setLineColor('#475569').setLineWidth(1)
+        px.Text('SCENE   INIT  SHOW', '#fde047').setXY(366, 110)
+        for i = 0, 4 do
+            let t = px.Text('', SCENE_COLORS[i]).setXY(366, 134 + i * 20)
+            self.countLines:push(t)
+        end
+        px.Text('INIT IS ALWAYS 0 OR 1!', '#4ade80').setXY(366, 238)
+
+        hooksRefreshFn = func()
+            self.refresh()
+        end
+    end
+
+    func refresh()
+        let total = len(hookLog)
+        for i = 0, 8 do
+            if i < total then
+                let line = hookLog[i]
+                let col = '#e2e8f0'
+                if i == total - 1 then col = '#fde047' end
+                self.logLines[i].setText(line).setColor(col)
+            else
+                self.logLines[i].setText('')
+            end
+        end
+        let labels = {'1 HUB  ', '2 FRZ  ', '3 HOOK ', '4 STAT ', '5 LAYR '}
+        for i = 0, 4 do
+            self.countLines[i].setText('{labels[i]}  {initCounts[i]}     {showCounts[i]}')
+        end
+    end
+
+    func beforeShow()
+        showCounts[2] += 1
+        logHook('Hooks', 'beforeShow')
+        self.refresh()
+    end
+
+    func afterShow()
+        logHook('Hooks', 'afterShow')
+        self.refresh()
+    end
+
+    func beforeHide()
+        logHook('Hooks', 'beforeHide')
+    end
+
+    func afterHide()
+        logHook('Hooks', 'afterHide')
+    end
+end
+
+-- ================================================================
+-- Scene 4: StateScene — 씬 상태 보존 & beforeShow() 자동 리셋 체험!
+-- ================================================================
+
+class StateScene(px.Scene)
+    let stamps = {}
+    let autoReset = false
+    let countTxt = nil
+    let modeTxt = nil
+
+    func init()
+        super.init()
+        initCounts[3] += 1
+        logHook('State', 'init')
+
+        makeSceneFrame('4. STATE PERSISTENCE', 'CLICK OR PRESS Z TO STAMP STARS - THEY STAY ACROSS SWITCHES!', SCENE_COLORS[3])
+
+        -- 스탬프 캔버스 영역
+        px.Rect(412, 136, '#091122').setXY(WIDTH / 2, 166).setLineColor('#334155').setLineWidth(1)
+        px.Text('CLICK INSIDE CANVAS (OR PRESS Z) TO PLACE STARS', '#64748b').setXY(WIDTH / 2, 110)
+
+        self.countTxt = px.Text('STAMPS: 0', '#4ade80').setXY(104, 254)
+        self.modeTxt = px.Text('C: AUTO-RESET = OFF', '#fde047').setXY(258, 254)
+        px.Text('R: CLEAR', '#fb7185').setXY(402, 254)
+    end
+
+    func clearStamps()
+        for s in self.stamps do
+            s.remove()
+        end
+        self.stamps = {}
+        self.syncHud()
+    end
+
+    func addStamp(x, y)
+        let cols = {'#fde047', '#38bdf8', '#4ade80', '#fb7185', '#c084fc'}
+        let col = cols[math.random(0, len(cols) - 1)]
+        let g = px.Group().setXY(x, y).setDrot(math.random(-120, 120))
+        let a = px.Rect(10, 10, col)
+        let b = px.Rect(10, 10, col)
+        g.add(a, b)
+        b.setRot(45)
+        g.setScale(0.2).shift({time = 0.2, scale = 1.0})
+        self.stamps:push(g)
+        sfxStamp.play()
+        self.syncHud()
+    end
+
+    func syncHud()
+        self.countTxt.setText('STAMPS: {len(self.stamps)}')
+        if self.autoReset then
+            self.modeTxt.setText('C: beforeShow RESET = ON').setColor('#fb7185')
+        else
+            self.modeTxt.setText('C: beforeShow RESET = OFF').setColor('#4ade80')
+        end
+    end
+
+    func beforeShow()
+        showCounts[3] += 1
+        logHook('State', 'beforeShow')
+        -- 게임의 '새 판 시작' 패턴: 조건에 따라 beforeShow에서 초기화!
+        if self.autoReset then
+            self.clearStamps()
+        else
+            self.syncHud()
+        end
+    end
+
+    func afterShow()
+        logHook('State', 'afterShow')
+    end
+
+    func beforeHide()
+        logHook('State', 'beforeHide')
+    end
+
+    func afterHide()
+        logHook('State', 'afterHide')
+    end
+
+    func update(dt)
+        if px.pressed('a') then
+            self.addStamp(math.random(56, WIDTH - 56), math.random(120, 222))
+        elseif px.mousePressed('left') then
+            let mx = px.mouseX()
+            let my = px.mouseY()
+            if mx >= 38 and mx <= WIDTH - 38 and my >= 102 and my <= 232 then
+                self.addStamp(mx, my)
+            end
+        elseif px.keyPressed('r') then
+            self.clearStamps()
+            sfxSelect.play()
+        elseif px.keyPressed('c') then
+            self.autoReset = not self.autoReset
+            self.syncHud()
+            sfxSelect.play()
+        end
+    end
+end
+
+-- ================================================================
+-- Scene 5: LayerScene — bg / scene / ui 3개 층 구조 시각화!
+-- ================================================================
+
+class LayerScene(px.Scene)
+    let spinner = nil
+    let globalPosTxt = nil
+
+    func init()
+        super.init()
+        initCounts[4] += 1
+        logHook('Layer', 'init')
+
+        makeSceneFrame('5. LAYERS: BG / SCENE / UI', 'WATCH THE 3 LAYERS DURING SLIDE OR ROTATE TRANSITIONS!', SCENE_COLORS[4])
+
+        -- 3층 다이어그램
+        px.Rect(216, 36, '#172554').setXY(146, 120).setLineColor('#38bdf8').setLineWidth(2)
+        px.Text('TOP: UI LAYER (setLayer ui)', '#7dd3fc').setXY(146, 114)
+        px.Text('TABS, CLOCK & CURSOR STAY FIXED', '#cbd5e1').setXY(146, 128)
+
+        px.Rect(216, 38, '#3b0764').setXY(146, 168).setLineColor('#fb7185').setLineWidth(2)
+        px.Text('MID: SCENE LAYER (DEFAULT)', '#fda4af').setXY(146, 162)
+        px.Text('MOVES WITH SLIDE / ROTATE / FADE', '#f8fafc').setXY(146, 176)
+
+        px.Rect(216, 36, '#0f172a').setXY(146, 216).setLineColor('#64748b').setLineWidth(1)
+        px.Text('BOT: BG LAYER (setLayer bg)', '#94a3b8').setXY(146, 210)
+        px.Text('STARFIELD & RING STAY FIXED', '#64748b').setXY(146, 224)
+
+        -- 우측: 씬 전환 중 getGlobalXY()가 함께 이동하는 회전 탐사체!
+        self.spinner = px.Group().setXY(356, 162).setDrot(70)
+        let sq1 = px.Rect(46, 46, nil).setLineColor('#fb7185').setLineWidth(2)
+        let sq2 = px.Rect(34, 34, nil).setLineColor('#fde047').setLineWidth(2)
+        let core = px.Circle(8, '#fb7185')
+        self.spinner.add(sq1, sq2, core)
+        sq2.setRot(45)
+
+        self.globalPosTxt = px.Text('GLOBAL XY: (356, 162)', '#fde047').setXY(356, 216)
+        px.Text('Z: TEST ROTATE TRANSITION!', '#4ade80').setXY(356, 236)
+    end
+
+    func beforeShow()
+        showCounts[4] += 1
+        logHook('Layer', 'beforeShow')
+    end
+
+    func afterShow()
+        logHook('Layer', 'afterShow')
+    end
+
+    func beforeHide()
+        logHook('Layer', 'beforeHide')
+    end
+
+    func afterHide()
+        logHook('Layer', 'afterHide')
+    end
+
+    func update(dt)
+        let gxy = self.spinner.getGlobalXY()
+        let gx = math.floor(gxy.x)
+        let gy = math.floor(gxy.y)
+        self.globalPosTxt.setText('GLOBAL XY: ({gx}, {gy})')
+        if px.pressed('a') then
+            effectIdx = 3 -- ROTATERIGHT
+            refreshUiTabs()
+            goScene(0)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 씬 목록 등록 & 전역 내비게이션
+
+SCENE_CLASSES = {HubScene, FreezeScene, HooksScene, StateScene, LayerScene}
+buildUiLayer()
+refreshUiTabs()
+
+px.run(func(dt)
+    -- UI 층 전역 시계 & 커스텀 커서 갱신 (어느 씬이 보이든 항상 실행)
+    globalClockText.setText('GLB {fmt1(px.time())}')
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if mx >= 0 and my >= 0 then
+        uiCursor.setXY(mx, my)
+    end
+
+    -- 키보드 씬 이동 (좌·우, 1~5)
+    if px.pressed('right') then
+        goScene(currentIdx + 1)
+    elseif px.pressed('left') then
+        goScene(currentIdx - 1)
+    elseif px.keyPressed('1') then
+        goScene(0)
+    elseif px.keyPressed('2') then
+        goScene(1)
+    elseif px.keyPressed('3') then
+        goScene(2)
+    elseif px.keyPressed('4') then
+        goScene(3)
+    elseif px.keyPressed('5') then
+        goScene(4)
+    elseif px.pressed('up') then
+        cycleEffect(-1)
+    elseif px.pressed('down') or px.keyPressed('e') then
+        cycleEffect(1)
+    end
+
+    -- 마우스로 상단 UI 탭 / 하단 전환 효과 버튼 클릭
+    if px.mousePressed('left') then
+        if my >= 0 and my <= 28 then
+            for i = 0, 4 do
+                let tx = 48 + i * 96
+                if math.abs(mx - tx) <= 45 then
+                    goScene(i)
+                    return
+                end
+            end
+        elseif my >= HEIGHT - 26 and mx >= 158 and mx <= 338 then
+            cycleEffect(1)
+        end
+    end
+end)
+
+-- 첫 씬 시작!
+px.goto(HubScene)

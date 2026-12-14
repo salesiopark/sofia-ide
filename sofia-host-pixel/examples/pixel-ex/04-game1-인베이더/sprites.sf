@@ -1,0 +1,195 @@
+-- 04-game1: pixel.DotMap으로 만든 스프라이트 모음
+import pixel as px
+
+const PAL = {
+    ['0'] = '#000000', ['1'] = '#1b2340', ['2'] = '#5a2148', ['3'] = '#1e6b3a',
+    ['4'] = '#8a5530', ['5'] = '#4b4f58', ['6'] = '#a8adb6', ['7'] = '#ffffff',
+    ['8'] = '#e53b3b', ['9'] = '#f28c28', a = '#f7d84a', b = '#7fd650',
+    c = '#4fb3f0', d = '#8064d8', e = '#f07ab4', f = '#f5c9a0',
+}
+
+func parseRows(text)
+    let rows = {}
+    for raw in text:split('\n') do
+        let line = raw:trim()
+        if len(line) > 0 then
+            let row = {}
+            for ch in line do
+                if ch == '.' then
+                    row:push(nil)
+                else
+                    row:push(PAL[ch])
+                end
+            end
+            rows:push(row)
+        end
+    end
+    return rows
+end
+
+let PLAYER_ROWS = parseRows([[
+    ......7......
+    .....7b7.....
+    .....bbb.....
+    .b..bbbbb..b.
+    bbbbbbcbabbbb
+    bbbbbbbbbbbbb
+    bb3bbbbbbb3bb
+    bb.........bb
+]])
+
+let PLAYER_BOOM_ROWS = parseRows([[
+    ..a...8...a..
+    ....9.a.9....
+    .a.8.aaa.8.a.
+    ..9.aaaaa.9..
+    .8.a97779a.8.
+    ..9.a888a.9..
+    .a..9.8.9..a.
+    ..8.......8..
+]])
+
+let INV_A = {
+    parseRows([[
+        ....aaa....
+        ...aaaaa...
+        ..aaaaaaa..
+        .aaea.aeaa.
+        .aaaaaaaaa.
+        ...a...a...
+        ..a.a.a.a..
+        .a.a...a.a.
+    ]]),
+    parseRows([[
+        ..c.....c..
+        ...c...c...
+        ..ccccccc..
+        .cc7ccc7cc.
+        ccccccccccc
+        c.ccccccc.c
+        c.c.....c.c
+        ...cc.cc...
+    ]]),
+    parseRows([[
+        ...ddddd...
+        .ddddddddd.
+        ddddddddddd
+        dddeeddeedd
+        ddddddddddd
+        ..ddd.ddd..
+        .dd..d..dd.
+        ..dd...dd..
+    ]]),
+}
+
+let INV_B = {
+    parseRows([[
+        ....aaa....
+        ...aaaaa...
+        ..aaaaaaa..
+        .aaea.aeaa.
+        .aaaaaaaaa.
+        ...a.a.a...
+        ..a.....a..
+        ...a...a...
+    ]]),
+    parseRows([[
+        ..c.....c..
+        .c.c...c.c.
+        .c.ccccc.c.
+        .cc7ccc7cc.
+        .ccccccccc.
+        ..ccccccc..
+        ...c...c...
+        ..c.....c..
+    ]]),
+    parseRows([[
+        ...ddddd...
+        .ddddddddd.
+        dddddddddd.
+        ddeeddeedd.
+        dddddddddd.
+        ...dd.dd...
+        ..dd...dd..
+        .dd.....dd.
+    ]]),
+}
+
+let UFO_ROWS = parseRows([[
+    .....888888.....
+    ...8888888888...
+    ..888888888888..
+    .88a878a878a888.
+    8888888888888888
+    ..888..88..888..
+    ...8........8...
+]])
+
+let ENEMY_BOOM_ROWS = parseRows([[
+    .a...9...a.
+    ..9..a..9..
+    ...8.a.8...
+    9a..a7a..a9
+    ...8.a.8...
+    ..9..a..9..
+    .a...9...a.
+    .....8.....
+]])
+
+let BUNKER_ROWS = parseRows([[
+    ...bbbbbbbbbbbb...
+    ..bbbbbbbbbbbbbb..
+    .bbbbbbbbbbbbbbbb.
+    bbbbbbbbbbbbbbbbbb
+    bbbbbbbbbbbbbbbbbb
+    bbbbbbbbbbbbbbbbbb
+    bbbbbbbbbbbbbbbbbb
+    bbbbbbb3333bbbbbbb
+    bbbbbb3....3bbbbbb
+    bbbbb3......3bbbbb
+    bbbbb........bbbbb
+    bbbbb........bbbbb
+]])
+
+let PSHOT_ROWS = parseRows([[
+    77
+    77
+    aa
+    aa
+    99
+]])
+
+let ESHOT_ROWS = parseRows([[
+    .9.
+    9..
+    .a.
+    ..8
+    .9.
+    9..
+]])
+
+let LIFE_ROWS = parseRows([[
+    ....7....
+    ...bbb...
+    .bbbbbbb.
+    bbbbbbbbb
+    bb.....bb
+]])
+
+func makePlayer() return px.DotMap(PLAYER_ROWS) end
+func makePlayerBoom() return px.DotMap(PLAYER_BOOM_ROWS) end
+func makeUfo() return px.DotMap(UFO_ROWS) end
+func makeEnemyBoom() return px.DotMap(ENEMY_BOOM_ROWS) end
+func makeBunker() return px.DotMap(BUNKER_ROWS) end
+func makePlayerShot() return px.DotMap(PSHOT_ROWS) end
+func makeEnemyShot() return px.DotMap(ESHOT_ROWS) end
+func makeLifeIcon() return px.DotMap(LIFE_ROWS) end
+
+-- 2프레임 인베이더 그룹 (f0, f1 알파를 번갈아 전환)
+func makeInvader(kind)
+    let g = px.Group()
+    let f0 = px.DotMap(INV_A[kind])
+    let f1 = px.DotMap(INV_B[kind]).setAlpha(0)
+    g.add(f0, f1)
+    return {g = g, f0 = f0, f1 = f1}
+end

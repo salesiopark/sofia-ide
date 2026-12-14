@@ -1,0 +1,5 @@
+const HOST = 'pixel'
+const WIDTH = 560
+const HEIGHT = 360
+const TITLE = '32 Pearl Diver'
+const BACKGROUND = '#0b2030'

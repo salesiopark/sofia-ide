@@ -1,0 +1,916 @@
+-- 54-demolition-tower: 구조 모듈(96블록) + 충격 동적 파쇄 + 노멀맵 × 3단계 광원 건물 철거 (480x270)
+-- 기존 20x40(800개) 4x4 모래알 격자를 96개 건축 구조 모듈(기둥·슬래브·스팬드럴·유리창·옥상)로 88% 축소하고,
+--   1) 벽돌 줄눈 노멀맵(px.normalFromHeight)으로 1개의 강체가 여러 장의 입체 벽돌로 보이게 표현
+--   2) 보(슬래브)가 4개 기둥 위에 걸쳐 하중을 분산해 숨김 대기(1.5초) 없이 실제 중력(G=520)으로 즉시 자립
+--   3) 충격 임계치 초과 시 기둥·슬래브·유리창이 볼록 다각형(setHitPolygon) 파편으로 동적 파쇄되어
+--      현실적인 기울어짐·팬케이크 붕괴·유리 비산·실내등 소등이 연쇄 발생
+--   4) 3단계 조명(달빛 DirLight · 대포 서치라이트 SpotLight · 실내 창문광 · 포탄 추적광 · 폭발 서지) + 2D 소프트 그림자
+-- 조작: 마우스(조준·세기·서치라이트), 좌클릭(발사), 우클릭·Space(철구/폭파탄 전환), R(즉시 재조립),
+--       N(노멀맵 ON/OFF), 1~4·V(최종/노멀/라이트/그림자 뷰), S(소프트/하드 그림자), A(자동 철거 시연), `(물리선)
+
+import os
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const G = 520
+const GROUND = 240
+const LEFT = 286
+const CX = 40
+const CY = 224
+const BALL_R = 8
+const SLOTS = 4
+const MAX_RUBBLE = 120
+const TOP_H = 22
+const BOT_H = 22
+
+-- 결정론적 LCG 난수
+let rngState = 5402026
+func rngNext()
+    rngState = (rngState * 1103515245 + 12345) % 2147483648
+    return rngState
+end
+func rngRange(lo, hi)
+    return lo + (rngNext() % 10000) / 10000 * (hi - lo)
+end
+
+-- =========================================================================
+-- 1. 절차적 노멀맵 (벽돌 줄눈·콘크리트 거푸집·지반·불규칙 파편 베벨)
+-- =========================================================================
+func makeBrickNormal(w, h, courseH, brickW)
+    let hm = {}
+    for y = 0, h - 1 do
+        let row = {}
+        let rIdx = math.floor(y / courseH)
+        let by = y % courseH
+        let off = if (rIdx % 2) == 0 then 0 else math.floor(brickW / 2)
+        for x = 0, w - 1 do
+            let bx = (x + off) % brickW
+            let v = 0.78
+            if by == 0 or bx == 0 then
+                v = 0.12
+            elseif by == 1 or bx == 1 then
+                v = 0.62
+            else
+                let grain = ((x * 29 + y * 53 + rIdx * 11) % 13) / 13
+                v = 0.74 + grain * 0.14
+            end
+            row:push(v)
+        end
+        hm:push(row)
+    end
+    return px.normalFromHeight(hm, 2.2)
+end
+
+func makeSlabNormal(w, h)
+    let hm = {}
+    for y = 0, h - 1 do
+        let row = {}
+        for x = 0, w - 1 do
+            let v = 0.8
+            if y == 0 or y == h - 1 or x == 0 or x == w - 1 then
+                v = 0.22
+            elseif y == 1 or y == h - 2 then
+                v = 0.68
+            elseif (x % 8) == 0 then
+                v = 0.56
+            end
+            row:push(v)
+        end
+        hm:push(row)
+    end
+    return px.normalFromHeight(hm, 2.0)
+end
+
+func makeBackdropNormal()
+    -- 120x62 × 4 = 480x248: 야간 철거장 원경 스카이라인 + 하단 옹벽 석조 부조
+    let bw = 120
+    let bh = 62
+    let hm = {}
+    for y = 0, bh - 1 do
+        let row = {}
+        for x = 0, bw - 1 do
+            let v = 0.45
+            if y >= 42 then
+                -- 철거장 뒤 콘크리트 옹벽 패널 부조
+                let py = (y - 42) % 8
+                let pxm = (x + math.floor((y - 42) / 8) * 6) % 14
+                if py == 0 or pxm == 0 then
+                    v = 0.22
+                else
+                    let gr = ((x * 19 + y * 37) % 11) / 11
+                    v = 0.62 + gr * 0.1
+                end
+            else
+                -- 미세한 밤하늘 구름/원경 실루엣
+                let ridge = 36 - ((math.floor(x / 11) * 17 + 5) % 14)
+                if y >= ridge then
+                    v = 0.54
+                end
+            end
+            row:push(v)
+        end
+        hm:push(row)
+    end
+    return px.normalFromHeight(hm, 1.45)
+end
+
+func makeBevelNM(pts, depth, strength)
+    let tmp = px.Shape(pts, '#ffffff')
+    let nm = px.normalFromBevel(tmp, depth, strength)
+    tmp.remove()
+    return nm
+end
+
+-- 불규칙 볼록 파편 다각형 (중심 0,0 정렬, CCW)
+let PTS_RUBBLE_A = {{-3.5, -2.5}, {3.0, -3.0}, {4.0, 1.5}, {1.0, 3.5}, {-3.0, 2.5}}
+let PTS_RUBBLE_B = {{-3.0, -3.0}, {3.5, -1.5}, {2.5, 3.0}, {-2.5, 2.5}}
+let PTS_SHARD    = {{-2.5, -1.5}, {3.0, -0.8}, {1.5, 2.2}, {-2.0, 1.5}}
+let PTS_BEAM_HALF = {{-7.5, -2.8}, {7.0, -2.8}, {8.0, 2.8}, {-6.5, 2.8}}
+
+let NM_BACK     = makeBackdropNormal()
+let NM_PIER     = makeBrickNormal(12, 12, 4, 6)      -- 12x12 기둥 1개에 3단 벽돌 줄눈!
+let NM_SPANDREL = makeBrickNormal(15, 8, 4, 5)       -- 15x8 창밑 벽에 2단 벽돌 줄눈!
+let NM_SLAB_L   = makeSlabNormal(34, 6)
+let NM_SLAB_C   = makeSlabNormal(28, 6)
+let NM_COPING   = makeSlabNormal(24, 6)
+let NM_GROUND   = makeSlabNormal(120, 10)
+let NM_RUBBLE_A = makeBevelNM(PTS_RUBBLE_A, 2.2, 2.4)
+let NM_RUBBLE_B = makeBevelNM(PTS_RUBBLE_B, 2.0, 2.2)
+let NM_BEAM_H   = makeBevelNM(PTS_BEAM_HALF, 2.2, 2.2)
+
+-- 노멀맵 ON/OFF 실시간 비교 레지스트리
+let normalTargets = {}
+let normalsOn = true
+func applyNormalRec(rec)
+    if normalsOn then
+        if rec.kind == 'map' then rec.obj.setNormalMap(rec.a)
+        elseif rec.kind == 'bevel' then rec.obj.setBevel(rec.a, rec.b)
+        elseif rec.kind == 'dome' then rec.obj.setDome(rec.a)
+        end
+    else
+        rec.obj.clearNormal()
+    end
+end
+func trackNormal(obj, kind, a, b)
+    let rec = {obj = obj, kind = kind, a = a}
+    if b ~= nil then rec.b = b end
+    normalTargets:push(rec)
+    applyNormalRec(rec)
+end
+
+-- =========================================================================
+-- 2. 3단계 조명 월드 · 물리 세계 · 블룸/파티클 레이어
+-- =========================================================================
+px.setGravity(0, G)
+
+let debugModes = {'none', 'normal', 'lightmap', 'shadow'}
+let debugLabels = {'최종', '노멀', '라이트', '그림자'}
+let debugIdx = 0
+let softShadows = true
+
+let world = px.Group().setXY(0, 0).setLighting({
+    ambient = '#182138',
+    debug = 'none',
+})
+let bloom = px.Group().setXY(0, 0)
+
+func put(obj, x, y)
+    world.add(obj)
+    return obj.setXY(x, y)
+end
+
+-- 야간 철거장 뒷배경 (무광 노멀맵: 120x62 × 4 = 480x248)
+let backWall = put(px.Rect(120, 62, '#24304c'), WIDTH / 2, 124).setScale(4)
+trackNormal(backWall, 'map', NM_BACK, nil)
+
+-- 달 원반 (비조명 하늘)
+let moonHalo = px.Circle(26, '#8cb8ff').setRadialGradient('#d8ebff55', '#5588dd00').setBlend('add')
+bloom.add(moonHalo)
+moonHalo.setXY(118, 56)
+let moonDisc = px.Circle(10, '#e8f3ff').setRadialGradient('#ffffff', '#aac4eb', -0.25, -0.25)
+bloom.add(moonDisc)
+moonDisc.setXY(118, 56)
+
+-- 지반(콘크리트 바닥) & 좌우 경계벽
+let groundVisual = put(px.Rect(120, 10, '#3a4654'), WIDTH / 2, GROUND + 16).setScale(4)
+trackNormal(groundVisual, 'map', NM_GROUND, nil)
+
+let groundPhys = put(px.Rect(WIDTH + 80, 40, '#2e3846'), WIDTH / 2, GROUND + 20)
+groundPhys.setBody('static', {friction = 0.88, bounce = 0.12}).setTag('ground')
+
+put(px.Rect(20, 500, '#1e2636'), -10, 100).setBody('static', {friction = 0.6})
+put(px.Rect(20, 500, '#1e2636'), WIDTH + 10, 100).setBody('static', {friction = 0.6})
+
+-- =========================================================================
+-- 3. 3단계 다중 광원 (달빛 DirLight · 서치라이트 SpotLight · 실내등 · 포탄 추적광)
+-- =========================================================================
+let moonLight = px.DirLight(52, '#8eb6f5', {
+    intensity = 0.44,
+    elevation = 52,
+    castShadow = true,
+    softness = 3.0,
+})
+world.add(moonLight)
+
+-- 대포 상단 장착 조준 서치라이트 (마우스 조준 방향으로 실시간 회전!)
+let spotLight = px.SpotLight(430, 46, '#ffe0a8', {
+    innerCone = 18,
+    intensity = 1.45,
+    height = 44,
+    castShadow = true,
+    softness = 5.0,
+})
+world.add(spotLight)
+spotLight.setXY(CX, CY - 10).setRot(-22)
+
+-- 건물 내부 따뜻한 창문광 2기 (해당 층이 무너지면 자동으로 어두워짐!)
+let roomLightLow = px.PointLight(115, '#ffb85c', {intensity = 0.72, height = 28, falloff = 'quad'})
+world.add(roomLightLow)
+roomLightLow.setXY(LEFT + 48, GROUND - 45)
+
+let roomLightHigh = px.PointLight(115, '#ffca72', {intensity = 0.68, height = 28, falloff = 'quad'})
+world.add(roomLightHigh)
+roomLightHigh.setXY(LEFT + 48, GROUND - 110)
+
+-- 대포 포구 섬광 + 비행 포탄 추적 광원
+let muzzleLight = px.PointLight(140, '#ffae42', {intensity = 0, height = 34, falloff = 'quad'})
+world.add(muzzleLight)
+muzzleLight.setXY(CX + 20, CY - 4)
+
+let shellLight = px.PointLight(155, '#ff8e38', {intensity = 0, height = 34, falloff = 'quad', castShadow = true, softness = 5.0})
+world.add(shellLight)
+shellLight.setXY(-100, -100)
+
+-- 대포(포신 + 차륜 + 서치라이트 하우징)
+let cannonMount = put(px.RoundRect(20, 10, '#49536b'), CX - 2, CY + 8).setCornerRadius(2).setSpecular(1.2, 36)
+trackNormal(cannonMount, 'bevel', 2.5, 1.8)
+
+let barrel = put(px.Rect(26, 7, '#5a6680'), CX, CY).setAnchor(0.22, 0.5).setSpecular(1.75, 56)
+trackNormal(barrel, 'bevel', 2.5, 2.0)
+
+let wheel = put(px.Circle(8, '#6c7794'), CX, CY + 5).setSpecular(1.85, 56)
+trackNormal(wheel, 'dome', 1.2, nil)
+
+let lampHousing = put(px.Circle(3, '#ffe4a8'), CX, CY - 10).setEmissive(0.9)
+
+-- 조준 포물선 점 (비조명)
+let dots = {}
+for _ = 1, 15 do
+    let d = px.Circle(1, '#9fd4ff')
+    bloom.add(d)
+    d.setXY(-20, -20)
+    dots:push(d)
+end
+
+-- =========================================================================
+-- 4. 파티클 · 충격파 · 폭발 광원 서지 · 동적 파편(O(1) 링 버퍼)
+-- =========================================================================
+let particles = {}
+let flashLights = {}
+let rubblePool = {}
+let rubbleCursor = 0
+let rubbleNormals = {}
+let fracturedCount = 0
+let shake = 0
+let muzzleTimer = 0
+
+func spawnDust(x, y, count, col, spread, lift)
+    for _ = 1, count do
+        let sz = if (rngNext() % 3) == 0 then 3 else 2
+        let p = px.Rect(sz, sz, col)
+        bloom.add(p)
+        p.setXY(x + rngRange(-4, 4), y + rngRange(-4, 4))
+        particles:push({
+            obj = p, x = x, y = y,
+            vx = rngRange(-spread, spread), vy = rngRange(-lift, -12),
+            life = rngRange(0.32, 0.65), maxLife = 0.65, grav = 140, isAdd = false,
+        })
+    end
+end
+
+func spawnSparks(x, y, count, col1, col2)
+    for i = 0, count - 1 do
+        let ang = rngRange(0, 360)
+        let spd = rngRange(45, 170)
+        let col = if (i % 2) == 0 then col1 else col2
+        let p = px.Rect(2, 2, col).setBlend('add')
+        bloom.add(p)
+        p.setXY(x, y)
+        particles:push({
+            obj = p, x = x, y = y,
+            vx = math.cos(ang) * spd, vy = math.sin(ang) * spd - 25,
+            life = rngRange(0.18, 0.42), maxLife = 0.42, grav = 240, isAdd = true,
+        })
+    end
+end
+
+func spawnFlash(x, y, radius, col, intensity, life)
+    let fl = px.PointLight(radius, col, {intensity = intensity, height = 38, falloff = 'quad'})
+    world.add(fl)
+    fl.setXY(x, y)
+    flashLights:push({light = fl, life = life, maxLife = life, baseInt = intensity})
+end
+
+-- 불규칙 볼록 다각형 파편 생성 (MAX_RUBBLE 도달 시 O(1) 링 버퍼 재활용!)
+func spawnRubblePiece(x, y, vx, vy, col, kind)
+    if len(rubblePool) >= MAX_RUBBLE then
+        let o = rubblePool[rubbleCursor]
+        rubbleCursor = (rubbleCursor + 1) % MAX_RUBBLE
+        o.setXY(x, y).setRot(rngRange(0, 360)).setDx(vx).setDy(vy).setDrot(rngRange(-380, 380))
+        return
+    end
+    let pts = PTS_RUBBLE_A
+    let nm = NM_RUBBLE_A
+    let spec = 0.9
+    let em = 0.0
+    if kind == 'rubbleB' then
+        pts = PTS_RUBBLE_B
+        nm = NM_RUBBLE_B
+    elseif kind == 'glass' then
+        pts = PTS_SHARD
+        nm = NM_RUBBLE_B
+        spec = 2.0
+        em = 0.35
+    elseif kind == 'beam' then
+        pts = PTS_BEAM_HALF
+        nm = NM_BEAM_H
+        spec = 0.75
+    end
+    let obj = put(px.Shape(pts, col), x, y).setRot(rngRange(0, 360)).setSpecular(spec, 48).setTag('rubble')
+    if em > 0 then obj.setEmissive(em) end
+    obj.setHitPolygon(pts).setBody('dynamic', {bounce = 0.24, friction = 0.72, rotate = true})
+    obj.setDx(vx).setDy(vy).setDrot(rngRange(-380, 380))
+    let rec = {obj = obj, kind = 'map', a = nm}
+    rubbleNormals:push(rec)
+    applyNormalRec(rec)
+    rubblePool:push(obj)
+end
+
+-- =========================================================================
+-- 5. 96블록 건축 구조 타워 (기둥·슬래브·스팬드럴·유리창·옥상) + 충격 파쇄
+-- =========================================================================
+let blocks = {}          -- {obj, kind, homeX, homeY, hp, alive, col, story, lit}
+let blockNormals = {}    -- 건물 블록 전용 노멀 레지스트리 (R 재조립 시 깔끔하게 초기화)
+let fractureQueue = {}   -- onHit 중 물리 세계 변경을 피하기 위한 지연 파쇄 큐
+let blastQueue = {}      -- 폭파탄 지연 기폭 큐
+
+func queueFracture(idx, vx, vy, impact)
+    fractureQueue:push({idx = idx, vx = vx, vy = vy, impact = impact})
+end
+
+func addStructBlock(kind, x, y, w, h, col, hp, story, isLit, nmKind, nmA, nmB, isOcc, specStr, specPow)
+    let idx = len(blocks)
+    let obj = put(px.Rect(w, h, col), x, y).setTag('struct')
+    if specStr > 0 then
+        obj.setSpecular(specStr, specPow)
+    end
+    if isLit then
+        obj.setEmissive(0.72)
+    end
+    if isOcc then
+        obj.setOccluder({height = 18, selfShadow = false, opacity = 0.78})
+    end
+    let fric = if kind == 'glass' then 0.55 else 0.86
+    let bnc  = if kind == 'slab' then 0.06 else 0.08
+    obj.setBody('dynamic', {
+        friction = fric,
+        bounce = bnc,
+        rotate = true,
+        onHit = func(me, other, nx, ny)
+            let b = blocks[idx]
+            if not b.alive then return end
+            let otag = other.getTag()
+            if otag == 'rubble' then return end
+            let rvx = me.getDx() - other.getDx()
+            let rvy = me.getDy() - other.getDy()
+            let relSpd = math.sqrt(rvx * rvx + rvy * rvy)
+            if otag == 'ball' or otag == 'bomb' then
+                if relSpd > 65 then
+                    b.hp = b.hp - relSpd * (if otag == 'bomb' then 2.2 else 1.45)
+                    if b.hp <= 0 then
+                        queueFracture(idx, other.getDx() * 0.45, other.getDy() * 0.45, relSpd)
+                    end
+                end
+            else
+                -- 상층 슬래브/기둥의 연쇄 압괴 및 낙하 충격 파쇄!
+                let thresh = if b.kind == 'glass' then 72 elseif b.kind == 'pier' then 168 elseif b.kind == 'slab' then 205 else 155
+                if relSpd > thresh then
+                    b.hp = b.hp - (relSpd - thresh) * 1.4
+                    if b.hp <= 0 then
+                        queueFracture(idx, me.getDx() * 0.5, me.getDy() * 0.5, relSpd)
+                    end
+                end
+            end
+        end,
+    })
+    let nrec = {obj = obj, kind = nmKind, a = nmA}
+    if nmB ~= nil then nrec.b = nmB end
+    blockNormals:push(nrec)
+    applyNormalRec(nrec)
+
+    blocks:push({
+        obj = obj, kind = kind, homeX = x, homeY = y,
+        hp = hp, maxHp = hp, alive = true, col = col, story = story, lit = isLit,
+    })
+end
+
+func clearTowerAndDebris()
+    for i = 0, len(blocks) - 1 do
+        if blocks[i].alive then
+            blocks[i].obj.remove()
+        end
+    end
+    for i = 0, len(rubblePool) - 1 do
+        rubblePool[i].remove()
+    end
+    blocks = {}
+    blockNormals = {}
+    rubblePool = {}
+    rubbleNormals = {}
+    rubbleCursor = 0
+    fractureQueue = {}
+    blastQueue = {}
+    fracturedCount = 0
+end
+
+func buildTower()
+    clearTowerAndDebris()
+    let brickCols = {'#b85c44', '#ab503c', '#c2654c', '#a34a36'}
+    let pierXs = {6, 34, 62, 90}
+    let bayXs  = {20, 48, 76}
+    let slabSpecs = {
+        {17, 34, NM_SLAB_L},
+        {48, 28, NM_SLAB_C},
+        {79, 34, NM_SLAB_L},
+    }
+
+    -- 5개 층 (층고 30px = 2단 기둥 24px + 콘크리트 슬래브 6px)
+    -- 총 5 × 17 = 85개 블록
+    for s = 0, 4 do
+        let floorY = GROUND - s * 30
+        -- 1) 하중 지지 외/내부 벽돌 기둥 (각 기둥은 12x12 블록 2단 = 8블록/층)
+        for p = 0, 3 do
+            let pxX = LEFT + pierXs[p]
+            let c1 = brickCols[(s * 5 + p * 3) % 4]
+            let c2 = brickCols[(s * 5 + p * 3 + 1) % 4]
+            addStructBlock('pier', pxX, floorY - 6,  12, 12, c1, 145, s, false, 'map', NM_PIER, nil, true, 0.35, 16)
+            addStructBlock('pier', pxX, floorY - 18, 12, 12, c2, 145, s, false, 'map', NM_PIER, nil, true, 0.35, 16)
+        end
+
+        -- 2) 3개 베이: 창밑 스팬드럴 벽(15x8) + 유리창(14x14, 슬래브와 2px 여유로 비하중)
+        for b = 0, 2 do
+            let bx = LEFT + bayXs[b]
+            let sc = brickCols[(s * 3 + b * 7 + 2) % 4]
+            addStructBlock('spandrel', bx, floorY - 4, 15, 8, sc, 110, s, false, 'map', NM_SPANDREL, nil, false, 0.3, 16)
+            let isLit = ((s * 2 + b * 5 + 1) % 3) == 0
+            let wc = if isLit then '#ffe49e' else '#2f466b'
+            addStructBlock('glass', bx, floorY - 15, 14, 14, wc, 42, s, isLit, 'bevel', 2.0, 1.8, false, 2.0, 64)
+        end
+
+        -- 3) 3분할 철근 콘크리트 슬래브 보 (34x6, 28x6, 34x6 — 양 끝이 기둥 위에 정확히 걸침!)
+        for k = 0, 2 do
+            let sp = slabSpecs[k]
+            addStructBlock('slab', LEFT + sp[0], floorY - 27, sp[1], 6, '#7a8599', 220, s, false, 'map', sp[2], nil, true, 0.72, 28)
+        end
+    end
+
+    -- 4) 옥상 파라펫 난간(4) + 옥탑방(4) + 물탱크(3) = 11블록 → 전체 96블록! (기존 800블록 대비 88% 감소)
+    let roofY = GROUND - 5 * 30
+    for i = 0, 3 do
+        addStructBlock('slab', LEFT + 12 + i * 24, roofY - 3, 24, 6, '#626d82', 170, 5, false, 'map', NM_COPING, nil, true, 0.65, 24)
+    end
+    -- 옥탑방
+    addStructBlock('pier', LEFT + 26, roofY - 12, 8, 12, '#8f4c3c', 120, 5, false, 'map', NM_PIER, nil, false, 0.35, 16)
+    addStructBlock('pier', LEFT + 46, roofY - 12, 8, 12, '#8f4c3c', 120, 5, false, 'map', NM_PIER, nil, false, 0.35, 16)
+    addStructBlock('glass', LEFT + 36, roofY - 11, 10, 10, '#ffd980', 38, 5, true, 'bevel', 1.8, 1.6, false, 1.9, 64)
+    addStructBlock('slab', LEFT + 36, roofY - 21, 30, 6, '#6c778c', 180, 5, false, 'map', NM_SLAB_C, nil, true, 0.7, 28)
+    -- 옥상 물탱크
+    addStructBlock('pier', LEFT + 68, roofY - 10, 5, 8, '#5b667a', 95, 5, false, 'bevel', 1.8, 1.8, false, 1.4, 48)
+    addStructBlock('pier', LEFT + 82, roofY - 10, 5, 8, '#5b667a', 95, 5, false, 'bevel', 1.8, 1.8, false, 1.4, 48)
+    addStructBlock('slab', LEFT + 75, roofY - 20, 20, 12, '#8a6a4c', 135, 5, false, 'bevel', 3.0, 2.0, true, 0.8, 24)
+end
+
+func processFractures()
+    if len(fractureQueue) == 0 then return end
+    let q = fractureQueue
+    fractureQueue = {}
+    for i = 0, len(q) - 1 do
+        let ev = q[i]
+        let b = blocks[ev.idx]
+        if b.alive then
+            b.alive = false
+            fracturedCount = fracturedCount + 1
+            let bx = b.obj.getX()
+            let by = b.obj.getY()
+            let bvx = b.obj.getDx() * 0.55 + ev.vx
+            let bvy = b.obj.getDy() * 0.55 + ev.vy
+            b.obj.remove()
+
+            if b.kind == 'glass' then
+                -- 유리창: 반짝이는 유리 파편 3조각 + 반사 스파크
+                let gc = if b.lit then '#ffefb8' else '#8cc4f0'
+                for _ = 0, 2 do
+                    spawnRubblePiece(bx + rngRange(-4, 4), by + rngRange(-4, 4),
+                        bvx + rngRange(-85, 85), bvy + rngRange(-75, 45), gc, 'glass')
+                end
+                spawnSparks(bx, by, 5, '#d8f4ff', '#ffe699')
+            elseif b.kind == 'slab' then
+                -- 콘크리트 슬래브: 2개의 절반 콘크리트 보 + 짙은 시멘트 먼지
+                spawnRubblePiece(bx - 7, by, bvx - rngRange(25, 70), bvy - rngRange(15, 55), b.col, 'beam')
+                spawnRubblePiece(bx + 7, by, bvx + rngRange(25, 70), bvy - rngRange(15, 55), b.col, 'beam')
+                spawnDust(bx, by, 7, '#a8b0be', 70, 85)
+                spawnSparks(bx, by, 4, '#ffd98a', '#ffffff')
+            else
+                -- 벽돌 기둥·스팬드럴: 불규칙 볼록 벽돌 파편 3개 + 붉은 벽돌 먼지
+                for k = 0, 2 do
+                    let rk = if (k % 2) == 0 then 'rubbleA' else 'rubbleB'
+                    spawnRubblePiece(bx + rngRange(-4, 4), by + rngRange(-4, 4),
+                        bvx + rngRange(-75, 75), bvy + rngRange(-80, 35), b.col, rk)
+                end
+                spawnDust(bx, by, 6, '#c89b84', 65, 75)
+            end
+        end
+    end
+end
+
+func processBlasts()
+    if len(blastQueue) == 0 then return end
+    let bq = blastQueue
+    blastQueue = {}
+    for i = 0, len(bq) - 1 do
+        let bx = bq[i].x
+        let by = bq[i].y
+        shake = 0.28
+        spawnFlash(bx, by, 210, '#ffae42', 2.4, 0.32)
+        spawnSparks(bx, by, 24, '#ffe680', '#ff6422')
+        spawnDust(bx, by, 14, '#c4a890', 110, 120)
+        -- 반경 54px 내 구조 블록에 실제 Box2D 충격파 + 근거리 즉시 파쇄!
+        for j = 0, len(blocks) - 1 do
+            let blk = blocks[j]
+            if blk.alive then
+                let dx = blk.obj.getX() - bx
+                let dy = blk.obj.getY() - by
+                let d = math.sqrt(dx * dx + dy * dy)
+                if d < 58 then
+                    if d < 8 then d = 8 end
+                    let imp = (1 - d / 58) * 320 + 60
+                    let ivx = (dx / d) * imp
+                    let ivy = (dy / d) * imp - 75
+                    blk.obj.setDx(blk.obj.getDx() + ivx).setDy(blk.obj.getDy() + ivy)
+                    blk.hp = blk.hp - (1 - d / 58) * 260
+                    if blk.hp <= 0 then
+                        queueFracture(j, ivx * 0.65, ivy * 0.65, 220)
+                    end
+                end
+            end
+        end
+        for j = 0, len(rubblePool) - 1 do
+            let r = rubblePool[j]
+            let dx = r.getX() - bx
+            let dy = r.getY() - by
+            let d = math.sqrt(dx * dx + dy * dy)
+            if d < 66 then
+                if d < 8 then d = 8 end
+                let imp = (1 - d / 66) * 280
+                r.setDx(r.getDx() + (dx / d) * imp).setDy(r.getDy() + (dy / d) * imp - 80)
+            end
+        end
+    end
+end
+
+-- =========================================================================
+-- 6. 포탄 풀 (4슬롯 재활용: 철구 / 폭파탄)
+-- =========================================================================
+let ammoMode = 0       -- 0 = 철구(관통·정밀 철거), 1 = 폭파탄(충격파·파쇄)
+let shots = 0
+let balls = {}         -- {obj, armed, isBomb}
+let activeShell = nil
+
+func fireShell(mx, my, vx, vy)
+    let slot = shots % SLOTS
+    let isBomb = (ammoMode == 1)
+    let col = if isBomb then '#ff7b36' else '#c9d4e6'
+    if len(balls) < SLOTS then
+        let idx = len(balls)
+        let o = put(px.Circle(BALL_R, col), mx, my).setSpecular(2.0, 64)
+            .setOccluder({height = 18, selfShadow = false, opacity = 0.8})
+            .setTag(if isBomb then 'bomb' else 'ball')
+        o.setHitCircle(BALL_R).setBody('dynamic', {
+            bounce = 0.16, friction = 0.55, rotate = true,
+            onHit = func(me, other, nx, ny)
+                let rec = balls[idx]
+                let ot = other.getTag()
+                if ot == 'struct' or ot == 'ground' then
+                    let v = math.sqrt(me.getDx() * me.getDx() + me.getDy() * me.getDy())
+                    if rec.isBomb and rec.armed and v > 45 then
+                        rec.armed = false
+                        blastQueue:push({x = me.getX(), y = me.getY()})
+                    elseif v > 95 then
+                        shake = 0.16
+                        spawnDust(me.getX(), me.getY(), 5, '#c8b59a', 55, 65)
+                        spawnSparks(me.getX(), me.getY(), 6, '#ffe082', '#ff8c42')
+                        spawnFlash(me.getX(), me.getY(), 110, '#ffcb70', 1.15, 0.16)
+                    end
+                end
+            end,
+        })
+        trackNormal(o, 'dome', 1.25, nil)
+        balls:push({obj = o, armed = isBomb, isBomb = isBomb})
+    end
+    let rec = balls[slot]
+    rec.isBomb = isBomb
+    rec.armed = isBomb
+    rec.obj.setColor(col).setTag(if isBomb then 'bomb' else 'ball')
+    rec.obj.setEmissive(if isBomb then 0.55 else 0.0)
+    rec.obj.setXY(mx, my).setDx(vx).setDy(vy).setDrot(if isBomb then 260 else 180)
+    activeShell = rec
+    shots = shots + 1
+
+    -- 포구 섬광 + 반동 + 연기
+    muzzleLight.setXY(mx, my).setIntensity(2.2)
+    muzzleTimer = 0.16
+    shake = 0.1
+    spawnSparks(mx, my, 8, '#ffe680', '#ff7b24')
+    spawnDust(mx, my, 5, '#9ea8bd', 45, 45)
+end
+
+-- =========================================================================
+-- 7. 상단 HUD & 하단 상태 바 (ui 레이어, 비조명)
+-- =========================================================================
+px.Rect(WIDTH, TOP_H, '#090e1c').setAlpha(0.9).setXY(WIDTH / 2, TOP_H / 2).setLayer('ui')
+px.Rect(WIDTH, 1, '#445780').setXY(WIDTH / 2, TOP_H).setLayer('ui')
+
+let hudLeft = px.Text('붕괴 0% · 발사 0 · 블록 96', '#eef4ff')
+    .setFont('galmuri', 12).setAnchor(0, 0.5).setXY(8, 11).setLayer('ui')
+let hudRight = px.Text('탄종: 철구 · 노멀ON · 최종', '#ffd166')
+    .setFont('galmuri', 12).setAnchor(1, 0.5).setXY(WIDTH - 8, 11).setLayer('ui')
+
+px.Rect(WIDTH, BOT_H, '#090e1c').setAlpha(0.92).setXY(WIDTH / 2, HEIGHT - BOT_H / 2).setLayer('ui')
+px.Rect(WIDTH, 1, '#445780').setXY(WIDTH / 2, HEIGHT - BOT_H).setLayer('ui')
+
+px.Text('클릭 발사 · 우클릭 탄종 · R 재조립 · N/1~4/S/A', '#8d9ec4')
+    .setFont('galmuri', 12).setAnchor(0, 0.5).setXY(8, HEIGHT - 10).setLayer('ui')
+
+let perfTxt = px.Text('dobj: 0 · FPS: 60', '#7ef9ff')
+    .setFont('galmuri', 12).setAnchor(1, 0.5).setXY(WIDTH - 8, HEIGHT - 10).setLayer('ui')
+
+-- =========================================================================
+-- 8. 상태 · 토글 · 자동 철거 시연 · 메인 루프
+-- =========================================================================
+buildTower()
+
+func toggleNormals()
+    normalsOn = not normalsOn
+    for i = 0, len(normalTargets) - 1 do applyNormalRec(normalTargets[i]) end
+    for i = 0, len(blockNormals) - 1 do applyNormalRec(blockNormals[i]) end
+    for i = 0, len(rubbleNormals) - 1 do applyNormalRec(rubbleNormals[i]) end
+end
+
+func setDebugView(idx)
+    debugIdx = idx % 4
+    world.setLighting({ambient = '#182138', debug = debugModes[debugIdx]})
+    if debugIdx == 0 then bloom.show() else bloom.hide() end
+end
+
+func toggleShadows()
+    softShadows = not softShadows
+    moonLight.setSoftness(if softShadows then 3.0 else 0)
+    spotLight.setSoftness(if softShadows then 5.0 else 0)
+    shellLight.setSoftness(if softShadows then 5.0 else 0)
+end
+
+func countFallen()
+    let n = 0
+    for i = 0, len(blocks) - 1 do
+        let b = blocks[i]
+        if not b.alive then
+            n = n + 1
+        else
+            let d = math.abs(b.obj.getX() - b.homeX) + math.abs(b.obj.getY() - b.homeY)
+            if d > 8 then n = n + 1 end
+        end
+    end
+    return n
+end
+
+let autoDemo = false
+let demoTimer = 0
+let demoStage = 0
+let mouseMoved = false
+let lastMX = -1
+let lastMY = -1
+let fpsFrames = 0
+let fpsLast = os.monotonic()
+let curFps = 60
+const BASE_UI_DOBJ = 2 + 8   -- world·bloom(2) + UI 객체(8)
+
+px.run(func(dt)
+    -- 지연 파쇄 & 폭발 처리 (Box2D 콜백 밖에서 안전하게 실행!)
+    processBlasts()
+    processFractures()
+
+    -- 단축키
+    if px.keyPressed('n') then toggleNormals() end
+    if px.keyPressed('v') then setDebugView(debugIdx + 1) end
+    if px.keyPressed('1') then setDebugView(0) end
+    if px.keyPressed('2') then setDebugView(1) end
+    if px.keyPressed('3') then setDebugView(2) end
+    if px.keyPressed('4') then setDebugView(3) end
+    if px.keyPressed('s') then toggleShadows() end
+    if px.keyPressed('space') or px.mousePressed('right') then
+        ammoMode = 1 - ammoMode
+    end
+    if px.keyPressed('a') then
+        autoDemo = not autoDemo
+        demoTimer = 0
+        demoStage = 0
+    end
+    if px.keyPressed('r') then
+        for i = 0, len(balls) - 1 do balls[i].obj.remove() end
+        balls = {}
+        activeShell = nil
+        shots = 0
+        autoDemo = false
+        buildTower()
+        shellLight.setIntensity(0)
+    end
+
+    -- 조준 (마우스 미이동 시 1층 좌측 기둥을 기본 조준)
+    let rawMX = px.mouseX()
+    let rawMY = px.mouseY()
+    if lastMX >= 0 and (math.abs(rawMX - lastMX) > 1 or math.abs(rawMY - lastMY) > 1) then
+        mouseMoved = true
+    end
+    lastMX = rawMX
+    lastMY = rawMY
+
+    let tx = if mouseMoved then rawMX else 285
+    let ty = if mouseMoved then rawMY else 172
+    if autoDemo then
+        demoTimer = demoTimer + dt
+        if demoStage == 0 then
+            tx = 290
+            ty = 178
+            if demoTimer >= 0.35 then
+                ammoMode = 0
+                let adx = tx - CX
+                let ady = ty - CY
+                let aAng = math.clamp(math.atan(ady, math.max(12, adx)), -78, 8)
+                let aPow = math.clamp(math.sqrt(adx * adx + ady * ady) * 2.45, 340, 820)
+                fireShell(CX + math.cos(aAng) * 22, CY + math.sin(aAng) * 22, math.cos(aAng) * aPow, math.sin(aAng) * aPow)
+                demoStage = 1
+                demoTimer = 0
+            end
+        elseif demoStage == 1 then
+            tx = 300
+            ty = 136
+            if demoTimer >= 1.15 then
+                ammoMode = 1
+                let adx = tx - CX
+                let ady = ty - CY
+                let aAng = math.clamp(math.atan(ady, math.max(12, adx)), -78, 8)
+                let aPow = math.clamp(math.sqrt(adx * adx + ady * ady) * 2.45, 340, 820)
+                fireShell(CX + math.cos(aAng) * 22, CY + math.sin(aAng) * 22, math.cos(aAng) * aPow, math.sin(aAng) * aPow)
+                demoStage = 2
+                demoTimer = 0
+            end
+        elseif demoStage == 2 then
+            tx = 320
+            ty = 165
+            if demoTimer >= 3.2 then
+                for i = 0, len(balls) - 1 do balls[i].obj.remove() end
+                balls = {}
+                activeShell = nil
+                shots = 0
+                buildTower()
+                demoStage = 0
+                demoTimer = 0
+            end
+        end
+    end
+
+    let dx = tx - CX
+    let dy = ty - CY
+    let aim = math.clamp(math.atan(dy, math.max(12, dx)), -78, 8)
+    let power = math.clamp(math.sqrt(dx * dx + dy * dy) * 2.45, 340, 820)
+    barrel.setRot(aim)
+    spotLight.setRot(aim)
+
+    let vx = math.cos(aim) * power
+    let vy = math.sin(aim) * power
+    let mx = CX + math.cos(aim) * 22
+    let my = CY + math.sin(aim) * 22
+    for i = 0, 14 do
+        let t = 0.045 * (i + 1)
+        let pxDot = mx + vx * t
+        let pyDot = my + vy * t + G * t * t * 0.5
+        if pyDot < GROUND then
+            dots[i].show()
+            dots[i].setXY(pxDot, pyDot)
+        else
+            dots[i].hide()
+        end
+    end
+
+    if px.mousePressed('left') and rawMY > TOP_H and rawMY < HEIGHT - BOT_H then
+        autoDemo = false
+        fireShell(mx, my, vx, vy)
+    end
+
+    -- 포구 섬광 감쇠
+    if muzzleTimer > 0 then
+        muzzleTimer = muzzleTimer - dt
+        muzzleLight.setIntensity(if muzzleTimer > 0 then 2.2 * (muzzleTimer / 0.16) else 0)
+    end
+
+    -- 비행 포탄 추적 광원 갱신
+    if activeShell ~= nil then
+        let so = activeShell.obj
+        let spd = math.sqrt(so.getDx() * so.getDx() + so.getDy() * so.getDy())
+        if spd > 40 then
+            shellLight.setXY(so.getX(), so.getY())
+            shellLight.setColor(if activeShell.isBomb then '#ff7828' else '#ffd488')
+            shellLight.setIntensity(math.min(1.45, spd / 320))
+        else
+            shellLight.setIntensity(0)
+        end
+    end
+
+    -- 순간 폭발/충돌 광원 서지 감쇠
+    let keptFL = {}
+    for i = 0, len(flashLights) - 1 do
+        let f = flashLights[i]
+        f.life = f.life - dt
+        if f.life > 0 then
+            f.light.setIntensity(f.baseInt * (f.life / f.maxLife))
+            keptFL:push(f)
+        else
+            f.light.remove()
+        end
+    end
+    flashLights = keptFL
+
+    -- 파티클(먼지·불꽃) 갱신
+    let keptP = {}
+    for i = 0, len(particles) - 1 do
+        let p = particles[i]
+        p.life = p.life - dt
+        if p.life > 0 then
+            p.vy = p.vy + p.grav * dt
+            p.x = p.x + p.vx * dt
+            p.y = p.y + p.vy * dt
+            p.obj.setXY(p.x, p.y).setAlpha(math.min(1, p.life / p.maxLife))
+            keptP:push(p)
+        else
+            p.obj.remove()
+        end
+    end
+    particles = keptP
+
+    -- 건물 내부 창문광: 살아남은 점등 창문 비율에 맞춰 실시간 소등!
+    let lowLit = 0
+    let highLit = 0
+    for i = 0, len(blocks) - 1 do
+        let b = blocks[i]
+        if b.alive and b.lit then
+            if b.story <= 2 then lowLit = lowLit + 1 else highLit = highLit + 1 end
+        end
+    end
+    roomLightLow.setIntensity(lowLit * 0.24)
+    roomLightHigh.setIntensity(highLit * 0.26)
+
+    -- 화면 흔들림
+    if shake > 0 then
+        shake = shake - dt
+        let sm = shake * 10
+        let sx = rngRange(-sm, sm)
+        let sy = rngRange(-sm * 0.7, sm * 0.7)
+        world.setXY(sx, sy)
+        bloom.setXY(sx, sy)
+        if shake <= 0 then
+            world.setXY(0, 0)
+            bloom.setXY(0, 0)
+        end
+    end
+
+    -- FPS & dobj 카운트 갱신
+    fpsFrames = fpsFrames + 1
+    let nowT = os.monotonic()
+    let dtFps = nowT - fpsLast
+    if dtFps >= 0.25 then
+        curFps = math.floor(fpsFrames / dtFps + 0.5)
+        fpsFrames = 0
+        fpsLast = nowT
+    end
+
+    if px.frame() % 4 == 0 then
+        let pct = math.floor(countFallen() * 100 / len(blocks) + 0.5)
+        let aliveB = len(blocks) - fracturedCount
+        let ammoName = if ammoMode == 0 then '철구' else '폭파탄'
+        let nmTxt = if normalsOn then '노멀ON' else '노멀OFF'
+        hudLeft.setText('붕괴 {pct}% · 발사 {shots} · 블록 {aliveB}+파편 {len(rubblePool)}')
+        hudRight.setText('{ammoName} · {nmTxt} · {debugLabels[debugIdx]}')
+    end
+    let dobjCount = BASE_UI_DOBJ + world.getNumChildren() + bloom.getNumChildren()
+    perfTxt.setText('dobj: {dobjCount} · FPS: {curFps}')
+end)

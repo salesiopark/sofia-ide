@@ -1,0 +1,95 @@
+-- 지뢰는 스테이지마다 한 개만 두고 지면에 고정한다.
+import pixel as px
+import consts as C
+import gfx.laser as laser
+
+let _mine = nil
+let _seed = 9321
+
+func _waitTime()
+    _seed = (_seed * 48271) % 2147483647
+    return C.MINE_LASER_WAIT_MIN + (_seed / 2147483647) * (C.MINE_LASER_WAIT_MAX - C.MINE_LASER_WAIT_MIN)
+end
+
+func clear()
+    if _mine == nil then return end
+    _mine.root.remove()
+    _mine.light.remove()
+    _mine = nil
+end
+
+func place(world, layer, x)
+    -- 몸체의 하단을 지면에 묻고, 상단 발광점에 표시등과 레이저를 맞춘다.
+    let root = px.Group()
+    layer.add(root)
+    root.setXY(x, C.GROUND)
+    let sy = -12 * C.MINE_SCALE
+    let light = px.PointLight(C.MINE_LIGHT_RADIUS, '#ff2654', {intensity = 1.6, height = 18, falloff = 'quad'})
+    world.add(light)
+    light.setXY(x, C.GROUND + sy)
+
+    let pool = px.Circle(31, '#ff305d').setRadialGradient('#ff214bbb', '#ff005500').setBlend('add')
+    let ripple = px.Circle(20, nil).setLineColor('#ff597c').setLineWidth(2).setBlend('add')
+    let body = px.Image('mine.png').setScale(C.MINE_SCALE)
+    let halo = px.Circle(17, '#ff3355').setRadialGradient('#ff365bdf', '#ff004400').setBlend('add')
+    let glint = px.Group()
+    root.add(pool, ripple, body, halo, glint)
+    pool.setScaleY(0.28)
+    body.setY(-6 * C.MINE_SCALE)
+    halo.setY(sy)
+    glint.setY(sy)
+    let cross = px.Rect(24, 2, '#ffffff').setGradient({'#ff006000', '#fffce4', '#ff006000'}, 0).setBlend('add')
+    let spike = px.Rect(2, 14, '#ffffff').setGradient({'#ff006000', '#fffce4', '#ff006000'}, 90).setBlend('add')
+    let led = px.Rect(4, 4, '#fff6d7').setRot(45).setBlend('add')
+    glint.add(cross, spike, led)
+
+    let charge = px.Circle(15, nil).setLineColor('#ff628c').setLineWidth(2).setBlend('add')
+    root.add(charge)
+    charge.setY(sy).hide()
+    let shot = laser.create(root, laser.PINK)
+    shot.edge.setHitBox(C.MINE_LASER_HIT_WIDTH, shot.edge.getHeight())
+    shot.root.hide()
+    _mine = {root = root, light = light, pool = pool, ripple = ripple, halo = halo, glint = glint,
+        sy = sy, charge = charge, shot = shot, hit = false, age = 0, timer = -_waitTime()}
+end
+
+func update(dt, playerBody, damagePlayer)
+    let m = _mine
+    if m == nil then return end
+    m.age = m.age + dt
+    m.timer = m.timer + dt
+    m.root.toFront()
+
+    -- 표시등은 짧게 반짝이고, 지면의 빛은 다음 점멸까지 부드럽게 퍼진다.
+    let phase = (m.age / C.MINE_BLINK_TIME) % 1
+    let blink = math.pow(1 - phase, 5)
+    let power = if m.timer >= 0 then 1 else blink
+    m.light.setIntensity(1.1 + 2.4 * power)
+    m.halo.setScale(0.68 + power * 0.62).setAlpha(0.65 + power * 0.35)
+    m.glint.setScale(0.53 + power * 0.78)
+    m.pool.setAlpha(0.5 + power * 0.5)
+    let radius = 0.75 + phase * 0.78
+    m.ripple.setScaleX(radius).setScaleY(radius * 0.24).setAlpha(0.85 * (1 - phase))
+
+    if m.timer < 0 then return end
+    if m.timer < C.MINE_LASER_CHARGE then
+        let f = m.timer / C.MINE_LASER_CHARGE
+        m.charge.show().setScale(1 - f * 0.86).setAlpha(f)
+        return
+    end
+    m.charge.hide()
+    let t = (m.timer - C.MINE_LASER_CHARGE) / C.MINE_LASER_TIME
+    if t >= 1 then
+        m.shot.root.hide()
+        m.hit = false
+        m.timer = -_waitTime()
+        return
+    end
+    let height = math.min(C.MINE_LASER_HEIGHT, C.GROUND + m.sy - C.TOP_H - 18)
+    m.shot.root.show()
+    laser.draw(m.shot, 0, m.sy, 0, m.sy - height, 1, t)
+    -- 그려진 빛줄기만 판정한다. 무적으로 피한 접촉은 이번 발의 피격으로 세지 않는다.
+    if not m.hit and C.MINE_LASER_DAMAGE > 0 and m.shot.edge.hits(playerBody) then
+        m.hit = damagePlayer(C.MINE_LASER_DAMAGE, m.root.getX(), '지뢰 레이저')
+    end
+end

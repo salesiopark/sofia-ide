@@ -1,0 +1,273 @@
+-- 13-fireflies: 밤 들판의 반딧불을 그물로 잡는다. 마우스만 쓴다.
+-- 조작: 마우스로 그물 옮기기, 왼쪽 클릭 그물 휘두르기(시작, 다시 하기), 휠 그물 크기(작을수록 한 마리가 비싸다),
+--       오른쪽 클릭 등불(2초 동안 반딧불이 모여든다. 나방도 온다. 한 판에 세 번), Esc 끝내기
+--       터치 화면에서는 손가락이 마우스의 왼쪽 버튼이 된다(휠과 등불은 없다)
+-- 보여 주는 것: px.mouseX·mouseY·mousePressed·mouseWheel(규격 4.1), 그룹을 상속한 객체의 update 메서드,
+--              shift로 깜빡이기·날갯짓·빨려 들기·떠오르는 글자, 시간은 모두 초,
+--              효과음과 끝없이 되풀이하는 배경 소리(px.Sound, WAV는 make_sounds.py로 합성)
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const GRASS = HEIGHT - 28           -- 풀밭의 윗줄
+const ROUND = 60                    -- 한 판의 초
+const SWING = 0.3                   -- 그물을 다시 휘두를 수 있을 때까지의 초
+const LAMP_SECS = 2                 -- 등불이 켜져 있는 초
+const MOTH_PENALTY = 5              -- 나방을 잡으면 줄어드는 초
+const MIN_NET = 8
+const MAX_NET = 28
+
+-- 게임 상태 (아래의 클래스와 함수가 쓰므로 먼저 선언한다)
+let flies = {}                      -- 반딧불과 나방
+let state = 'title'                 -- 'title', 'play', 'over'
+let score = 0
+let best = 0
+let netR = 16
+let lamps = 3
+let lampX = 0
+let lampY = 0
+let lampUntil = -1                  -- 등불이 꺼지는 px.time()
+let swingUntil = -1                 -- 다시 휘두를 수 있는 px.time()
+let endAt = 0                       -- 판이 끝나는 px.time()
+let overAt = 0
+
+-- 소리: 파일을 한 번 읽어 두고 필요할 때마다 울린다 (겹쳐 울려도 된다)
+let swingSound = px.Sound('swing.wav').setVolume(0.6)
+let catchSound = px.Sound('catch.wav').setVolume(0.7)
+let comboSound = px.Sound('combo.wav').setVolume(0.7)
+let mothSound = px.Sound('moth.wav')
+let lampSound = px.Sound('lamp.wav').setVolume(0.8)
+let timeupSound = px.Sound('timeup.wav')
+px.Sound('crickets.wav').setVolume(0.7).play(true)     -- 풀벌레: 끝없이 되풀이
+
+func dist2(ax, ay, bx, by) return (ax - bx) * (ax - bx) + (ay - by) * (ay - by) end
+
+-- 한 마리의 값: 그물이 작을수록 크다 (8: 6점 … 28: 1점)
+func worth() return math.max(1, 6 - (netR - MIN_NET) // 4) end
+
+func popup(x, y, s, color)          -- 떠오르며 흐려지고 빠지는 글자
+    px.Text(s, color).setX(x).setY(y)
+        .shift({time = 0.6, y = y - 24, alpha = 0, onEnd = func(o) o.remove() end})
+end
+
+func atLeft(t, x)                   -- 글자는 가운데가 자리라서, 왼쪽 끝을 x에 맞춘다
+    t.setX(x + t.getWidth() / 2)
+end
+
+-- ---------------------------------------------------------------- 밤 들판 (먼저 만든 것이 아래에)
+
+math.randomSeed(13)
+for k = 1, 50 do
+    let star = px.Rect(1, 1, '#cfd8ff').setX(math.random(0, WIDTH - 1)).setY(math.random(0, GRASS - 60))
+    star.setAlpha(0.3 + math.random() * 0.7)
+    if k % 5 == 0 then              -- 다섯에 하나는 반짝인다
+        star.shift({{time = 0.7 + math.random(), alpha = 0.1}, {time = 0.7 + math.random(), alpha = 1}}, math.HUGE)
+    end
+end
+px.Circle(14, '#f4f1d0').setX(WIDTH - 60).setY(46)
+px.Circle(14, '#0a1428').setX(WIDTH - 52).setY(41)     -- 달을 가려 초승달로
+px.Circle(160, '#0e2034').setX(110).setY(GRASS + 120)  -- 먼 언덕
+px.Circle(200, '#0c1c2e').setX(400).setY(GRASS + 170)
+px.Rect(WIDTH, HEIGHT - GRASS, '#10301f').setX(WIDTH / 2).setY((GRASS + HEIGHT) / 2)
+for x = 1, WIDTH - 1, 3 do          -- 풀잎
+    let h = math.random(3, 8)
+    px.Rect(1, h, '#1f5a35').setX(x).setY(GRASS - h / 2)
+end
+
+-- ---------------------------------------------------------------- 반딧불과 나방
+
+class Fly(px.Group)
+    let moth = false
+    let vx = 0
+    let vy = 0
+    let caught = false
+    func init(x, y, moth)
+        super.init()
+        self.moth = moth
+        if moth then                -- 날개 둘과 몸
+            let left = px.Rect(6, 4, '#a08fbf')
+            let right = px.Rect(6, 4, '#a08fbf')
+            self.add(left, right, px.Rect(2, 6, '#4b3f5c'))
+            left.setX(-4)                   -- (넣으면 그룹의 (0, 0)으로 가므로 자리는 넣은 뒤에)
+            right.setX(4)
+            self.shift({{time = 0.08, scaleX = 0.4}, {time = 0.08, scaleX = 1}}, math.HUGE)      -- 날갯짓
+        else                        -- 흐린 빛과 밝은 알맹이
+            self.add(px.Circle(4, '#f7f08a').setAlpha(0.45), px.Circle(1, '#fffbd0'))
+            self.setAlpha(0.3).shift({{time = 0.3 + math.random() * 0.6, alpha = 1},
+                                      {time = 0.5 + math.random() * 0.8, alpha = 0.3}}, math.HUGE)  -- 깜빡이기
+        end
+        self.setX(x).setY(y)
+    end
+    func update(dt)
+        if self.caught then return false end        -- 빨려 드는 중: shift가 옮긴다
+        let lamp = px.time() < lampUntil
+        let top = (if self.moth then 70 else 40) * (if lamp then 2 else 1)    -- 초당 점
+        let x = self.getX()
+        let y = self.getY()
+        self.vx += (math.random() - 0.5) * top * 0.6         -- 이리저리
+        self.vy += (math.random() - 0.5) * top * 0.6
+        if lamp then                                       -- 등불 쪽으로
+            let d = math.max(1, math.sqrt(dist2(x, y, lampX, lampY)))
+            self.vx += (lampX - x) / d * 20
+            self.vy += (lampY - y) / d * 20
+        end
+        let speed = math.sqrt(self.vx * self.vx + self.vy * self.vy)
+        if speed > top then
+            self.vx = self.vx / speed * top
+            self.vy = self.vy / speed * top
+        end
+        x += self.vx * dt
+        y += self.vy * dt
+        if x < 6 or x > WIDTH - 6 then self.vx = -self.vx end
+        if y < 30 or y > GRASS - 4 then self.vy = -self.vy end
+        self.setX(math.clamp(x, 6, WIDTH - 6)).setY(math.clamp(y, 30, GRASS - 4))
+        return false
+    end
+    func catch(nx, ny)              -- 그물 가운데로 빨려 들며 작아지고 빠진다 (깜빡이기를 바꿔 낀다)
+        self.caught = true
+        self.shift({time = 0.2, x = nx, y = ny, scaleX = 0.2, scaleY = 0.2, alpha = 0,
+                    onEnd = func(o) o.remove() end})
+    end
+end
+
+func spawn(moth)                    -- 풀밭에서 날아오른다
+    flies:push(Fly(math.random(10, WIDTH - 10), GRASS - 4 - math.random(0, 40), moth))
+end
+
+func count(moth)
+    let n = 0
+    for f in flies do
+        if f.moth == moth then n += 1 end
+    end
+    return n
+end
+
+-- ---------------------------------------------------------------- 그물과 글자 (늘 맨 위로 올린다)
+
+let net = px.Circle(netR, nil).setLineColor('#e8ecf4')
+let dot = px.Rect(1, 1, '#e8ecf4')
+let scoreText = px.Text('').setY(8)
+let infoText = px.Text('', '#9fb0d0').setY(HEIGHT - 10)
+let title = px.Text('FIREFLIES', '#f7f08a').setX(WIDTH / 2).setY(HEIGHT / 2 - 40).setScale(3)
+let message = px.Text('', '#e8ecf4').setX(WIDTH / 2).setY(HEIGHT / 2 + 4).setScale(2)
+let help = px.Text('LEFT: NET   WHEEL: NET SIZE   RIGHT: LANTERN', '#9fb0d0').setX(WIDTH / 2).setY(HEIGHT / 2 + 30)
+
+func onTop()
+    for o in {net, dot, scoreText, infoText, title, message, help} do
+        o.toFront()
+    end
+end
+
+-- ---------------------------------------------------------------- 판
+
+func start()
+    for f in flies do
+        f.remove()
+    end
+    flies = {}
+    for _ = 1, 8 do
+        spawn(false)
+    end
+    score = 0
+    lamps = 3
+    lampUntil = -1
+    endAt = px.time() + ROUND
+    state = 'play'
+    title.hide()
+    help.hide()
+    message.setText('')
+    comboSound.play()
+end
+
+func swing(mx, my)
+    swingUntil = px.time() + SWING
+    swingSound.play()
+    px.Circle(netR, nil).setLineColor('#ffffff').setX(mx).setY(my)         -- 휘두른 자리가 번쩍
+        .shift({time = 0.25, scaleX = 1.4, scaleY = 1.4, alpha = 0, onEnd = func(o) o.remove() end})
+    let got = 0
+    let moths = 0
+    for f in flies do
+        if not f.caught and dist2(f.getX(), f.getY(), mx, my) <= netR * netR then
+            f.catch(mx, my)
+            if f.moth then moths += 1 else got += 1 end
+        end
+    end
+    flies = flies:filter(func(f) return not f.caught end)
+    if got > 0 then                 -- 한 번에 여럿 잡으면 크게: 마리 수의 제곱
+        let gain = worth() * got * got
+        score += gain
+        popup(mx, my - netR - 8, '+{gain}', '#f7d84a')
+        if got >= 3 then comboSound.play() else catchSound.play() end
+    end
+    if moths > 0 then
+        endAt -= MOTH_PENALTY * moths
+        mothSound.play()
+        popup(mx, my + netR + 8, '-{MOTH_PENALTY * moths}s', '#e53b3b')
+    end
+end
+
+func lantern(mx, my)
+    lamps -= 1
+    lampX = mx
+    lampY = my
+    lampUntil = px.time() + LAMP_SECS
+    lampSound.play()
+    px.Circle(36, '#ffcf6b').setAlpha(0.25).setX(mx).setY(my)
+        .shift({time = LAMP_SECS, alpha = 0, scaleX = 0.5, scaleY = 0.5, onEnd = func(o) o.remove() end})
+end
+
+func update(dt)
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    let inside = mx >= 0 and mx < WIDTH and my >= 0 and my < HEIGHT    -- 레터박스나 창 밖이면 아니다
+    -- 휠: 그물 크기
+    let w = px.mouseWheel()
+    if w > 0 then netR = math.min(MAX_NET, netR + 2) end
+    if w < 0 then netR = math.max(MIN_NET, netR - 2) end
+    net.setRadius(netR).setX(mx).setY(my)
+    dot.setX(mx).setY(my)
+    let ready = px.time() >= swingUntil
+    net.setLineColor(if ready then '#e8ecf4' else '#5b6378')
+    if inside then
+        net.show()
+        dot.show()
+    else
+        net.hide()
+        dot.hide()
+    end
+
+    if state == 'title' then
+        if count(false) < 8 then spawn(false) end
+        if px.mousePressed('left') and inside then start() end
+    elseif state == 'play' then
+        if px.mousePressed('left') and inside and ready then swing(mx, my) end
+        if px.mousePressed('right') and inside and lamps > 0 and px.time() >= lampUntil then lantern(mx, my) end
+        -- 새로 날아오르기: 반딧불은 열넷까지, 나방은 시간이 갈수록 많이
+        if count(false) < 14 and math.random() < 0.05 then spawn(false) end
+        let left = endAt - px.time()
+        if count(true) < 1 + (ROUND - left) // 20 and math.random() < 0.01 then spawn(true) end
+        if left <= 0 then
+            state = 'over'
+            overAt = px.time()
+            best = math.max(best, score)
+            timeupSound.play()
+        end
+    else
+        message.setText(if px.time() - overAt < 1 then 'TIME UP' else 'CLICK TO PLAY AGAIN')
+        if px.time() - overAt >= 1 and px.mousePressed('left') and inside then start() end
+    end
+
+    -- 글자
+    if state == 'title' then
+        scoreText.setText('')
+        message.setText('CLICK TO START')
+    else
+        let left = math.max(0, math.ceil(endAt - px.time()))
+        scoreText.setText('SCORE {score}   BEST {best}   TIME {if state == 'play' then left else 0}')
+        infoText.setText('NET {netR}: {worth()} EACH   LANTERN {lamps}')
+    end
+    atLeft(scoreText, 6)
+    atLeft(infoText, 6)
+    onTop()
+end
+
+px.run(update)

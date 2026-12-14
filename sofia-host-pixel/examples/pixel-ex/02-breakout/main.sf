@@ -1,0 +1,115 @@
+-- 02-breakout: 벽돌 깨기. 왼쪽·오른쪽으로 받침을 옮기고 Z로 공을 쏜다. 다 깨거나 공을 다 잃으면 Z로 다시
+-- 벽돌, 받침, 공, 글자가 모두 객체다. 깨진 벽돌은 remove()로 화면에서 뺀다.
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const PAD_W = 40
+const PAD_Y = HEIGHT - 16
+const COLS = 12
+const ROWS = 5
+const BRICK_W = WIDTH // COLS
+const BRICK_H = 10
+const ROW_COLORS = {'#e53b3b', '#f28c28', '#f7d84a', '#7fd650', '#4fb3f0'}
+
+let bricks = {}                 -- {rect, x, y}: x, y는 벽돌의 왼쪽 위
+let pad = px.Rect(PAD_W, 4, '#ffffff').setY(PAD_Y)
+let ball = px.Circle(2, '#ffffff')
+let scoreText = px.Text('', '#a8adb6').setY(6)
+let livesText = px.Text('', '#a8adb6').setY(6)
+let message = px.Text('', '#f7d84a').setX(WIDTH / 2).setY(HEIGHT / 2)
+
+let padX = (WIDTH - PAD_W) / 2  -- 받침의 왼쪽
+let ballX = 0
+let ballY = 0
+let vx = 0
+let vy = 0
+let score = 0
+let lives = 3
+let state = 'ready'             -- ready, play, over, clear
+
+func newBricks()
+    for b in bricks do
+        b.rect.remove()
+    end
+    bricks = {}
+    for row = 0, ROWS - 1 do
+        for col = 0, COLS - 1 do
+            let x = col * BRICK_W
+            let y = 24 + row * BRICK_H
+            let r = px.Rect(BRICK_W - 2, BRICK_H - 2, ROW_COLORS[row])
+            r.setX(x + BRICK_W / 2).setY(y + BRICK_H / 2)
+            bricks:push({rect = r, x = x, y = y})
+        end
+    end
+end
+
+func restart()
+    newBricks()
+    score = 0
+    lives = 3
+    state = 'ready'
+end
+
+func hitBrick()
+    for i = 0, len(bricks) - 1 do               -- (숫자 for: 찾으면 지우고 바로 끝낸다)
+        let b = bricks[i]
+        if b.x <= ballX and ballX < b.x + BRICK_W and b.y <= ballY and ballY < b.y + BRICK_H then
+            b.rect.remove()
+            bricks:remove(i)
+            score += 10
+            vy = -vy
+            return
+        end
+    end
+end
+
+func update(dt)
+    if px.down('left') then padX -= 3 end
+    if px.down('right') then padX += 3 end
+    padX = math.clamp(padX, 0, WIDTH - PAD_W)
+    if state == 'ready' then
+        ballX = padX + PAD_W / 2
+        ballY = PAD_Y - 4
+        if px.pressed('a') then
+            state = 'play'
+            vx = 1.5
+            vy = -2
+        end
+    elseif state ~= 'play' then
+        if px.pressed('a') then restart() end
+    else
+        ballX += vx
+        ballY += vy
+        if ballX < 2 or ballX > WIDTH - 3 then
+            vx = -vx
+            ballX = math.clamp(ballX, 2, WIDTH - 3)
+        end
+        if ballY < 2 then
+            vy = -vy
+            ballY = 2
+        end
+        if vy > 0 and PAD_Y - 4 <= ballY and ballY <= PAD_Y + 2 and padX <= ballX and ballX <= padX + PAD_W then
+            vy = -math.abs(vy)
+            vx = (ballX - (padX + PAD_W / 2)) / (PAD_W / 2) * 2.5    -- 받침의 어디에 맞았나로 각도
+        end
+        hitBrick()
+        if ballY > HEIGHT then
+            lives -= 1
+            state = if lives > 0 then 'ready' else 'over'
+        elseif len(bricks) == 0 then
+            state = 'clear'
+        end
+    end
+    -- 객체를 지금 값으로 옮긴다
+    pad.setX(padX + PAD_W / 2)
+    ball.setX(ballX).setY(ballY)
+    scoreText.setText('SCORE {score}')
+    scoreText.setX(4 + scoreText.getWidth() / 2)
+    livesText.setText('LIVES {lives}')
+    livesText.setX(WIDTH - 4 - livesText.getWidth() / 2)
+    message.setText(if state == 'ready' then 'Z: SHOOT' elseif state == 'over' then 'GAME OVER - Z'
+                    elseif state == 'clear' then 'CLEAR! - Z' else '')
+end
+
+restart()
+px.run(update)

@@ -1,0 +1,242 @@
+-- 16-scenes: 떨어지는 별을 바구니로 받는 게임을 씬 넷(제목, 판, 멈춤, 결과)으로 나눴다(규격 7.3).
+-- 조작: 왼쪽·오른쪽 또는 마우스(바구니), Z 또는 클릭(시작, 다시), Enter(멈춤, 이어 하기), X(제목으로), Esc 끝내기
+-- 보여 주는 것: px.Scene을 상속한 씬 클래스, px.goto와 전환 효과 다섯, 씬의 update 메서드,
+--              beforeShow로 판 다시 차리기, 숨은 씬은 그대로 멈춰 기다린다(멈춤에서 돌아오면 이어진다),
+--              층(규격 5.3): 모든 씬 아래의 하늘(bg), 모든 씬 위의 마우스 별(ui)
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const ROUND = 30                                    -- 한 판(초)
+let best = 0
+let lastScore = 0
+let newGame = true                                  -- 판 씬이 다음에 보일 때 새로 차릴까
+math.randomSeed(16)                                 -- 별이 떨어지는 차례가 늘 같게 (시험에서 그림이 같다)
+
+let catchSound = px.Sound('catch.wav').setVolume(0.6)
+let badSound = px.Sound('bad.wav').setVolume(0.7)
+let swishSound = px.Sound('swish.wav').setVolume(0.5)
+let timeupSound = px.Sound('timeup.wav').setVolume(0.7)
+
+-- 씬을 바꿀 때마다 휙 소리
+func go(scene, effect, secs)
+    swishSound.play()
+    px.goto(scene, effect, secs)
+end
+
+-- 별: 사각형 둘을 45도 어긋나게 겹친 그룹
+func star(x, y, color)
+    let g = px.Group().setXY(x, y)
+    let a = px.Rect(9, 9, color)
+    let b = px.Rect(9, 9, color)
+    g.add(a, b)
+    b.setRot(45)
+    return g
+end
+
+-- 반짝이는 하늘: bg 층이라 모든 씬 아래에 깔린다. 씬이 미끄러지거나 돌며 바뀌어도 제자리에서 늘 반짝인다
+for _ = 1, 60 do
+    let dot = px.Rect(1, 1, '#ffffff').setXY(math.random() * WIDTH, math.random() * HEIGHT).setLayer('bg')
+    dot.setAlpha(math.random()).shift({{time = 0.4 + math.random(), alpha = 1},
+                                       {time = 0.4 + math.random(), alpha = 0.1}}, math.HUGE)
+end
+
+-- 마우스 자리의 작은 별: ui 층이라 어느 씬에서도, 씬이 바뀌는 동안에도 맨 위에 있고 update가 늘 불린다
+class Cursor(px.Group)
+    func init()
+        super.init()
+        let a = px.Rect(5, 5, '#ffffff')
+        let b = px.Rect(5, 5, '#ffffff')
+        self.add(a, b)
+        b.setRot(45)
+        self.setDrot(120).hide().setLayer('ui')
+    end
+    func update(dt)
+        if px.mouseX() < 0 then                     -- 마우스가 화면 밖
+            self.hide()
+        else
+            self.show().setXY(px.mouseX(), px.mouseY())
+        end
+    end
+end
+Cursor()
+
+-- 떠오르며 흐려지는 글자 (점수)
+func popup(x, y, s, color)
+    px.Text(s, color).setXY(x, y).setScale(2).shift({time = 0.6, y = y - 30, alpha = 0, onEnd = func(o, n)
+        o.remove()
+    end})
+end
+
+-- ---------------------------------------------------------------- 제목
+
+class Title(px.Scene)
+    let bestText = nil
+    func init()
+        super.init()
+        star(WIDTH / 2, 90, '#f7d84a').setScale(4).setDrot(45)
+        px.Text('STAR CATCH', '#f7d84a').setXY(WIDTH / 2, 160).setScale(4)
+        self.bestText = px.Text('', '#9fb0d0').setXY(WIDTH / 2, 200).setScale(2)
+        let hint = px.Text('Z OR CLICK: START', '#ffffff').setXY(WIDTH / 2, 250).setScale(2)
+        hint.shift({{time = 0.6, alpha = 0.2}, {time = 0.6, alpha = 1}}, math.HUGE)
+    end
+    func beforeShow()
+        self.bestText.setText(if best > 0 then 'BEST {best}' else 'CATCH THE YELLOW STARS')
+    end
+    func update(dt)
+        if px.pressed('a') or px.mousePressed('left') then
+            newGame = true
+            go(Play, 'slideRight', 0.5)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 판
+
+class Play(px.Scene)
+    let basket = nil
+    let stars = {}                                  -- {o = 별 그룹, bad = 빨간 별인가}
+    let score = 0
+    let left = ROUND
+    let over = false
+    let mx = -1
+    let scoreText = nil
+    let timeText = nil
+    func init()
+        super.init()
+        px.Rect(WIDTH, 16, '#1f3a2a').setXY(WIDTH / 2, HEIGHT - 8)      -- 땅
+        self.basket = px.Group().setXY(WIDTH / 2, HEIGHT - 30)
+        let bottom = px.Rect(48, 6, '#c98a4b')
+        let l = px.Rect(6, 18, '#c98a4b')
+        let r = px.Rect(6, 18, '#c98a4b')
+        self.basket.add(bottom, l, r)               -- 넣으면 그룹의 (0, 0)으로 간다: 자리는 넣은 뒤에
+        bottom.setY(6)
+        l.setX(-21)
+        r.setX(21)
+        self.scoreText = px.Text('', '#ffffff').setXY(70, 14).setScale(2)
+        self.timeText = px.Text('', '#ffffff').setXY(WIDTH - 70, 14).setScale(2)
+        px.Text('ENTER: PAUSE', '#5a6a8a').setXY(WIDTH / 2, 14)
+        -- 별은 바구니의 타이머가 떨어뜨린다. 객체의 타이머라서 이 씬이 숨으면 함께 멈춘다
+        self.basket.addTimer(0.3, func(n)
+            self.drop()
+        end, math.HUGE)
+    end
+    func beforeShow()
+        if not newGame then return end              -- 멈춤에서 돌아올 때는 그대로 이어진다
+        newGame = false
+        for s in self.stars do
+            s.o.remove()
+        end
+        self.stars = {}
+        self.score = 0
+        self.left = ROUND
+        self.over = false
+        self.basket.setX(WIDTH / 2)
+        self.hud()
+    end
+    func hud()
+        self.scoreText.setText('SCORE {self.score}')
+        self.timeText.setText('TIME {math.ceil(self.left)}')
+    end
+    func drop()
+        if self.over then return end
+        let bad = math.random() < 0.25
+        let s = star(20 + math.random() * (WIDTH - 40), -10, if bad then '#e53b3b' else '#f7d84a')
+        s.setDy(70 + math.random() * 60 + (ROUND - self.left) * 4).setDrot(90 + math.random() * 180)
+        self.stars:push({o = s, bad = bad})
+    end
+    func update(dt)
+        if self.over then return end
+        if px.pressed('start') then
+            go(Pause)                               -- 효과 없이 곧바로: 이 판은 숨어서 기다린다
+            return
+        end
+        -- 바구니: 버튼으로, 또는 마우스가 움직이면 마우스로
+        let x = self.basket.getX()
+        if px.down('left') then x -= 260 * dt end
+        if px.down('right') then x += 260 * dt end
+        if px.mouseX() ~= self.mx then
+            self.mx = px.mouseX()
+            if self.mx >= 0 then x = self.mx end
+        end
+        x = math.clamp(x, 26, WIDTH - 26)
+        self.basket.setX(x)
+        -- 받기와 놓치기
+        let keep = {}
+        for s in self.stars do
+            let sx = s.o.getX()
+            let sy = s.o.getY()
+            if sy > HEIGHT - 44 and sy < HEIGHT - 24 and math.abs(sx - x) < 26 then
+                if s.bad then
+                    self.score = math.max(0, self.score - 3)
+                    popup(sx, sy - 10, '-3', '#e53b3b')
+                    badSound.play()
+                else
+                    self.score += 1
+                    popup(sx, sy - 10, '+1', '#f7d84a')
+                    catchSound.play()
+                end
+                s.o.remove()
+            elseif sy > HEIGHT + 10 then
+                s.o.remove()
+            else
+                keep:push(s)
+            end
+        end
+        self.stars = keep
+        self.left -= dt
+        if self.left <= 0 then
+            self.left = 0
+            self.over = true
+            lastScore = self.score
+            best = math.max(best, self.score)
+            timeupSound.play()
+            px.goto(Result, 'fade', 0.8)
+        end
+        self.hud()
+    end
+end
+
+-- ---------------------------------------------------------------- 멈춤
+
+class Pause(px.Scene)
+    func init()
+        super.init()
+        px.Text('PAUSED', '#ffffff').setXY(WIDTH / 2, 130).setScale(4)
+        px.Text('ENTER: GO ON    X: TITLE', '#9fb0d0').setXY(WIDTH / 2, 180).setScale(2)
+    end
+    func update(dt)
+        if px.pressed('start') then
+            px.goto(Play)                           -- 숨어 있던 판이 멈춘 자리에서 이어진다
+        elseif px.pressed('b') then
+            go(Title, 'fade', 0.4)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 결과
+
+class Result(px.Scene)
+    let scoreText = nil
+    let bestText = nil
+    func init()
+        super.init()
+        px.Text('TIME UP', '#f7d84a').setXY(WIDTH / 2, 90).setScale(4)
+        self.scoreText = px.Text('', '#ffffff').setXY(WIDTH / 2, 145).setScale(3)
+        self.bestText = px.Text('', '#9fb0d0').setXY(WIDTH / 2, 185).setScale(2)
+        px.Text('Z: AGAIN    X: TITLE', '#ffffff').setXY(WIDTH / 2, 250).setScale(2)
+    end
+    func beforeShow()
+        self.scoreText.setText('SCORE {lastScore}')
+        self.bestText.setText(if lastScore > 0 and lastScore == best then 'BEST!' else 'BEST {best}')
+    end
+    func update(dt)
+        if px.pressed('a') or px.mousePressed('left') then
+            newGame = true
+            go(Play, 'rotateRight', 0.6)
+        elseif px.pressed('b') then
+            go(Title, 'slideLeft', 0.5)
+        end
+    end
+end
+
+px.goto(Title)

@@ -1,0 +1,145 @@
+-- 24-sprites: 시트의 프레임으로 움직이는 Sprite, 아틀라스의 한 부분 ImageRegion (규격 6.8~6.10)
+-- 조작: 왼쪽·오른쪽(걷기), Z 또는 위(뛰기), X(앞에서 폭발) 또는 클릭(그 자리에서), C(동전 멈춤·이어서), Esc 끝내기
+-- 보여 주는 것: 여러 Sprite가 한 ImageSheet를 함께 쓰기(그림은 한 벌), play(seq, px.INF)로 끝없이,
+--              상태가 바뀔 때만 play 부르기, 한 번 돌고 마지막 프레임에 머무는 뛰기, onEnd로 사라지는
+--              폭발, pause/resume, Sprite를 상속한 동전, Image(sheet, n)의 정지 그림, ImageRegion 아이콘
+-- 그림은 make_sheet.py가 만든다
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+let critterSheet = px.ImageSheet('critter.png', 16, 16)     -- 16x16 프레임 8개
+let coinSheet = px.ImageSheet('coin.png', 12, 12)           -- 6개
+let boomSheet = px.ImageSheet('boom.png', 24, 24)           -- 6개
+
+-- 시퀀스는 dict다. 이름은 그냥 변수이고, play가 부를 때 복사한다
+let WALK = {time = 0.5, frames = {0, 1, 2, 3}}
+let IDLE = {time = 2, frames = {4, 4, 4, 4, 4, 4, 4, 5}}     -- 같은 번호를 되풀이해 가끔만 눈을 감는다
+let JUMP = {time = 0.15, frames = {6, 7}}                   -- 한 번(loops 1) 돌고 7에 머문다
+let BOOM = {time = 0.5}                                     -- frames를 빼면 시트의 모든 프레임(0~5)
+
+let GROUND = HEIGHT - 60
+px.Rect(WIDTH, 60, '#22302a').setXY(WIDTH / 2, HEIGHT - 30)
+px.Rect(WIDTH, 4, '#5cc96b').setXY(WIDTH / 2, GROUND + 2)
+px.Text('SPRITES', '#f7d84a').setScale(2).setXY(WIDTH / 2, 22)
+
+-- 아틀라스 items.png에서 크기가 제각각인 아이콘을 ImageRegion으로 꺼낸다 (부분 밖은 비치지 않는다)
+for i = 0, 2 do
+    px.ImageRegion('items.png', 0, 0, 10, 9).setScale(2).setXY(24 + i * 24, 52)          -- 하트
+end
+px.ImageRegion('items.png', 11, 0, 9, 11).setScale(2).setXY(110, 52).wave({time = 1.2, y = -3}, px.INF)   -- 보석
+px.ImageRegion('items.png', 21, 0, 13, 7).setScale(2).setXY(150, 52)                    -- 열쇠
+px.ImageRegion('items.png', 21, 8, 7, 7).setScale(2).setXY(185, 52).setDrot(90)         -- 별
+
+-- 동전 셈: 시트의 프레임 0을 정지 그림으로 (Image(sheet, n))
+px.Image(coinSheet, 0).setScale(2).setXY(WIDTH - 90, 52)
+let score = px.Text('x 0', '#ffffff').setScale(2).setXY(WIDTH - 50, 52)
+let coins = 0
+
+-- 동전: Sprite를 상속한 클래스. 시작 프레임을 엇갈리게 frames를 돌려 놓는다
+class Coin(px.Sprite)
+    let taken = false
+    func init(x, k)
+        super.init(coinSheet)
+        let frames = {}
+        for i = 0, 5 do
+            frames:push((i + k) % 6)
+        end
+        self.setXY(x, GROUND - 46).setScale(2).play({time = 0.6, frames = frames}, px.INF)
+    end
+    func take()
+        self.taken = true
+        self.setFrame(0)                                    -- 도는 것을 끝내고 앞면으로
+        self.shift({time = 0.3, y = self.getY() - 30, alpha = 0, onEnd = func(o) o.remove() end})
+    end
+end
+
+let row = {}
+func lay_coins()
+    row = {}
+    for k = 0, 8 do
+        row:push(Coin(60 + k * 45, k))
+    end
+end
+lay_coins()
+let coinsPaused = false
+
+-- 주인공: 상태(stand, walk, air)가 바뀔 때만 play를 부른다. 프레임마다 부르면 늘 처음 프레임이다
+let hero = px.Sprite(critterSheet).setScale(3).setXY(60, GROUND - 22)
+let state = 'stand'
+hero.play(IDLE, px.INF)
+let vy = 0
+let facing = 1
+
+func set_state(s)
+    if s == state then
+        return
+    end
+    state = s
+    if s == 'walk' then
+        hero.play(WALK, px.INF)
+    elseif s == 'stand' then
+        hero.play(IDLE, px.INF)
+    else
+        hero.play(JUMP)
+    end
+end
+
+let info = px.Text('', '#8a93b8').setXY(WIDTH / 2, HEIGHT - 20)
+
+func boom(x, y)
+    -- 한 번 돌고 onEnd에서 스스로 빠진다. 시트를 함께 쓰므로 여럿을 만들어도 그림은 한 벌
+    px.Sprite(boomSheet).setXY(x, y).setScale(3).play({time = BOOM.time, onEnd = func(o) o.remove() end})
+end
+
+func update(dt)
+    let vx = 0
+    if px.down('left') then vx = -90 end
+    if px.down('right') then vx = 90 end
+    if vx ~= 0 then
+        if vx > 0 then facing = 1 else facing = -1 end
+        hero.setScaleX(3 * facing)                          -- 왼쪽을 볼 때 뒤집는다
+    end
+    hero.setX(math.max(16, math.min(WIDTH - 16, hero.getX() + vx * dt)))
+
+    let onGround = hero.getY() >= GROUND - 22
+    if onGround and (px.pressed('a') or px.pressed('up')) then
+        vy = -260
+        onGround = false
+    end
+    if not onGround then
+        vy += 700 * dt
+        hero.setY(math.min(GROUND - 22, hero.getY() + vy * dt))
+        set_state('air')
+    elseif vx ~= 0 then
+        set_state('walk')
+    else
+        set_state('stand')
+    end
+
+    for c in row do                                         -- 동전 줍기
+        if not c.taken and math.abs(c.getX() - hero.getX()) < 18 and math.abs(c.getY() - hero.getY()) < 30 then
+            c.take()
+            coins += 1
+            score.setText('x {coins}')
+        end
+    end
+    if coins > 0 and coins % 9 == 0 and row[8].taken then
+        lay_coins()                                         -- 다 주우면 새 줄
+        coinsPaused = false
+    end
+
+    if px.pressed('x') then                                 -- 동전 멈춤·이어서 (pause는 칸 안의 시간도 기억한다)
+        coinsPaused = not coinsPaused
+        for c in row do
+            if coinsPaused then c.pause() else c.resume() end
+        end
+    end
+    if px.pressed('b') then
+        boom(hero.getX() + 40 * facing, hero.getY() - 30)   -- 보는 쪽 앞 위에서
+    end
+    if px.mousePressed('left') and px.mouseX() >= 0 then
+        boom(px.mouseX(), px.mouseY())
+    end
+    info.setText('{state}  frame {hero.getFrame()}  playing {hero.isPlaying()}')
+end
+px.run(update)

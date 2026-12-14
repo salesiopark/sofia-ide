@@ -1,0 +1,119 @@
+-- 진주 잠수정. 화살표는 자갈이 가라앉는 방향이다. 부력이 있는 진주는 반대로 떠오른다.
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const COLS = 48
+const ROWS = 22
+const SECONDS = 75
+const PEARL = '#fff1bd'
+const AQUA = '#62dfca'
+const STONE = {'#426474', '#527e86', '#71948c', '#a29d83', '#66868b'}
+let starts = {{214, 236}, {310, 251}, {399, 265}}
+let gravel = {}
+let pearls = {}
+let saved = 0
+let remaining = SECONDS
+let playing = true
+let flow = ''
+
+func textAt(s, x, y, color)
+    return px.Text(s, color).setAnchor(0, 0).setXY(x, y)
+end
+textAt('PEARL DIVER', 12, 7, PEARL).setScale(2)
+let status = px.Text('', AQUA).setAnchor(1, 0).setXY(WIDTH - 12, 9)
+textAt('ARROWS: SINK GRAVEL    PEARLS RISE THE OTHER WAY    Z: RESTART', 12, HEIGHT - 12, '#a5c8cb')
+let result = px.Text('', PEARL).setScale(2).setLayer('ui').setXY(WIDTH / 2, HEIGHT / 2)
+func hud()
+    status.setText('SINK {flow}    PEARLS {saved}/{len(starts)}    TIME {math.ceil(remaining)}')
+end
+func current(name, x, y)
+    if name == flow then return end
+    flow = name
+    px.setGravity(x * 290, y * 290)
+    hud()
+end
+
+func rock(x, y, w, h, angle)
+    return px.Rect(w, h, '#305365').setLineColor('#598292').setXY(x, y)
+        .setRot(angle).setBody('static', {friction = 0.42})
+end
+rock(280, 29, 548, 8, 0)
+rock(280, 333, 548, 8, 0)
+rock(9, 181, 8, 300, 0)
+rock(551, 181, 8, 300, 0)
+-- 선반 위가 잠수정의 회수실이다. 아래에서 접근하면 입구 오른쪽으로 돌아가야 한다.
+rock(47, 86, 68, 7, 0)
+rock(120, 216, 65, 7, -28)
+rock(452, 117, 63, 7, 27)
+rock(300, 294, 76, 7, -15)
+let hatch = px.Rect(48, 42, '#184e50').setLineColor(AQUA).setXY(38, 55)
+hatch.setBody('static', {sensor = true, ignore = {'gravel'}, onHit = func(me, body, nx, ny)
+    if not playing or body.getTag() ~= 'pearl' then return end
+    body.remove()
+    saved += 1
+    me.flash(PEARL, 0.14)
+    if saved == len(starts) then
+        playing = false
+        result.setText('ALL PEARLS ABOARD!   Z: REPLAY')
+    end
+    hud()
+end})
+textAt('DOCK', 30, 52, AQUA)
+
+-- 자갈 하나당 독립된 dynamic 몸 하나. 첫 배치에만 만들고 재시작할 때 같은 몸을 되감는다.
+func fillTank()
+    for row = 0, ROWS - 1 do
+        for col = 0, COLS - 1 do
+            let i = row * COLS + col
+            let x = 139 + col * 5.5 + (row % 2) * 2.75
+            let y = 116 + row * 5
+            if i == len(gravel) then
+                let color = STONE[(row * 3 + col * 7 + row * col) % len(STONE)]
+                let grain = px.Circle(2, color).setXY(x, y).setTag('gravel')
+                grain.setBody('dynamic', {rotate = true, friction = 0.48, bounce = 0.04})
+                gravel:push(grain)
+            else
+                gravel[i].setXY(x, y).setRot(0).setDx(0).setDy(0).setDrot(0)
+            end
+        end
+    end
+end
+
+func restart()
+    for p in pearls do
+        if p.getBody() ~= nil then p.remove() end
+    end
+    pearls = {}
+    fillTank()
+    for pos in starts do
+        -- 자갈층 아래에서 출발한다. 음수 gravityScale로 가라앉는 자갈을 헤치며 떠오른다.
+        let p = px.Circle(6, PEARL).setLineColor('#e8ac61').setXY(pos[0], pos[1])
+        p.setTag('pearl').setBody('dynamic', {gravityScale = -0.65, damping = 0.55, friction = 0.18})
+        pearls:push(p)
+    end
+    playing = true
+    saved = 0
+    remaining = SECONDS
+    result.setText('')
+    current('DOWN', 0, 1)
+    hud()
+end
+restart()
+px.run(func(dt)
+    if px.pressed('a') then
+        restart()
+        return
+    end
+    if not playing then return end
+    if px.pressed('left') then current('LEFT', -1, 0) end
+    if px.pressed('right') then current('RIGHT', 1, 0) end
+    if px.pressed('up') then current('UP', 0, -1) end
+    if px.pressed('down') then current('DOWN', 0, 1) end
+    let lastSecond = math.ceil(remaining)
+    remaining = math.max(0, remaining - dt)
+    if remaining == 0 then
+        playing = false
+        result.setText('TIME UP   Z: TRY AGAIN')
+    end
+    if math.ceil(remaining) ~= lastSecond then hud() end
+end)

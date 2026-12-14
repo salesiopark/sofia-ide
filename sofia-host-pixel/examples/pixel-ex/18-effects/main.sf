@@ -1,0 +1,123 @@
+-- 18-effects: 겉모양 효과 wave, flash, blink를 한 화면에 모았다(규격 5.4).
+-- 조작: Z 또는 클릭(과녁 맞히기), X(배 무적 깜박임), C(별 줍기), Esc 끝내기
+-- 보여 주는 것: wave 하나로 위치·회전·배율·투명도 출렁이기, addTimer로 시작을 엇갈린 글자 물결,
+--              움직이면서(setDy) 흔들기, 맞은 과녁의 흰 번쩍임과 떨림, 무적 깜박임, 주울 때 한 번 톡.
+--              효과는 그리는 모양만 바꾼다: getX()는 그대로이고, 보이는 자리는 getGlobalXY()다
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const W = '#ffffff'
+const Y = '#f7d84a'
+const R = '#e53b3b'
+const P = '#f07ab4'
+const C = '#4fb3f0'
+
+func label(text, x, y)
+    px.Text(text, '#8a93b8').setXY(x, y)
+end
+
+-- 글자 물결: 글자마다 0.08초씩 늦게 시작한다(시작을 엇갈리는 것은 addTimer로)
+let title = 'WAVE  FLASH  BLINK'
+for i = 0, len(title) - 1 do                        -- (글자 하나는 2배로 8점)
+    let ch = px.Text(title:slice(i, i + 1), Y).setScale(2).setXY(WIDTH / 2 - len(title) * 4 + i * 8 + 4, 24)
+    ch.addTimer(0.08 * i + 0.01, func(n) ch.wave({time = 1.2, y = -6}, math.HUGE) end)
+end
+
+-- 1. 동전: 위로 4점 갔다가 돌아오기 (더하는 양)
+for i = 0, 3 do
+    let coin = px.Group().setXY(50 + i * 22, 90)
+    let face = px.Circle(6, Y)
+    let mark = px.Rect(2, 6, '#c99a20')
+    coin.add(face, mark)
+    coin.addTimer(0.15 * i + 0.01, func(n) coin.wave({time = 1, y = -4}, math.HUGE) end)
+end
+label('y = -4', 60, 112)
+
+-- 2. 하트: 1.25배로 부풀었다 돌아오기 (곱하는 배)
+let heart = px.DotMap({
+    {nil, P, P, nil, P, P, nil},
+    {P, P, P, P, P, P, P},
+    {P, P, P, P, P, P, P},
+    {nil, P, P, P, P, P, nil},
+    {nil, nil, P, P, P, nil, nil},
+    {nil, nil, nil, P, nil, nil, nil},
+}).setScale(4).setXY(200, 88)
+heart.wave({time = 0.6, scale = 1.25}, math.HUGE)
+label('scale = 1.25', 176, 112)
+
+-- 3. 등불: 30%로 어두워졌다 밝아지기
+let lamp = px.Circle(12, '#f28c28').setXY(300, 88)
+lamp.wave({time = 2, alpha = 0.3}, math.HUGE)
+px.Circle(4, '#fff3c4').setXY(300, 88)
+label('alpha = 0.3', 280, 112)
+
+-- 4. 간판: 바탕을 -15도로 두고 30도를 오가면 -15~+15도로 흔들린다
+let sign = px.Group().setXY(410, 84)
+let board = px.Rect(44, 18, '#8a5530').setLineColor('#c48a5a').setLineWidth(2)
+let word = px.Text('SHOP', W)
+sign.add(board, word)
+sign.setRot(-15).wave({time = 2, rot = 30}, math.HUGE)
+label('rot = 30', 394, 112)
+
+-- 5. 해파리: 아래로 내려오면서(setDy) 좌우로 흔들린다. getX()는 곧게 내려오는 자리다
+class Jelly(px.Group)
+    func init(x, delay)
+        super.init()
+        let head = px.Circle(7, C)
+        let leg1 = px.Rect(2, 8, C)
+        let leg2 = px.Rect(2, 8, C)
+        self.add(head, leg1, leg2)
+        leg1.setXY(-3, 8)
+        leg2.setXY(3, 8)
+        self.setXY(x, 130).setDy(24).setAlpha(0.8)
+        self.addTimer(delay, func(n) self.wave({time = 1.6, x = 24}, math.HUGE) end)
+    end
+    func update(dt)
+        if self.getY() > HEIGHT + 20 then self.setY(130) end
+    end
+end
+Jelly(30, 0.01)
+Jelly(80, 0.5)
+
+-- 6. 과녁: 맞히면 하얗게 세 번 번쩍이며 떤다. 점수 글자는 shift로 떠오른다
+let target = px.Group().setXY(250, 220)
+let ring1 = px.Circle(20, R)
+let ring2 = px.Circle(13, W)
+let ring3 = px.Circle(6, R)
+target.add(ring1, ring2, ring3)
+let hits = 0
+let hitText = px.Text('HITS 0', W).setXY(250, 256)
+func hit()
+    hits += 1
+    hitText.setText('HITS {hits}')
+    target.flash('#ffffff', 0.1, 3).wave({time = 0.06, x = 4}, 4)
+    px.Text('+1', Y).setXY(250, 190).shift({time = 0.6, y = 160, alpha = 0, onEnd = func(o, n) o.remove() end})
+end
+label('Z, click: flash', 206, 280)
+
+-- 7. 배: X를 누르면 1초 동안 무적 깜박임. 좌우로 떠다니는 것(wave)과 함께 된다
+let ship = px.DotMap({
+    {nil, nil, nil, W, nil, nil, nil},
+    {nil, nil, W, C, W, nil, nil},
+    {nil, W, W, C, W, W, nil},
+    {W, W, W, W, W, W, W},
+    {W, nil, R, nil, R, nil, W},
+}).setScale(3).setXY(370, 220)
+ship.wave({time = 3, x = 30}, math.HUGE)
+label('X: blink', 360, 280)
+
+-- 8. 별: C를 누르면 한 번 톡 커지며 노랗게 번쩍인다 (loops를 주지 않으면 한 번)
+let star = px.Group().setXY(450, 220)
+let s1 = px.Rect(12, 12, Y)
+let s2 = px.Rect(12, 12, Y)
+star.add(s1, s2)
+s2.setRot(45)
+star.setDrot(40)
+label('C', 446, 280)
+
+func update(dt)
+    if px.pressed('a') or px.mousePressed('left') then hit() end
+    if px.pressed('b') then ship.blink(0.1, 10) end
+    if px.pressed('x') then star.wave({time = 0.25, scale = 1.8}).flash('#fff3c4', 0.25) end
+end
+px.run(update)

@@ -1,0 +1,1195 @@
+-- 20-hyper-nova: 640x480 초고밀도 네온 이펙트 사이버 아레나 슈팅
+-- 활용된 모든 이펙트 시스템 총집결:
+--   * bg 층: 45개 맥동 그리드 노드(wave + 일제 flash), 2중 역회전 포털 링, 48개 점멸 성운 입자
+--   * Display.wave() / flash() / blink(): 기체 추진기·위성·적 5종·5중 보스·HUD·피격 무적·연쇄 폭발
+--   * shift() + d*(setDx/Dy/Drot/Dalpha/DscaleX/Y) + removeAfter():
+--       잔상(Afterimage), 총구 충격파, 2중 폭발 링, 16~56개 회전 파편, 자석 젬 크리스탈, 4중 슈퍼노바!
+--   * pixel.Scene: Title / Arena / GameOver 씬 전환(fade, rotateRight)
+-- 조작:
+--   WASD / 방향키       : 360도 기체 이동 (이동 시 네온 잔상 자동 생성)
+--   마우스 조준 + 클릭  : 360도 조준 사격 (마우스를 안 쓰면 가까운 적 자동 조준 + Z 연사!)
+--   X / 우클릭 / Space  : 슈퍼노바 폭탄 (4중 무지개 충격파 + 56개 파편 + 전체 적탄 소거 + 배경 일제 플래시)
+--   C (x)               : 싱귤래리티 5중 보스 즉시 소환!
+--   Enter / Z           : 시작 / 재시작, Esc 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- ---------------------------------------------------------------- 상수 & 네온 팔레트
+
+const ARENA_TOP = 36
+const ARENA_L = 10
+const ARENA_R = WIDTH - 10
+const ARENA_B = HEIGHT - 10
+
+const C_CYAN = '#22d3ee'
+const C_PINK = '#f472b6'
+const C_GOLD = '#fde047'
+const C_MINT = '#4ade80'
+const C_VIOLET = '#c084fc'
+const C_ORANGE = '#fb923c'
+const C_RED = '#fb7185'
+const C_WHITE = '#ffffff'
+
+let RAINBOW = {C_CYAN, C_PINK, C_GOLD, C_MINT, C_VIOLET, C_ORANGE}
+
+-- ---------------------------------------------------------------- 효과음 (6종 WAV)
+
+let sfxLaser = px.Sound('laser.wav').setVolume(0.32)
+let sfxHit = px.Sound('hit.wav').setVolume(0.36)
+let sfxBoom = px.Sound('boom.wav').setVolume(0.5)
+let sfxGeom = px.Sound('geom.wav').setVolume(0.38)
+let sfxNova = px.Sound('nova.wav').setVolume(0.62)
+let sfxBoss = px.Sound('boss.wav').setVolume(0.55)
+
+-- ---------------------------------------------------------------- 공유 기록 & 배경 무대 ('bg' 층)
+
+let highScore = 0
+let lastScore = 0
+let lastMaxMult = 1
+let lastKills = 0
+let lastBosses = 0
+
+let bgGridNodes = {}
+let bgPortal1 = nil
+let bgPortal2 = nil
+let bgBorder = nil
+let uiCursor = nil
+
+func buildCyberBackground()
+    -- 은은한 사이버 그리드 선 (64px 간격)
+    for x = 64, WIDTH - 64, 64 do
+        px.Rect(1, HEIGHT - ARENA_TOP - 10, '#101836').setXY(x, (ARENA_TOP + ARENA_B) / 2).setLayer('bg')
+    end
+    for y = ARENA_TOP + 54, HEIGHT - 40, 64 do
+        px.Rect(WIDTH - 20, 1, '#101836').setXY(WIDTH / 2, y).setLayer('bg')
+    end
+
+    -- 45개 교차점 발광 노드 (각자 엇갈린 wave 맥동 + 이벤트 시 일제 flash!)
+    let idx = 0
+    for y = ARENA_TOP + 54, HEIGHT - 40, 64 do
+        for x = 64, WIDTH - 64, 64 do
+            let col = RAINBOW[idx % len(RAINBOW)]
+            let node = px.Rect(3, 3, col).setXY(x, y).setAlpha(0.55).setLayer('bg')
+            let dly = 0.04 * (idx % 12) + 0.01
+            node.addTimer(dly, func(n)
+                node.wave({time = 1.4, scale = 2.0, alpha = 0.2}, math.HUGE)
+            end)
+            bgGridNodes:push(node)
+            idx += 1
+        end
+    end
+
+    -- 중앙 2중 역회전 사이버 포털 링
+    let cx = WIDTH / 2
+    let cy = (ARENA_TOP + ARENA_B) / 2
+    bgPortal1 = px.Group().setXY(cx, cy).setDrot(14).setLayer('bg')
+    let r1 = px.Circle(118, nil).setLineColor('#1e2958').setLineWidth(2)
+    let sq1 = px.Rect(166, 166, nil).setLineColor('#162048').setLineWidth(1)
+    bgPortal1.add(r1, sq1)
+    bgPortal1.wave({time = 3.2, scale = 1.08, alpha = 0.45}, math.HUGE)
+
+    bgPortal2 = px.Group().setXY(cx, cy).setDrot(-11).setLayer('bg')
+    let r2 = px.Circle(186, nil).setLineColor('#1a1442').setLineWidth(2)
+    let sq2 = px.Rect(260, 260, nil).setLineColor('#151038').setLineWidth(1)
+    bgPortal2.add(r2, sq2)
+    sq2.setRot(45)
+    bgPortal2.wave({time = 4.2, scale = 1.06, alpha = 0.4}, math.HUGE)
+
+    -- 48개 성운 별 입자 (blink + wave 혼합)
+    for i = 0, 47 do
+        let sx = math.random(16, WIDTH - 16)
+        let sy = math.random(ARENA_TOP + 8, HEIGHT - 16)
+        let col = RAINBOW[i % len(RAINBOW)]
+        let dot = px.Rect(if i % 5 == 0 then 2 else 1, if i % 5 == 0 then 2 else 1, col)
+            .setXY(sx, sy).setAlpha(0.65).setLayer('bg')
+        if i % 2 == 0 then
+            dot.addTimer(0.05 * i + 0.01, func(n) dot.blink(0.45 + (i % 5) * 0.2, math.HUGE) end)
+        else
+            dot.addTimer(0.06 * i + 0.01, func(n) dot.wave({time = 1.2, alpha = 0.15, scale = 1.8}, math.HUGE) end)
+        end
+    end
+
+    -- 아레나 네온 테두리
+    bgBorder = px.Rect(WIDTH - 16, HEIGHT - ARENA_TOP - 8, nil)
+        .setXY(WIDTH / 2, (ARENA_TOP + HEIGHT - 4) / 2)
+        .setLineColor('#1e3a8a').setLineWidth(2).setLayer('bg')
+
+    -- 커스텀 조준 레티클 ('ui' 층: 회전 + 맥동)
+    uiCursor = px.Group().setXY(-50, -50).setDrot(110).setLayer('ui')
+    let cr1 = px.Circle(8, nil).setLineColor(C_CYAN).setLineWidth(1)
+    let cr2 = px.Rect(10, 10, nil).setLineColor(C_GOLD).setLineWidth(1)
+    let cdot = px.Rect(2, 2, C_WHITE)
+    uiCursor.add(cr1, cr2, cdot)
+    uiCursor.wave({time = 0.5, scale = 1.22}, math.HUGE)
+end
+
+func flashArenaGrid(col, secs, cnt)
+    for n in bgGridNodes do
+        n.flash(col, secs, cnt)
+    end
+    bgPortal1.flash(col, secs, cnt)
+    bgPortal2.flash(col, secs, cnt)
+    bgBorder.flash(col, secs, cnt)
+end
+
+-- ---------------------------------------------------------------- 타이틀 씬
+
+class Title(px.Scene)
+    let hiTxt = nil
+    let demoT = 0
+
+    func init()
+        super.init()
+
+        -- 중앙 회전 기하학 엠블럼
+        let emb = px.Group().setXY(WIDTH / 2, 170).setDrot(32)
+        let e1 = px.Rect(74, 74, nil).setLineColor(C_CYAN).setLineWidth(2)
+        let e2 = px.Rect(58, 58, nil).setLineColor(C_PINK).setLineWidth(2)
+        let e3 = px.Circle(22, nil).setLineColor(C_GOLD).setLineWidth(2)
+        let ec = px.Circle(9, C_WHITE)
+        emb.add(e1, e2, e3, ec)
+        e2.setRot(45)
+        emb.wave({time = 1.5, scale = 1.18}, math.HUGE)
+        e3.wave({time = 0.7, scale = 1.35}, math.HUGE)
+        ec.flash(C_CYAN, 0.25, math.HUGE)
+
+        -- 카드 패널
+        px.Rect(500, 224, '#070a1c').setXY(WIDTH / 2, 316)
+            .setLineColor(C_CYAN).setLineWidth(2).setAlpha(0.88)
+
+        -- 거대 무지개 물결 타이틀 (scale 4!)
+        let title = 'HYPER  NOVA'
+        for i = 0, len(title) - 1 do
+            let ch = px.Text(title:slice(i, i + 1), RAINBOW[i % len(RAINBOW)]).setScale(4)
+                .setXY(WIDTH / 2 - len(title) * 8 + i * 16 + 8, 248)
+            ch.addTimer(0.065 * i + 0.01, func(n)
+                ch.wave({time = 1.0, y = -10, scale = 1.18}, math.HUGE)
+            end)
+        end
+
+        px.Text('640x480 EXTREME FX CYBER ARENA', C_GOLD).setXY(WIDTH / 2, 288).setScale(1.6)
+        px.Text('WASD / ARROWS : MOVE    MOUSE / Z : HYPER FIRE', '#e2e8f0').setXY(WIDTH / 2, 322).setScale(1.3)
+        px.Text('X / R-CLICK / SPACE : SUPER NOVA    C : SUMMON BOSS', C_CYAN).setXY(WIDTH / 2, 346).setScale(1.3)
+
+        self.hiTxt = px.Text('', C_PINK).setXY(WIDTH / 2, 374).setScale(1.3)
+
+        let goTxt = px.Text('PRESS Z OR CLICK TO LAUNCH!', C_MINT).setXY(WIDTH / 2, 404).setScale(1.7)
+        goTxt.blink(0.5, math.HUGE).wave({time = 0.85, scale = 1.12}, math.HUGE)
+    end
+
+    func beforeShow()
+        if highScore > 0 then
+            self.hiTxt.setText('HIGH SCORE: {highScore}')
+        else
+            self.hiTxt.setText('COLLECT GEOMS -> UP TO 16x OVERDRIVE PENTA-CANNON!')
+        end
+    end
+
+    func update(dt)
+        -- 타이틀 배경에 화려한 소형 불꽃 자동 연출!
+        self.demoT -= dt
+        if self.demoT <= 0 then
+            self.demoT = 0.55
+            let fx = math.random(60, WIDTH - 60)
+            let fy = math.random(60, 190)
+            let col = RAINBOW[math.random(0, len(RAINBOW) - 1)]
+            let ring = px.Circle(5, nil).setXY(fx, fy).setLineColor(col).setLineWidth(2)
+            ring.flash(C_WHITE, 0.06, 2)
+            ring.shift({time = 0.35, scale = 5.5, alpha = 0, onEnd = func(o, n) o.remove() end})
+            for _ = 1, 10 do
+                let a = math.random(0, 359)
+                let spd = math.random(50, 160)
+                px.Rect(3, 3, col).setXY(fx, fy).setDx(math.cos(a) * spd).setDy(math.sin(a) * spd)
+                    .setDrot(math.random(-360, 360)).setDalpha(-2.8).removeAfter(0.36)
+            end
+        end
+
+        if px.pressed('a') or px.pressed('start') or px.mousePressed('left') or px.keyPressed('space') then
+            sfxNova.play()
+            flashArenaGrid(C_CYAN, 0.1, 3)
+            px.goto(Arena, 'fade', 0.35)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 메인 아레나 씬 (640x480 초고밀도 이펙트!)
+
+class Arena(px.Scene)
+    let active = false
+    let worldLayer = nil
+    let fxLayer = nil
+    let hudLayer = nil
+
+    -- 기체 상태
+    let ship = nil
+    let shipBody = nil
+    let shipSat = nil
+    let shipX = WIDTH / 2
+    let shipY = HEIGHT / 2
+    let aimAng = -90
+    let lastMx = -1
+    let lastMy = -1
+    let useMouse = false
+
+    -- 수치
+    let score = 0
+    let mult = 1
+    let multProg = 0
+    let maxMult = 1
+    let kills = 0
+    let bossesKilled = 0
+    let hp = 5
+    let maxHp = 5
+    let novas = 3
+    let invulnT = 0
+    let fireCd = 0
+    let trailT = 0
+    let spawnT = 0.4
+    let waveLevel = 1
+    let nextBossScore = 2200
+    let shakeT = 0
+    let shakeAmt = 0
+
+    -- 엔티티 리스트
+    let shots = {}
+    let enemies = {}
+    let eBullets = {}
+    let geoms = {}
+    let boss = nil
+
+    -- HUD
+    let scoreTxt = nil
+    let multTxt = nil
+    let hpTxt = nil
+    let novaTxt = nil
+    let bossBarGroup = nil
+    let bossBarFill = nil
+    let bannerTxt = nil
+
+    func init()
+        super.init()
+
+        self.worldLayer = px.Group().setXY(0, 0)
+        self.fxLayer = px.Group().setXY(0, 0)
+        self.hudLayer = px.Group().setXY(0, 0)
+
+        -- 플레이어 하이퍼 코어 기체 + 추진기 + 2중 공전 위성
+        self.ship = px.Group()
+        self.worldLayer.add(self.ship)
+
+        self.shipBody = px.Group()
+        let hull = px.Rect(18, 18, '#0c4a6e').setLineColor(C_CYAN).setLineWidth(2)
+        let nose = px.Rect(10, 6, C_WHITE)
+        let wing1 = px.Rect(10, 6, C_PINK)
+        let wing2 = px.Rect(10, 6, C_PINK)
+        let flame = px.Circle(5, C_GOLD)
+        self.shipBody.add(flame, hull, wing1, wing2, nose)
+        hull.setRot(45)
+        nose.setXY(11, 0)
+        wing1.setXY(-4, -10)
+        wing2.setXY(-4, 10)
+        flame.setXY(-13, 0)
+        flame.wave({time = 0.16, scaleX = 2.0, scaleY = 0.7}, math.HUGE).flash(C_WHITE, 0.12, math.HUGE)
+
+        self.shipSat = px.Group().setDrot(240)
+        let sat1 = px.Circle(3, C_GOLD).setLineColor(C_WHITE).setLineWidth(1)
+        let sat2 = px.Circle(3, C_CYAN).setLineColor(C_WHITE).setLineWidth(1)
+        self.shipSat.add(sat1, sat2)
+        sat1.setXY(24, 0)
+        sat2.setXY(-24, 0)
+        sat1.wave({time = 0.4, scale = 1.4}, math.HUGE)
+        sat2.wave({time = 0.4, scale = 1.4}, math.HUGE)
+
+        self.ship.add(self.shipSat, self.shipBody)
+
+        -- 상단 32px HUD
+        let hBg = px.Rect(WIDTH, 32, '#060918')
+        let hLine = px.Rect(WIDTH, 2, '#1e3a8a')
+        self.hudLayer.add(hBg, hLine)
+        hBg.setXY(WIDTH / 2, 16).setAlpha(0.92)
+        hLine.setXY(WIDTH / 2, 32)
+
+        self.scoreTxt = px.Text('SCORE 0', C_WHITE).setScale(1.6)
+        self.multTxt = px.Text('x1', C_GOLD).setScale(1.8)
+        self.novaTxt = px.Text('NOVA x3 [X]', C_CYAN).setScale(1.4)
+        self.hpTxt = px.Text('SHIELD 5/5', C_MINT).setScale(1.4)
+        self.hudLayer.add(self.scoreTxt, self.multTxt, self.novaTxt, self.hpTxt)
+        self.scoreTxt.setXY(94, 16)
+        self.multTxt.setXY(246, 16)
+        self.novaTxt.setXY(392, 16)
+        self.hpTxt.setXY(554, 16)
+
+        -- 보스 체력바
+        self.bossBarGroup = px.Group()
+        self.hudLayer.add(self.bossBarGroup)
+        self.bossBarGroup.setXY(WIDTH / 2, 58).hide()
+        let bLbl = px.Text('SINGULARITY HYPER-CORE', C_PINK).setScale(1.3)
+        let bBg = px.Rect(264, 10, '#1f0d36').setLineColor(C_PINK).setLineWidth(1)
+        self.bossBarFill = px.Rect(260, 8, C_PINK)
+        self.bossBarGroup.add(bLbl, bBg, self.bossBarFill)
+        bLbl.setXY(0, -12)
+        bBg.setXY(0, 2)
+        self.bossBarFill.setXY(0, 2)
+
+        self.bannerTxt = px.Text('', C_GOLD).setScale(2.0)
+        self.hudLayer.add(self.bannerTxt)
+        self.bannerTxt.setXY(WIDTH / 2, 96).setAlpha(0)
+    end
+
+    func clearAll()
+        for s in self.shots do s.o.remove() end
+        self.shots = {}
+        for e in self.enemies do e.g.remove() end
+        self.enemies = {}
+        for b in self.eBullets do b.o.remove() end
+        self.eBullets = {}
+        for g in self.geoms do g.o.remove() end
+        self.geoms = {}
+        if self.boss ~= nil then
+            self.boss.g.remove()
+            self.boss = nil
+        end
+        self.fxLayer.clear()
+    end
+
+    func beforeShow()
+        self.active = false
+        self.clearAll()
+        self.shipX = WIDTH / 2
+        self.shipY = HEIGHT / 2 + 20
+        self.aimAng = -90
+        self.score = 0
+        self.mult = 1
+        self.multProg = 0
+        self.maxMult = 1
+        self.kills = 0
+        self.bossesKilled = 0
+        self.hp = self.maxHp
+        self.novas = 3
+        self.invulnT = 0
+        self.fireCd = 0
+        self.trailT = 0
+        self.spawnT = 0.35
+        self.waveLevel = 1
+        self.nextBossScore = 2200
+        self.shakeT = 0
+        self.shakeAmt = 0
+        self.worldLayer.setXY(0, 0)
+        self.fxLayer.setXY(0, 0)
+
+        self.ship.setXY(self.shipX, self.shipY).stopBlink().stopFlash().stopWave().show()
+        self.updateHud()
+        self.showBanner('HYPER NOVA ONLINE!', C_CYAN)
+    end
+
+    func afterShow()
+        self.active = true
+    end
+
+    func beforeHide()
+        self.active = false
+    end
+
+    -- -------------------------------- 초고밀도 이펙트 생성기
+
+    func triggerShake(amt, dur)
+        if amt > self.shakeAmt then self.shakeAmt = amt end
+        if dur > self.shakeT then self.shakeT = dur end
+    end
+
+    func showBanner(msg, col)
+        self.bannerTxt.setText(msg).setColor(col).setAlpha(1)
+        self.bannerTxt.stopShift()
+        self.bannerTxt.flash(C_WHITE, 0.08, 3).wave({time = 0.24, scale = 1.35}, 2)
+        self.bannerTxt.shift({{time = 1.25, alpha = 1}, {time = 0.4, alpha = 0}})
+    end
+
+    func popup(x, y, txt, col)
+        let t = px.Text(txt, col).setScale(1.4)
+        self.fxLayer.add(t)
+        t.setXY(x, y).flash(C_WHITE, 0.07, 2).wave({time = 0.18, scale = 1.4})
+        t.shift({time = 0.55, y = y - 34, alpha = 0, onEnd = func(o, n) o.remove() end})
+    end
+
+    -- 극단적 폭발: 2중 충격파 링 + 코어 섬광 + 14~26개 회전 파편!
+    func spawnExtremeExplosion(x, y, col, power)
+        let big = power >= 2
+        let r1 = px.Circle(if big then 10 else 6, nil)
+        self.fxLayer.add(r1)
+        r1.setXY(x, y).setLineColor(col).setLineWidth(if big then 3 else 2)
+            .flash(C_WHITE, 0.06, 2)
+            .shift({time = if big then 0.42 else 0.28, scale = if big then 8.5 else 5.0, alpha = 0,
+                    onEnd = func(o, n) o.remove() end})
+
+        let r2 = px.Circle(if big then 6 else 4, nil)
+        self.fxLayer.add(r2)
+        r2.setXY(x, y).setLineColor(C_WHITE).setLineWidth(1)
+            .shift({time = if big then 0.3 else 0.2, scale = if big then 6.0 else 3.4, alpha = 0,
+                    onEnd = func(o, n) o.remove() end})
+
+        let core = px.Circle(if big then 12 else 7, col)
+        self.fxLayer.add(core)
+        core.setXY(x, y).setAlpha(0.95).flash(C_WHITE, 0.06, 2)
+            .shift({time = 0.22, scale = if big then 3.2 else 2.2, alpha = 0,
+                    onEnd = func(o, n) o.remove() end})
+
+        let count = if big then 26 else 14
+        for i = 0, count - 1 do
+            let ang = i * (360 / count) + math.random(-14, 14)
+            let spd = math.random(70, if big then 310 else 210)
+            let sz = math.random(2, if big then 5 else 4)
+            let pcol = if i % 3 == 0 then C_WHITE elseif i % 3 == 1 then col else RAINBOW[math.random(0, len(RAINBOW) - 1)]
+            let sh = px.Rect(sz, sz, pcol)
+            self.fxLayer.add(sh)
+            sh.setXY(x, y).setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd)
+                .setDrot(math.random(-540, 540)).setDalpha(-2.4).setDscaleX(-1.4).setDscaleY(-1.4)
+                .removeAfter(if big then 0.44 else 0.34)
+        end
+    end
+
+    func spawnHitSparks(x, y, col)
+        for _ = 1, 5 do
+            let a = math.random(0, 359)
+            let spd = math.random(80, 190)
+            let sp = px.Rect(2, 2, if math.random(0, 1) == 0 then C_WHITE else col)
+            self.fxLayer.add(sp)
+            sp.setXY(x, y).setDx(math.cos(a) * spd).setDy(math.sin(a) * spd)
+                .setDalpha(-4.2).removeAfter(0.22)
+        end
+    end
+
+    func spawnAfterimage()
+        let ghost = px.Rect(14, 14, C_CYAN)
+        self.fxLayer.add(ghost)
+        ghost.setXY(self.shipX, self.shipY).setRot(self.aimAng + 45).setAlpha(0.42)
+            .setDalpha(-2.2).setDscaleX(-1.8).setDscaleY(-1.8).removeAfter(0.19)
+    end
+
+    func spawnGeoms(x, y, count)
+        for _ = 1, count do
+            let a = math.random(0, 359)
+            let spd = math.random(40, 110)
+            let g = px.Rect(6, 6, C_MINT).setLineColor(C_WHITE).setLineWidth(1)
+            self.worldLayer.add(g)
+            g.setXY(x, y).setRot(45).setDrot(200)
+                .wave({time = 0.4, scale = 1.35}, math.HUGE)
+                .flash(C_GOLD, 0.24, math.HUGE)
+            self.geoms:push({o = g, x = x, y = y, vx = math.cos(a) * spd, vy = math.sin(a) * spd, life = 8.0, alive = true})
+        end
+    end
+
+    -- -------------------------------- HUD & 점수
+
+    func updateHud()
+        self.scoreTxt.setText('SCORE {self.score}')
+        self.multTxt.setText('x{self.mult}')
+        if self.mult >= 8 then
+            self.multTxt.setColor(C_PINK)
+        elseif self.mult >= 4 then
+            self.multTxt.setColor(C_GOLD)
+        else
+            self.multTxt.setColor(C_CYAN)
+        end
+        self.novaTxt.setText('NOVA x{self.novas} [X]')
+        if self.novas > 0 then
+            self.novaTxt.setColor(C_CYAN)
+        else
+            self.novaTxt.setColor('#64748b')
+        end
+        self.hpTxt.setText('SHIELD {self.hp}/{self.maxHp}')
+        if self.hp <= 1 then
+            self.hpTxt.setColor(C_RED).blink(0.25, math.HUGE)
+        else
+            self.hpTxt.setColor(C_MINT).stopBlink()
+        end
+
+        if self.boss ~= nil and self.boss.alive then
+            self.bossBarGroup.show()
+            let r = math.clamp(self.boss.hp / self.boss.maxHp, 0, 1)
+            self.bossBarFill.setScaleX(math.max(0.001, r)).setX(-130 + 130 * r)
+        else
+            self.bossBarGroup.hide()
+        end
+    end
+
+    func addScore(pts, x, y, col)
+        let gain = pts * self.mult
+        self.score += gain
+        if self.score > highScore then highScore = self.score end
+        self.scoreTxt.flash(C_GOLD, 0.07, 2).wave({time = 0.14, scale = 1.2})
+        self.popup(x, y, '+{gain}', col)
+        self.updateHud()
+    end
+
+    -- -------------------------------- 적 스폰 (5종 기하학 네온 군단!)
+
+    func randomEdgeXY()
+        let side = math.random(0, 3)
+        if side == 0 then return {x = math.random(28, WIDTH - 28), y = ARENA_TOP + 16} end
+        if side == 1 then return {x = math.random(28, WIDTH - 28), y = HEIGHT - 20} end
+        if side == 2 then return {x = 20, y = math.random(ARENA_TOP + 20, HEIGHT - 20)} end
+        return {x = WIDTH - 20, y = math.random(ARENA_TOP + 20, HEIGHT - 20)}
+    end
+
+    func spawnEnemyKind(kind, sx, sy)
+        let g = px.Group()
+        self.worldLayer.add(g)
+        g.setXY(sx, sy)
+
+        -- 소환 포털 링 이펙트!
+        let pr = px.Circle(16, nil)
+        self.fxLayer.add(pr)
+        pr.setXY(sx, sy).setLineColor(C_WHITE).setLineWidth(2)
+            .shift({time = 0.25, scale = 0.2, alpha = 0, onEnd = func(o, n) o.remove() end})
+
+        let col = C_CYAN
+        let hp = 2
+        let spd = 92
+        let rad = 11
+        let pts = 50
+        let fireT = 99
+
+        if kind == 'dart' then
+            col = C_CYAN
+            hp = 1
+            spd = 115 + self.waveLevel * 4
+            rad = 9
+            pts = 40
+            let d1 = px.Rect(12, 12, C_CYAN).setLineColor(C_WHITE).setLineWidth(1)
+            g.add(d1)
+            d1.setRot(45)
+            g.wave({time = 0.45, scaleX = 1.35, scaleY = 0.72}, math.HUGE)
+        elseif kind == 'pinwheel' then
+            col = C_VIOLET
+            hp = 3
+            spd = 68
+            rad = 14
+            pts = 120
+            let b1 = px.Rect(24, 6, C_VIOLET).setLineColor(C_WHITE).setLineWidth(1)
+            let b2 = px.Rect(6, 24, C_PINK).setLineColor(C_WHITE).setLineWidth(1)
+            let c0 = px.Circle(5, C_GOLD)
+            g.add(b1, b2, c0)
+            g.setDrot(250).wave({time = 0.6, scale = 1.3}, math.HUGE)
+        elseif kind == 'serpent' then
+            col = C_MINT
+            hp = 2
+            spd = 82
+            rad = 12
+            pts = 90
+            let o1 = px.Circle(10, C_MINT).setLineColor(C_WHITE).setLineWidth(1)
+            let o2 = px.Circle(5, '#052e16')
+            g.add(o1, o2)
+            g.wave({time = 0.85, x = 34, y = -12, scale = 1.22}, math.HUGE)
+        elseif kind == 'phantom' then
+            col = C_ORANGE
+            hp = 3
+            spd = 72
+            rad = 12
+            pts = 130
+            fireT = 1.6
+            let p1 = px.Rect(16, 16, C_ORANGE).setLineColor(C_GOLD).setLineWidth(2)
+            let p2 = px.Circle(5, C_WHITE)
+            g.add(p1, p2)
+            p1.setRot(45)
+            g.blink(0.55, math.HUGE).wave({time = 0.7, scale = 1.28}, math.HUGE)
+        else
+            -- 미니 분열체 (Pinwheel 처치 시 4개 방출!)
+            col = C_PINK
+            hp = 1
+            spd = 138
+            rad = 7
+            pts = 30
+            let m = px.Rect(8, 8, C_PINK).setLineColor(C_WHITE).setLineWidth(1)
+            g.add(m)
+            m.setRot(45)
+            g.setDrot(320).wave({time = 0.35, scale = 1.35}, math.HUGE)
+        end
+
+        self.enemies:push({
+            kind = kind, g = g, x = sx, y = sy, col = col,
+            hp = hp, spd = spd, rad = rad, pts = pts,
+            fireT = fireT, lowWarn = false, alive = true,
+        })
+    end
+
+    func spawnBoss()
+        if self.boss ~= nil then return end
+        let g = px.Group()
+        self.worldLayer.add(g)
+        g.setXY(WIDTH / 2, 148)
+
+        -- 5중 역회전 하이퍼 테서랙트 보스!
+        let ring1 = px.Circle(46, nil).setLineColor(C_VIOLET).setLineWidth(2)
+        let ring2 = px.Rect(64, 64, nil).setLineColor(C_CYAN).setLineWidth(2)
+        let ring3 = px.Rect(46, 46, '#3b0764').setLineColor(C_PINK).setLineWidth(2)
+        let ring4 = px.Rect(28, 28, '#4c1d95').setLineColor(C_GOLD).setLineWidth(2)
+        let core = px.Circle(12, C_GOLD).setLineColor(C_WHITE).setLineWidth(2)
+
+        g.add(ring1, ring2, ring3, ring4, core)
+        ring2.setDrot(65)
+        ring3.setDrot(-95)
+        ring4.setDrot(140)
+
+        -- 부위별 다중 wave 결합!
+        g.wave({time = 3.6, x = 150, y = 40}, math.HUGE)
+        ring1.wave({time = 0.9, scale = 1.24, alpha = 0.35}, math.HUGE)
+        core.wave({time = 0.42, scale = 1.45}, math.HUGE).flash(C_WHITE, 0.3, math.HUGE)
+
+        let maxH = 75 + self.bossesKilled * 35
+        self.boss = {
+            g = g, core = core, hp = maxH, maxHp = maxH,
+            atkT = 1.1, spinAng = 0, alive = true, dying = false,
+        }
+        sfxBoss.play()
+        flashArenaGrid(C_PINK, 0.12, 5)
+        self.triggerShake(7, 0.4)
+        self.showBanner('WARNING: SINGULARITY CORE!', C_PINK)
+        self.updateHud()
+    end
+
+    func killBoss()
+        if self.boss == nil or self.boss.dying then return end
+        self.boss.alive = false
+        self.boss.dying = true
+        self.bossesKilled += 1
+        self.nextBossScore = self.score + 2600 + self.bossesKilled * 1200
+
+        -- 보스 연쇄 초신성 폭발 (wave onEnd 체인!)
+        let bg = self.boss.g
+        let bp = bg.getGlobalXY()
+        bg.setXY(bp.x, bp.y)
+        self.triggerShake(10, 1.0)
+        sfxNova.play()
+
+        bg.flash(C_GOLD, 0.06, 16).blink(0.09, 11)
+            .wave({
+                time = 0.08, x = 12, scale = 1.45,
+                onEnd = func(o)
+                    let p = o.getGlobalXY()
+                    for k = 0, 4 do
+                        let a = k * 72
+                        self.spawnExtremeExplosion(p.x + math.cos(a) * 28, p.y + math.sin(a) * 28, RAINBOW[k % len(RAINBOW)], 2)
+                    end
+                    self.spawnExtremeExplosion(p.x, p.y, C_GOLD, 2)
+                    self.spawnGeoms(p.x, p.y, 12)
+                    self.novas = math.min(5, self.novas + 1)
+                    sfxBoom.play()
+                    sfxNova.play()
+                    flashArenaGrid(C_GOLD, 0.1, 6)
+                    self.addScore(1500, p.x, p.y, C_GOLD)
+                    self.showBanner('SINGULARITY SHATTERED! +1 NOVA!', C_GOLD)
+                    o.remove()
+                    self.boss = nil
+                    self.updateHud()
+                end,
+            }, 11)
+
+        for b in self.eBullets do b.o.remove() end
+        self.eBullets = {}
+        self.updateHud()
+    end
+
+    -- -------------------------------- 무기, 슈퍼노바, 피해
+
+    func findAutoAimAngle()
+        let bestD2 = 999999999
+        let tx = self.shipX
+        let ty = self.shipY - 100
+        let found = false
+        if self.boss ~= nil and self.boss.alive then
+            let bp = self.boss.g.getGlobalXY()
+            tx = bp.x
+            ty = bp.y
+            found = true
+            let dx = tx - self.shipX
+            let dy = ty - self.shipY
+            bestD2 = dx * dx + dy * dy
+        end
+        for e in self.enemies do
+            if e.alive then
+                let ep = e.g.getGlobalXY()
+                let dx = ep.x - self.shipX
+                let dy = ep.y - self.shipY
+                let d2 = dx * dx + dy * dy
+                if d2 < bestD2 then
+                    bestD2 = d2
+                    tx = ep.x
+                    ty = ep.y
+                    found = true
+                end
+            end
+        end
+        if found then
+            return math.atan(ty - self.shipY, tx - self.shipX)
+        end
+        return self.aimAng
+    end
+
+    func fireWeapons()
+        let baseAng = if self.useMouse then self.aimAng else self.findAutoAimAngle()
+        self.aimAng = baseAng
+
+        -- 기체 반동 wave!
+        self.shipBody.wave({time = 0.09, scaleX = 0.82, scaleY = 1.24})
+
+        -- 총구 섬광 링
+        let mx = self.shipX + math.cos(baseAng) * 15
+        let my = self.shipY + math.sin(baseAng) * 15
+        let muz = px.Circle(5, C_CYAN)
+        self.fxLayer.add(muz)
+        muz.setXY(mx, my).flash(C_WHITE, 0.05)
+            .wave({time = 0.1, scale = 2.2, alpha = 0.1, onEnd = func(o) o.remove() end})
+
+        -- 배율에 따라 2연발 -> 3연발 -> 5연발 하이퍼 캐논으로 진화!
+        let spreads = {-4, 4}
+        let col = C_CYAN
+        if self.mult >= 8 then
+            spreads = {-16, -8, 0, 8, 16}
+            col = C_PINK
+        elseif self.mult >= 4 then
+            spreads = {-10, 0, 10}
+            col = C_GOLD
+        end
+
+        for off in spreads do
+            let a = baseAng + off
+            let vx = math.cos(a) * 470
+            let vy = math.sin(a) * 470
+            let b = px.Rect(11, 4, col).setLineColor(C_WHITE).setLineWidth(1)
+            self.fxLayer.add(b)
+            b.setXY(mx, my).setRot(a).setDx(vx).setDy(vy)
+                .wave({time = 0.12, scaleY = 1.6}, math.HUGE)
+            self.shots:push({o = b, col = col, alive = true})
+        end
+        sfxLaser.play()
+    end
+
+    func triggerSuperNova()
+        if self.novas <= 0 then return end
+        self.novas -= 1
+        sfxNova.play()
+        self.triggerShake(11, 0.55)
+        flashArenaGrid(C_CYAN, 0.08, 6)
+        self.ship.flash(C_WHITE, 0.08, 4).wave({time = 0.25, scale = 1.6})
+        self.showBanner('SUPER NOVA DETONATION!', C_GOLD)
+
+        -- 4중 무지개 충격파 링!
+        for k = 0, 3 do
+            let r = px.Circle(14, nil)
+            self.fxLayer.add(r)
+            r.setXY(self.shipX, self.shipY).setLineColor(RAINBOW[k]).setLineWidth(4 - k)
+                .flash(C_WHITE, 0.07, 3)
+                .shift({time = 0.42 + k * 0.08, scale = 26 + k * 5, alpha = 0,
+                        onEnd = func(o, n) o.remove() end})
+        end
+
+        -- 56개 무지개 초신성 파편 방사!
+        for i = 0, 55 do
+            let a = i * (360 / 56) + math.random(-5, 5)
+            let spd = math.random(140, 420)
+            let p = px.Rect(4, 4, RAINBOW[i % len(RAINBOW)])
+            self.fxLayer.add(p)
+            p.setXY(self.shipX, self.shipY).setDx(math.cos(a) * spd).setDy(math.sin(a) * spd)
+                .setDrot(math.random(-600, 600)).setDalpha(-1.9).flash(C_WHITE, 0.09, 3)
+                .removeAfter(0.55)
+        end
+
+        -- 모든 적탄을 젬으로 증발!
+        for b in self.eBullets do
+            let p = b.o.getGlobalXY()
+            self.spawnHitSparks(p.x, p.y, C_GOLD)
+            b.o.remove()
+        end
+        self.eBullets = {}
+
+        -- 화면의 모든 적에게 대량 충격파 데미지!
+        for e in self.enemies do
+            if e.alive then
+                let ep = e.g.getGlobalXY()
+                e.alive = false
+                e.g.remove()
+                self.kills += 1
+                self.spawnExtremeExplosion(ep.x, ep.y, e.col, 1)
+                self.spawnGeoms(ep.x, ep.y, 2)
+                self.addScore(e.pts, ep.x, ep.y, e.col)
+            end
+        end
+
+        if self.boss ~= nil and self.boss.alive then
+            self.boss.hp -= 18
+            self.boss.g.flash(C_CYAN, 0.08, 6)
+            if self.boss.hp <= 0 then
+                self.killBoss()
+            end
+        end
+        self.updateHud()
+    end
+
+    func damagePlayer()
+        if self.invulnT > 0 or not self.active then return end
+        self.hp -= 1
+        self.mult = math.max(1, math.floor(self.mult / 2))
+        self.invulnT = 1.6
+        sfxBoom.play()
+        self.triggerShake(9, 0.35)
+        flashArenaGrid(C_RED, 0.09, 4)
+
+        -- 3종 동시 이펙트: blink(무적) + flash(붉은 실루엣) + wave(진동)!
+        self.ship.blink(0.09, 16).flash(C_RED, 0.09, 4).wave({time = 0.05, x = 8}, 6)
+        self.spawnExtremeExplosion(self.shipX, self.shipY, C_RED, 2)
+        self.updateHud()
+
+        if self.hp <= 0 then
+            self.active = false
+            lastScore = self.score
+            lastMaxMult = self.maxMult
+            lastKills = self.kills
+            lastBosses = self.bossesKilled
+            self.ship.stopBlink().stopFlash().stopWave().hide()
+            px.goto(GameOver, 'fade', 0.55)
+        end
+    end
+
+    func fireEnemyOrb(x, y, vx, vy, col)
+        let b = px.Circle(5, col).setLineColor(C_WHITE).setLineWidth(1)
+        self.fxLayer.add(b)
+        b.setXY(x, y).setDx(vx).setDy(vy)
+            .flash(C_WHITE, 0.2, math.HUGE).wave({time = 0.28, scale = 1.3}, math.HUGE)
+        self.eBullets:push({o = b, alive = true})
+    end
+
+    -- -------------------------------- 프레임 루프
+
+    func update(dt)
+        if dt > 0.05 then dt = 0.05 end
+        if not self.active then return end
+
+        if self.invulnT > 0 then self.invulnT = math.max(0, self.invulnT - dt) end
+        if self.fireCd > 0 then self.fireCd = math.max(0, self.fireCd - dt) end
+
+        -- 화면 흔들림
+        if self.shakeT > 0 then
+            self.shakeT -= dt
+            let sx = math.random(-self.shakeAmt, self.shakeAmt)
+            let sy = math.random(-self.shakeAmt, self.shakeAmt)
+            self.worldLayer.setXY(sx, sy)
+            self.fxLayer.setXY(sx, sy)
+            if self.shakeT <= 0 then
+                self.shakeAmt = 0
+                self.worldLayer.setXY(0, 0)
+                self.fxLayer.setXY(0, 0)
+            end
+        end
+
+        -- 8방향 기체 이동 + 잔상
+        let dx = 0
+        let dy = 0
+        if px.down('left') then dx -= 1 end
+        if px.down('right') then dx += 1 end
+        if px.down('up') then dy -= 1 end
+        if px.down('down') then dy += 1 end
+        if dx ~= 0 and dy ~= 0 then
+            dx *= 0.7071
+            dy *= 0.7071
+        end
+        let spd = 225
+        self.shipX = math.clamp(self.shipX + dx * spd * dt, ARENA_L + 16, ARENA_R - 16)
+        self.shipY = math.clamp(self.shipY + dy * spd * dt, ARENA_TOP + 18, ARENA_B - 16)
+        self.ship.setXY(self.shipX, self.shipY)
+
+        if dx ~= 0 or dy ~= 0 then
+            self.trailT -= dt
+            if self.trailT <= 0 then
+                self.trailT = 0.045
+                self.spawnAfterimage()
+            end
+        end
+
+        -- 마우스 조준 감지
+        let mx = px.mouseX()
+        let my = px.mouseY()
+        if mx >= 0 and my >= 0 and (mx ~= self.lastMx or my ~= self.lastMy) then
+            self.lastMx = mx
+            self.lastMy = my
+            self.useMouse = true
+        end
+        if self.useMouse then
+            self.aimAng = math.atan(self.lastMy - self.shipY, self.lastMx - self.shipX)
+        else
+            self.aimAng = self.findAutoAimAngle()
+        end
+        self.shipBody.setRot(self.aimAng)
+
+        -- 발사 / 슈퍼노바 / 보스 소환(C)
+        if (px.down('a') or px.mouseDown('left')) and self.fireCd <= 0 then
+            self.fireWeapons()
+            self.fireCd = 0.1
+        end
+        if px.pressed('b') or px.mousePressed('right') or px.keyPressed('space') then
+            self.triggerSuperNova()
+        end
+        if px.pressed('x') and self.boss == nil then
+            self.spawnBoss()
+        end
+
+        -- 웨이브 스폰 (화면 가득 네온 적 군단!)
+        self.spawnT -= dt
+        if self.spawnT <= 0 and len(self.enemies) < 22 then
+            self.waveLevel = 1 + math.floor(self.score / 1200)
+            self.spawnT = math.max(0.32, 0.78 - self.waveLevel * 0.05)
+            let pos = self.randomEdgeXY()
+            let r = math.random(0, 9)
+            if r <= 3 then
+                -- Dart 3마리 소대 동시 스폰!
+                for k = -1, 1 do
+                    self.spawnEnemyKind('dart', math.clamp(pos.x + k * 20, 22, WIDTH - 22), math.clamp(pos.y + k * 14, ARENA_TOP + 18, HEIGHT - 20))
+                end
+            elseif r <= 5 then
+                self.spawnEnemyKind('pinwheel', pos.x, pos.y)
+            elseif r <= 7 then
+                self.spawnEnemyKind('serpent', pos.x, pos.y)
+            else
+                self.spawnEnemyKind('phantom', pos.x, pos.y)
+            end
+        end
+
+        if self.boss == nil and self.score >= self.nextBossScore then
+            self.spawnBoss()
+        end
+
+        -- 플레이어 탄환 충돌 (getGlobalXY 기반!)
+        let curShots = self.shots
+        self.shots = {}
+        let pendingSplits = {}
+        for s in curShots do
+            let sp = s.o.getGlobalXY()
+            if sp.x < ARENA_L or sp.x > ARENA_R or sp.y < ARENA_TOP or sp.y > ARENA_B then
+                s.alive = false
+                self.spawnHitSparks(sp.x, sp.y, s.col)
+            end
+
+            if s.alive then
+                for e in self.enemies do
+                    if s.alive and e.alive then
+                        let ep = e.g.getGlobalXY()
+                        if math.abs(sp.x - ep.x) < e.rad + 5 and math.abs(sp.y - ep.y) < e.rad + 5 then
+                            s.alive = false
+                            e.hp -= 1
+                            sfxHit.play()
+                            self.spawnHitSparks(sp.x, sp.y, e.col)
+                            if e.hp <= 0 then
+                                e.alive = false
+                                e.g.remove()
+                                self.kills += 1
+                                sfxBoom.play()
+                                self.triggerShake(if e.kind == 'pinwheel' then 4 else 2, 0.12)
+                                self.spawnExtremeExplosion(ep.x, ep.y, e.col, if e.kind == 'pinwheel' then 2 else 1)
+                                self.spawnGeoms(ep.x, ep.y, if e.kind == 'pinwheel' then 3 else 1)
+                                self.addScore(e.pts, ep.x, ep.y, e.col)
+                                -- Pinwheel 분열은 루프 밖에서 안전하게 스폰!
+                                if e.kind == 'pinwheel' then
+                                    pendingSplits:push({x = ep.x, y = ep.y})
+                                end
+                            else
+                                e.g.flash(C_WHITE, 0.06, 2)
+                                if e.hp == 1 and not e.lowWarn then
+                                    e.lowWarn = true
+                                    e.g.flash(C_RED, 0.16, math.HUGE)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            if s.alive and self.boss ~= nil and self.boss.alive then
+                let bp = self.boss.g.getGlobalXY()
+                if math.abs(sp.x - bp.x) < 44 and math.abs(sp.y - bp.y) < 44 then
+                    s.alive = false
+                    self.boss.hp -= 1
+                    sfxHit.play()
+                    self.spawnHitSparks(sp.x, sp.y, C_GOLD)
+                    self.boss.g.flash(C_WHITE, 0.05, 2)
+                    self.boss.core.wave({time = 0.14, scale = 1.7})
+                    if self.boss.hp <= 0 then
+                        self.killBoss()
+                    else
+                        self.updateHud()
+                    end
+                end
+            end
+
+            if s.alive then
+                self.shots:push(s)
+            else
+                s.o.remove()
+            end
+        end
+
+        for sp in pendingSplits do
+            for k = 0, 3 do
+                let a = k * 90 + 45
+                self.spawnEnemyKind('mini', sp.x + math.cos(a) * 14, sp.y + math.sin(a) * 14)
+            end
+        end
+
+        -- 적 추격 & 탄막
+        let curEnemies = self.enemies
+        self.enemies = {}
+        for e in curEnemies do
+            if e.alive then
+                let ang = math.atan(self.shipY - e.y, self.shipX - e.x)
+                e.x += math.cos(ang) * e.spd * dt
+                e.y += math.sin(ang) * e.spd * dt
+                e.g.setXY(e.x, e.y)
+
+                let ep = e.g.getGlobalXY()
+                if e.kind == 'phantom' then
+                    e.fireT -= dt
+                    if e.fireT <= 0 then
+                        e.fireT = 1.9
+                        let ba = math.atan(self.shipY - ep.y, self.shipX - ep.x)
+                        self.fireEnemyOrb(ep.x, ep.y, math.cos(ba) * 165, math.sin(ba) * 165, C_ORANGE)
+                    end
+                end
+
+                if math.abs(ep.x - self.shipX) < e.rad + 10 and math.abs(ep.y - self.shipY) < e.rad + 10 then
+                    self.damagePlayer()
+                end
+                self.enemies:push(e)
+            end
+        end
+
+        -- 보스 나선 탄막
+        if self.boss ~= nil and self.boss.alive then
+            self.boss.atkT -= dt
+            if self.boss.atkT <= 0 then
+                let bp = self.boss.g.getGlobalXY()
+                self.boss.atkT = 0.95
+                self.boss.spinAng += 22
+                self.boss.core.flash(C_PINK, 0.09, 2)
+                for k = 0, 7 do
+                    let a = self.boss.spinAng + k * 45
+                    self.fireEnemyOrb(bp.x, bp.y, math.cos(a) * 145, math.sin(a) * 145, if k % 2 == 0 then C_PINK else C_GOLD)
+                end
+            end
+        end
+
+        -- 적탄 판정
+        let curEb = self.eBullets
+        self.eBullets = {}
+        for b in curEb do
+            let p = b.o.getGlobalXY()
+            if p.x < ARENA_L or p.x > ARENA_R or p.y < ARENA_TOP or p.y > ARENA_B then
+                b.alive = false
+            elseif math.abs(p.x - self.shipX) < 11 and math.abs(p.y - self.shipY) < 11 then
+                b.alive = false
+                self.damagePlayer()
+            end
+            if b.alive then
+                self.eBullets:push(b)
+            else
+                b.o.remove()
+            end
+        end
+
+        -- 자석 젬 크리스탈 수집 -> 오버드라이브 배율 상승!
+        let curG = self.geoms
+        self.geoms = {}
+        for g in curG do
+            g.life -= dt
+            g.vx *= 0.94
+            g.vy *= 0.94
+            let dx2 = self.shipX - g.x
+            let dy2 = self.shipY - g.y
+            let d2 = dx2 * dx2 + dy2 * dy2
+            if d2 < 140 * 140 and d2 > 1 then
+                let d = math.sqrt(d2)
+                g.vx += (dx2 / d) * 950 * dt
+                g.vy += (dy2 / d) * 950 * dt
+            end
+            g.x = math.clamp(g.x + g.vx * dt, ARENA_L + 6, ARENA_R - 6)
+            g.y = math.clamp(g.y + g.vy * dt, ARENA_TOP + 6, ARENA_B - 6)
+            g.o.setXY(g.x, g.y)
+
+            if d2 < 20 * 20 then
+                g.alive = false
+                sfxGeom.play()
+                self.spawnHitSparks(g.x, g.y, C_MINT)
+                self.multProg += 1
+                if self.multProg >= 4 and self.mult < 16 then
+                    self.multProg = 0
+                    self.mult += 1
+                    if self.mult > self.maxMult then self.maxMult = self.mult end
+                    self.multTxt.flash(C_WHITE, 0.08, 3).wave({time = 0.22, scale = 1.6})
+                    if self.mult == 4 then
+                        flashArenaGrid(C_GOLD, 0.09, 3)
+                        self.showBanner('4x TRIPLE HYPER CANNON!', C_GOLD)
+                    elseif self.mult == 8 then
+                        flashArenaGrid(C_PINK, 0.09, 4)
+                        self.showBanner('8x PENTA OVERDRIVE!', C_PINK)
+                    end
+                end
+                self.score += 15 * self.mult
+                if self.score > highScore then highScore = self.score end
+                self.updateHud()
+            end
+
+            if g.alive and g.life > 0 then
+                self.geoms:push(g)
+            else
+                g.o.remove()
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 게임 오버 씬
+
+class GameOver(px.Scene)
+    let scoreTxt = nil
+    let statTxt = nil
+
+    func init()
+        super.init()
+        px.Rect(440, 210, '#09071a').setXY(WIDTH / 2, HEIGHT / 2)
+            .setLineColor(C_RED).setLineWidth(2).setAlpha(0.94)
+
+        let t = px.Text('SYSTEM OVERLOAD', C_RED).setXY(WIDTH / 2, HEIGHT / 2 - 62).setScale(3.0)
+        t.flash(C_WHITE, 0.3, math.HUGE).wave({time = 0.9, scale = 1.08}, math.HUGE)
+
+        self.scoreTxt = px.Text('', C_GOLD).setXY(WIDTH / 2, HEIGHT / 2 - 12).setScale(1.8)
+        self.statTxt = px.Text('', C_CYAN).setXY(WIDTH / 2, HEIGHT / 2 + 22).setScale(1.3)
+
+        let go = px.Text('PRESS Z / CLICK : RETRY   X : TITLE', C_MINT).setXY(WIDTH / 2, HEIGHT / 2 + 68).setScale(1.4)
+        go.blink(0.5, math.HUGE)
+    end
+
+    func beforeShow()
+        self.scoreTxt.setText('SCORE: {lastScore}   (HI {highScore})')
+        self.statTxt.setText('KILLS: {lastKills}   MAX MULT: x{lastMaxMult}   BOSSES: {lastBosses}')
+    end
+
+    func update(dt)
+        if px.pressed('a') or px.pressed('start') or px.mousePressed('left') then
+            sfxNova.play()
+            px.goto(Arena, 'rotateRight', 0.45)
+        elseif px.pressed('b') then
+            px.goto(Title, 'fade', 0.4)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 초기화 & 실행
+
+buildCyberBackground()
+
+px.run(func(dt)
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if mx >= 0 and my >= 0 then
+        uiCursor.setXY(mx, my)
+    end
+end)
+
+px.goto(Title)

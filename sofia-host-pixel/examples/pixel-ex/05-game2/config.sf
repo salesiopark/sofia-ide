@@ -1,0 +1,6 @@
+-- 05-game2: 마리오 1-1 화면 설정
+const HOST = 'pixel'
+const WIDTH = 288
+const HEIGHT = 176
+const TITLE = '05 마리오 1-1'
+const BACKGROUND = '#4fb3f0'

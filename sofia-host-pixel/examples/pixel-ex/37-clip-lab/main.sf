@@ -1,0 +1,163 @@
+-- 37-clip-lab: 그룹의 클립 setClip (규격 6.6)
+-- 조작: 목록을 끌거나 휠로 스크롤, 항목을 누르면 고르기, -/+ 버튼, 오른쪽 아래 창 안에서 마우스, Esc 끝내기
+-- 보여 주는 것:
+--   1. 스크롤 목록: 클립한 창 안의 그룹을 옮긴다. 창 밖으로 나간 항목은 보이지도 눌리지도 않는다
+--   2. 도는 창: 돌고 숨 쉬는(wave) 그룹의 클립은 그룹과 함께 돌고 커진다. 안에서는 별이 흐른다
+--   3. 체력 막대: 왼쪽부터 hp만큼만 보이게 클립을 바꾼다(setClip(w, h, dx, dy)의 옮기기)
+--   4. 클립 안의 클립: 창의 클립 안에서 마우스를 따라가는 렌즈(돌린 클립)만 밝게 보인다
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const PANEL = '#1b2345'
+const EDGE = '#334073'
+const SUB = '#8a93b8'
+const WHITE = '#ffffff'
+const GOLD = '#f7d84a'
+const BLUE = '#3f6fd8'
+const GREEN = '#4aa85a'
+const RED = '#e0525a'
+
+func panel(x, y, w, h, title)
+    px.Rect(w, h, PANEL).setLineColor(EDGE).setAnchor(0, 0).setXY(x, y)
+    px.Text(title, GOLD).setAnchor(0, 0).setXY(x + 6, y + 5)
+end
+
+let status = px.Text('drag or wheel the list, tap an item', SUB).setAnchor(0, 0).setXY(8, HEIGHT - 13)
+
+-- 1. 스크롤 목록 -----------------------------------------------------------------------------
+panel(8, 8, 150, 290, '1 scroll list')
+const ROWS = 24
+const ROW = 22
+const VIEW = 248                                -- 창의 높이
+let chosen = -1
+
+class ListWindow(px.Group)
+    let items = nil
+    let rows = {}
+    let top = 0                                 -- 스크롤한 양(0 ~ ROWS * ROW - VIEW)
+    let moved = 0                               -- 이 누름에 끈 거리: 조금이면 누르기
+    func init(x, y)
+        super.init()
+        self.setXY(x, y).setClip(136, VIEW)     -- 창: 이 상자 안만 보인다
+        self.add(px.Rect(136, VIEW, '#10152b')) -- 창의 바탕(빈 곳을 눌러도 창이 받는다)
+        self.items = px.Group()
+        self.add(self.items)
+        for i = 0, ROWS - 1 do
+            let row = px.RoundRect(126, ROW - 4, if i % 2 == 0 then BLUE else '#35539e')
+            let label = px.Text('ITEM {i + 1}', WHITE)
+            self.items.add(row, label)
+            row.setY(-VIEW / 2 + ROW / 2 + i * ROW)
+            label.setY(row.getY())
+            self.rows:push(row)
+        end
+    end
+    func scroll(dy)
+        self.top = math.clamp(self.top + dy, 0, ROWS * ROW - VIEW)
+        self.items.setY(-self.top)              -- 안의 그룹만 옮긴다: 창은 그대로
+    end
+    func onTouch(e)                             -- 항목에는 메서드가 없어 창(그룹)이 받는다
+        if e.phase == 'begin' then
+            self.moved = 0
+        elseif e.phase == 'move' then
+            self.moved += math.abs(e.dx) + math.abs(e.dy)
+            self.scroll(-e.dy)
+        elseif e.phase == 'end' and e.inside and self.moved < 4 then
+            for i = 0, ROWS - 1 do
+                if self.rows[i].hitsPoint(e.x, e.y) then self.choose(i) end
+            end
+        end
+    end
+    func choose(i)
+        if chosen >= 0 then self.rows[chosen].setColor(if chosen % 2 == 0 then BLUE else '#35539e') end
+        chosen = i
+        self.rows[i].setColor(GREEN).flash(WHITE, 0.1)
+        status.setText('chose ITEM {i + 1}')
+    end
+end
+
+let win = ListWindow(83, 167)
+
+-- 2. 도는 창 ---------------------------------------------------------------------------------
+panel(165, 8, 150, 140, '2 a turning window')
+let port = px.Group().setXY(240, 82).setClip(70, 70).setDrot(20)
+port.add(px.Rect(70, 70, '#0b0f24'))
+port.wave({time = 2, scale = 1.25}, px.INF)
+math.randomSeed(7)
+for i = 0, 29 do
+    let star = px.Circle(math.random(0, 2), if i % 5 == 0 then GOLD else WHITE)
+    port.add(star)
+    star.setXY(math.random(-60, 60), math.random(-60, 60)).setDx(math.random(20, 60))
+end
+port.add(px.Circle(14, '#c06030').setLineColor(GOLD))          -- 행성: 창과 함께 돈다
+
+-- 3. 체력 막대 -------------------------------------------------------------------------------
+panel(322, 8, 150, 140, '3 bar by its clip')
+let hp = 70
+let hpText = px.Text('HP 70', WHITE).setScale(2).setXY(397, 50)
+px.Rect(112, 14, nil).setLineColor(WHITE).setXY(397, 82)
+let bar = px.Group().setXY(397, 82)
+bar.add(px.Rect(110, 12, RED))
+let shine = px.Rect(6, 12, '#ffb0b0')
+bar.add(shine)
+shine.setDx(80)
+
+func setHp(v)
+    hp = math.clamp(v, 0, 100)
+    bar.setClip(110 * hp / 100, 12, -55 + 55 * hp / 100, 0)   -- 왼쪽 끝을 -55에 둔 상자
+    hpText.setText('HP {hp}')
+end
+
+class HpButton(px.RoundRect)
+    let step = 0
+    func init(label, step, x, y)
+        super.init(50, 22, BLUE)
+        self.step = step
+        self.setXY(x, y)
+        px.Text(label, WHITE).setXY(x, y)
+    end
+    func onTap(e)
+        setHp(hp + self.step)
+        self.flash(WHITE, 0.1)
+    end
+end
+
+HpButton('-10', -10, 365, 118)
+HpButton('+10', 10, 429, 118)
+setHp(hp)
+
+-- 4. 클립 안의 클립 --------------------------------------------------------------------------
+panel(165, 155, 307, 143, '4 a clip in a clip: the lens')
+let view = px.Group().setXY(318, 233).setClip(295, 115)
+let lens = px.Group().setClip(56, 40).setDrot(-30)
+for k = 0, 1 do                                 -- 어두운 무늬, 그 위에 렌즈 안에서만 보이는 밝은 무늬
+    let g = if k == 0 then view else lens
+    for i = 0, 13 do
+        for j = 0, 4 do
+            let bright = if (i + j) % 3 == 0 then GOLD else '#7fd6c0'
+            let dot = px.Circle(4, if k == 0 then '#26305a' else bright)
+            g.add(dot)
+            dot.setXY(-143 + i * 22, -48 + j * 24)
+        end
+    end
+end
+view.add(lens)
+
+-- 화면 --------------------------------------------------------------------------------------
+px.run(func(dt)
+    win.scroll(-px.mouseWheel() * ROW)
+    for i = 1, port.getNumChildren() - 2 do     -- 창의 별(바탕과 행성 사이)은 오른쪽 끝에서 왼쪽 끝으로
+        let s = port.getChild(i)
+        if s.getX() > 60 then s.setX(-60) end
+    end
+    if shine.getX() > 60 then shine.setX(-60) end
+    let p = view.globalToLocal(px.mouseX(), px.mouseY())
+    lens.setXY(math.clamp(p.x, -150, 150), math.clamp(p.y, -60, 60))
+    for i = 0, lens.getNumChildren() - 1 do     -- 렌즈 안의 밝은 무늬는 창에 붙어 있게: 렌즈가 옮기고 돈 만큼 되돌린다
+        let d = lens.getChild(i)
+        let gx = -143 + (i // 5) * 22
+        let gy = -48 + (i % 5) * 24
+        let at = view.getGlobalXY(gx, gy)
+        let q = lens.globalToLocal(at.x, at.y)
+        d.setXY(q.x, q.y)
+    end
+end)

@@ -1,0 +1,6 @@
+-- 56-summer-portrait: 640x480 여름 하늘 픽셀아트 소녀 Live2D (B방식 컷아웃 리깅)
+const TITLE = '56 Summer Portrait'
+const WIDTH = 640
+const HEIGHT = 480
+const FPS = 60
+const BACKGROUND = '#5aa8eb'

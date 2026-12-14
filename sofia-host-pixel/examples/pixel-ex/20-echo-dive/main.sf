@@ -1,0 +1,178 @@
+-- 에코 다이브: 잠수정이 들려준 방향 신호를 같은 순서로 돌려준다.
+-- Z로 출항, 방향키로 응답. 틀리면 선체 한 칸을 쓰고 같은 신호를 다시 듣는다.
+import pixel as px
+
+const INK = '#081b24'
+const GRID = '#204452'
+const MINT = '#79efc1'
+const PAPER = '#dbf7e9'
+const ALERT = '#ff886e'
+const KEYS = {'up', 'right', 'down', 'left'}
+const NAMES = {'UP', 'RIGHT', 'DOWN', 'LEFT'}
+const COLORS = {'#88e8ca', '#ffc875', '#88cafa', '#ed9ccc'}
+const XS = {150, 222, 150, 78}
+const YS = {96, 158, 220, 158}
+const MAX_SIGNALS = 7
+
+-- 왼쪽은 소나, 오른쪽은 선체와 응답 기록계다.
+px.Text('ECHO DIVE', PAPER).setScale(3).setXY(89, 23)
+px.Text('BATHYSCAPHE / SONAR', MINT).setXY(379, 24)
+px.Rect(448, 1, GRID).setXY(240, 43)
+px.Rect(1, 198, GRID).setXY(278, 156)
+for r = 26, 98, 24 do
+    px.Circle(r, nil).setLineColor(GRID).setLineWidth(1).setXY(150, 158)
+end
+px.Rect(208, 1, GRID).setXY(150, 158)
+px.Rect(1, 202, GRID).setXY(150, 158)
+let sonar = px.Circle(16, nil).setLineColor(MINT).setLineWidth(1).setXY(150, 158)
+sonar.wave({time = 1.8, scale = 2.3, alpha = 0.12}, math.HUGE)
+let sub = px.Group().setXY(150, 158)
+let hull = px.Rect(26, 10, '#e2ac56')
+let nose = px.Circle(5, '#e2ac56')
+let glass = px.Circle(3, INK)
+let fin = px.Rect(4, 12, '#efbd75')
+let scope = px.Rect(3, 6, '#efbd75')
+sub.add(hull, nose, glass, fin, scope)
+nose.setX(13)
+glass.setX(8)
+fin.setX(-14)
+scope.setXY(-1, -7)
+sub.wave({time = 1.6, y = -3, rot = 5}, math.HUGE)
+
+let pads = {}
+for i = 0, 3 do
+    let pad = px.Group().setXY(XS[i], YS[i])
+    let bezel = px.Circle(22, INK).setLineColor(COLORS[i]).setLineWidth(2)
+    let lamp = px.Circle(3, COLORS[i])
+    let word = px.Text(NAMES[i], COLORS[i]).setScale(2)
+    pad.add(bezel, lamp, word)
+    lamp.setY(-11)
+    word.setY(3)
+    pads:push(pad)
+end
+
+px.Text('DEPTH', MINT).setXY(366, 67)
+let depthText = px.Text('0 M', PAPER).setScale(3).setXY(366, 89)
+px.Text('HULL', MINT).setXY(366, 122)
+let cells = {}
+for i = 0, 2 do
+    cells:push(px.Rect(24, 8, MINT).setXY(336 + 30 * i, 139))
+end
+px.Text('SIGNAL LOG', MINT).setXY(366, 179)
+let logSlots = {}
+for i = 0, MAX_SIGNALS - 1 do
+    logSlots:push(px.Rect(15, 7, GRID).setXY(303 + i * 21, 198))
+end
+let modeText = px.Text('DOCKED', PAPER).setScale(2).setXY(366, 231)
+px.Rect(448, 1, GRID).setXY(240, 267)
+let prompt = px.Text('Z TO DIVE', MINT).setScale(2).setXY(240, 294)
+prompt.blink(1.2, math.HUGE)
+
+let sequence = {}
+let mode = 'docked'
+let cursor = 0
+let lives = 3
+let depth = 0
+let waitTime = 0
+
+func message(top, bottom)
+    modeText.setText(top)
+    prompt.stopBlink().setText(bottom)
+end
+
+func pulse(index)
+    -- wave는 짧게 부풀렸다 원래 모양으로 돌리고, flash는 같은 방향의 연속 신호도 구분해 준다.
+    pads[index].wave({time = 0.32, scale = 1.24}).flash(PAPER, 0.28)
+end
+
+func listen()
+    mode = 'listen'
+    cursor = 0
+    waitTime = 0.65
+    for i, slot in logSlots do
+        slot.stopBlink().stopFlash().setColor(if i < len(sequence) then '#597784' else GRID)
+    end
+    message('RECEIVING', 'WATCH THE SIGNAL')
+end
+
+func launch()
+    lives = 3
+    depth = 0
+    depthText.setText('0 M')
+    for cell in cells do cell.stopBlink().stopFlash().setColor(MINT) end
+    sequence = {math.random(0, 3), math.random(0, 3)}
+    listen()
+end
+
+func finish(won)
+    mode = 'done'
+    message(if won then 'SALVAGED' else 'HULL LOST', 'Z TO DIVE AGAIN')
+    prompt.blink(1.2, math.HUGE)
+end
+
+func answer(index)
+    pulse(index)
+    if index ~= sequence[cursor] then
+        lives -= 1
+        cells[lives].setColor(GRID).flash(ALERT, 0.35, 2)
+        sub.blink(0.28, 3)
+        logSlots[cursor].stopBlink().setColor(ALERT)
+        if lives == 0 then
+            finish(false)
+        else
+            mode = 'retry'
+            waitTime = 1.15
+            message('MISSED', 'LISTEN FOR THE REPLAY')
+        end
+        return
+    end
+    logSlots[cursor].stopBlink().setColor(COLORS[index]).flash(PAPER, 0.25)
+    cursor += 1
+    if cursor < len(sequence) then
+        logSlots[cursor].blink(0.65, math.HUGE)
+        return
+    end
+    depth += 100
+    depthText.setText('{depth} M').wave({time = 0.4, scale = 1.16}).flash(MINT, 0.3)
+    if len(sequence) == MAX_SIGNALS then
+        finish(true)
+    else
+        mode = 'descend'
+        waitTime = 1.1
+        message('DIVING', 'SIGNAL LOCKED')
+    end
+end
+
+func update(dt)
+    if mode == 'docked' or mode == 'done' then
+        if px.pressed('a') then launch() end
+    elseif mode == 'reply' then
+        for i, key in KEYS do
+            if px.pressed(key) then
+                answer(i)
+                break
+            end
+        end
+    else
+        waitTime -= dt
+        if waitTime > 0 then return end
+        if mode == 'listen' then
+            if cursor < len(sequence) then
+                pulse(sequence[cursor])
+                cursor += 1
+                waitTime = 0.9 - len(sequence) * 0.04
+            else
+                mode = 'reply'
+                cursor = 0
+                logSlots[0].blink(0.65, math.HUGE)
+                message('TRANSMIT', 'REPEAT WITH ARROW KEYS')
+            end
+        else
+            -- 실패하면 같은 순서, 잠항에 성공하면 끝에 신호 하나를 더한다.
+            if mode == 'descend' then sequence:push(math.random(0, 3)) end
+            listen()
+        end
+    end
+end
+
+px.run(update)

@@ -1,0 +1,762 @@
+-- 46-photon-foundry: Box2D 물리 엔진 × 1·2단계 조명(Group 격리 multiply 라이트맵 + add 방사형 광원 + DotMap setTintGradient)
+-- 조작:
+--   * 챔버 클릭: 클릭 위치에 발광 광자 구체 3개 발사 + 충격파 섬광
+--   * 1 / 2 / 3 또는 하단 버튼: 보기 모드 (1 최종합성 / 2 라이트맵 단독 검사 / 3 조명 끔)
+--   * ←·→: 중력 좌우 기울기  |  G: 무중력 모드 전환  |  Z: 회전 물레방아 역회전
+--   * Space: 방사형 충격파(모든 동적 물체 발사 + 가산 광원 파동)  |  X: 광자 +6 투하  |  R: 초기화  |  ` : Box2D 물리 테두리
+
+import pixel as px
+import config (WIDTH, HEIGHT)
+import os
+
+const SCENE_H = 344
+const CX = WIDTH / 2
+const CY = SCENE_H / 2
+const MAX_ORBS = 32
+
+func withAlpha(col, a)
+    return px.tint(col, px.rgba(255, 255, 255, math.clamp(math.round(a), 0, 255)))
+end
+
+func gtext(s, col, sz)
+    return px.Text(s, col or 0xffffffff).setFont('galmuri', sz or 12)
+end
+
+func makeArt(lines, pal, scale)
+    let rows = {}
+    for line in lines do
+        let row = {}
+        for i = 0, len(line) - 1 do
+            row:push(pal:get(line:slice(i, i + 1)))
+        end
+        rows:push(row)
+    end
+    return px.DotMap(rows).setScale(scale)
+end
+
+-- 4종 광자 에너지 팔레트 ----------------------------------------------------------------------
+let ORB_PALS = {
+    {name = 'SOLAR',   core = 0xfff8dcff, mid = 0xffaa2bff, outer = 0xe83b10ff},
+    {name = 'PLASMA',  core = 0xe8fcffff, mid = 0x22e8ffff, outer = 0x2563ebff},
+    {name = 'EMERALD', core = 0xe8fff4ff, mid = 0x22ff99ff, outer = 0x059669ff},
+    {name = 'NOVA',    core = 0xffe8f6ff, mid = 0xff3da8ff, outer = 0x9333eaff},
+}
+
+func lightStops(p, power)
+    let k = math.clamp(power, 0, 1.5)
+    return {
+        {0.00, withAlpha(p.core,  245 * k)},
+        {0.22, withAlpha(p.mid,   185 * k)},
+        {0.52, withAlpha(p.mid,    78 * k)},
+        {0.80, withAlpha(p.outer,  24 * k)},
+        {1.00, withAlpha(p.outer,   0)},
+    }
+end
+
+-- 전역 상태 -----------------------------------------------------------------------------------
+let viewMode = 0            -- 0: 최종합성, 1: 라이트맵 단독, 2: 조명 끔
+let zeroG = false
+let spinDir = 1
+let gravX = 0
+let energyScore = 0
+let hitCount = 0
+let spawnSeq = 0
+let elapsed = 0
+let mouseX = CX
+let mouseY = 120
+let mouseSeen = false
+
+let setViewMode = nil
+let syncDock = nil
+let spawnOrb = nil
+let fireShockwave = nil
+let emitSparks = nil
+let emitRing = nil
+let resetChamber = nil
+
+px.setGravity(0, 440)
+
+-- =============================================================================================
+-- 1. Box2D 물리 아레나 그룹 (모든 물리 강체·센서가 동일 부모 그룹의 물리 세계를 공유!)
+-- =============================================================================================
+let arena = px.Group().setXY(0, 0)
+
+-- 1-1. 어두운 리벳 강철 제련소 배경판 (DotMap 160x86 @ scale 4 = 640x344)
+func buildBackplate()
+    let fw = 160
+    let fh = 86
+    let rows = {}
+    for y = 0, fh - 1 do
+        let row = {}
+        for x = 0, fw - 1 do
+            let px0 = x % 16
+            let py0 = y % 16
+            let col = 0x2a3348ff
+            if px0 == 0 or py0 == 0 then
+                col = 0x1b2233ff                           -- 철판 이음새
+            elseif (px0 == 2 or px0 == 14) and (py0 == 2 or py0 == 14) then
+                col = 0x485675ff                           -- 리벳 볼트
+            elseif (x == 80 or y == 43) and ((x + y) % 2 == 0) then
+                col = 0x384664ff                           -- 중앙 정렬 가이드선
+            elseif ((x // 16 + y // 16) % 2 == 0) then
+                col = 0x2f3a52ff
+            end
+            -- 상단·하단 환기 격자 무늬
+            if (y >= 74 and y <= 81) and (x % 4 == 0) then
+                col = 0x181f2eff
+            end
+            row:push(col)
+        end
+        rows:push(row)
+    end
+    let dm = px.DotMap(rows).setScale(4).setAnchor(0, 0)
+    arena.add(dm)
+    dm.setXY(0, 0)
+end
+buildBackplate()
+
+-- =============================================================================================
+-- 2. Stage 2 격리 2D 라이트맵 (Group.setBlend('multiply')) + 포스트 블룸 레이어
+-- =============================================================================================
+let lightmap = px.Group().setXY(0, 0).setBlend('multiply')
+let lmAmbient = px.Rect(WIDTH, SCENE_H, 0x1a2238ff).setAnchor(0, 0)
+lightmap.add(lmAmbient)
+lmAmbient.setXY(0, 0)
+
+-- 천장 회전 서치라이트 원뿔 (add)
+let overheadSpot = px.Shape({{0, -110}, {95, 110}, {-95, 110}}).setAnchor(0.5, 0).setBlend('add')
+lightmap.add(overheadSpot)
+overheadSpot.setXY(CX, 16)
+
+-- 마우스 보조 탐색 광원 (add)
+let lmCursor = px.Circle(105).setBlend('add')
+lightmap.add(lmCursor)
+lmCursor.setXY(CX, 120)
+
+-- 포스트 라이트맵 가산 블룸 & 충돌 스파크 레이어
+let bloomGroup = px.Group().setXY(0, 0)
+
+-- 충돌 충격파 링 + 방향성 스파크 헬퍼 (add 블렌드!)
+emitRing = func(x, y, col, r0, scaleEnd, secs)
+    let ring = px.Circle(r0, nil).setLineColor(withAlpha(col, 230)).setLineWidth(2).setBlend('add')
+    bloomGroup.add(ring)
+    ring.setXY(x, y).setScale(0.35)
+    ring.shift({{time = secs, scale = scaleEnd, alpha = 0}}).removeAfter(secs + 0.02)
+end
+
+emitSparks = func(x, y, nx, ny, p, count)
+    let baseAng = math.atan(ny, nx)
+    for _ = 0, count - 1 do
+        let ang = baseAng + math.random(-75, 75)
+        let spd = 85 + math.random(0, 120)
+        let sp = px.Rect(10, 2).setBlend('add')
+            .setGradient({{0, withAlpha(p.outer, 0)}, {0.6, withAlpha(p.mid, 210)}, {1, p.core}}, 0)
+        bloomGroup.add(sp)
+        sp.setXY(x, y).setRot(ang).setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd)
+        sp.shift({{time = 0.28, scaleX = 0.2, alpha = 0}}).removeAfter(0.30)
+    end
+end
+
+-- =============================================================================================
+-- 3. 정적 벽·깔때기·범퍼·핀·회전 물레방아·트램펄린·수정 상자·하단 게이트 (모두 arena 안 Box2D!)
+-- =============================================================================================
+func addWall(x, y, w, h, rot)
+    let r = px.Rect(w, h).setGradient(0x526282ff, 0x222b40ff, 90)
+        .setLineColor(0x7c90b8aa).setLineWidth(1)
+    arena.add(r)
+    r.setXY(x, y).setRot(rot or 0)
+    r.setBody('static', {friction = 0.2, bounce = 0.55})
+    return r
+end
+
+-- 외벽 4면 + 좌우 경사 깔때기 레일
+addWall(CX, 6, WIDTH, 12, 0)
+addWall(CX, SCENE_H - 4, WIDTH, 8, 0)
+addWall(6, CY, 12, SCENE_H, 0)
+addWall(WIDTH - 6, CY, 12, SCENE_H, 0)
+addWall(66, 178, 124, 10, 30)
+addWall(WIDTH - 66, 178, 124, 10, -30)
+addWall(72, 294, 120, 10, 24)
+addWall(WIDTH - 72, 294, 120, 10, -24)
+
+-- 3개의 대형 네온 핀볼 범퍼 (고반발 bounce=1.18 + onHit 광원 서지 & 충격파!)
+let bumpers = {}
+let bumperSpecs = {
+    {x = 224, y = 114, pi = 1},
+    {x = 416, y = 114, pi = 3},
+    {x = 320, y = 172, pi = 0},
+}
+for i = 0, len(bumperSpecs) - 1 do
+    let bs = bumperSpecs[i]
+    let pal = ORB_PALS[bs.pi]
+    let bObj = px.Circle(18)
+        .setRadialGradient({{0, pal.core}, {0.48, pal.mid}, {1, pal.outer}}, -4, -4, 21)
+        .setLineColor(0xffffffff).setLineWidth(2)
+    arena.add(bObj)
+    bObj.setXY(bs.x, bs.y)
+
+    let lm = px.Circle(110).setBlend('add')
+    lightmap.add(lm)
+    lm.setXY(bs.x, bs.y)
+
+    let halo = px.Circle(30).setBlend('add')
+    bloomGroup.add(halo)
+    halo.setXY(bs.x, bs.y)
+
+    let bRec = {obj = bObj, lm = lm, halo = halo, pal = pal, x = bs.x, y = bs.y, glow = 0.65}
+    bumpers:push(bRec)
+
+    bObj.setBody('static', {bounce = 1.16, friction = 0.08, onHit = func(me, other, nx, ny)
+        if other.getBody() ~= 'dynamic' then return end
+        hitCount += 1
+        energyScore += 15
+        bRec.glow = 1.55
+        me.flash(0xffffffff, 0.09)
+        emitRing(bs.x, bs.y, pal.mid, 24, 2.3, 0.30)
+        emitSparks(bs.x - nx * 18, bs.y - ny * 18, -nx, -ny, pal, 6)
+    end})
+end
+
+-- 10개의 파친코 핀 (충돌 시 짧은 빛 펄스 + 스파크!)
+let pegs = {}
+let pegCoords = {
+    {x = 156, y = 84},  {x = 284, y = 74},  {x = 356, y = 74},  {x = 484, y = 84},
+    {x = 148, y = 148}, {x = 492, y = 148},
+    {x = 250, y = 212}, {x = 390, y = 212},
+    {x = 228, y = 296}, {x = 412, y = 296},
+}
+for pc in pegCoords do
+    let pg = px.Circle(5)
+        .setRadialGradient({{0, 0xe2e8f0ff}, {0.55, 0x64748bff}, {1, 0x1e293bff}}, -1, -1, 6)
+        .setLineColor(0x94a3b8aa).setLineWidth(1)
+    arena.add(pg)
+    pg.setXY(pc.x, pc.y)
+    let lm = px.Circle(44).setBlend('add')
+    lightmap.add(lm)
+    lm.setXY(pc.x, pc.y).hide()
+    let pRec = {obj = pg, lm = lm, glow = 0.0, pal = ORB_PALS[1]}
+    pegs:push(pRec)
+    pg.setBody('static', {bounce = 0.78, friction = 0.12, onHit = func(me, other, nx, ny)
+        if other.getBody() ~= 'dynamic' then return end
+        hitCount += 1
+        energyScore += 5
+        pRec.glow = 1.15
+        pRec.lm.show()
+        me.flash(0xffffffff, 0.08)
+        emitSparks(pc.x - nx * 6, pc.y - ny * 6, -nx, -ny, ORB_PALS[1], 3)
+    end})
+end
+
+-- 2개의 역회전 Kinematic 십자 물레방아 (구체를 위로 퍼올려 영구 순환!)
+let wheels = {}
+let wheelCenters = {{x = 172, y = 244, s = 1}, {x = 468, y = 244, s = -1}}
+for wc in wheelCenters do
+    let b1 = px.Rect(86, 8).setGradient({{0, 0x38bdf8ff}, {0.5, 0x64748bff}, {1, 0x38bdf8ff}}, 0)
+        .setLineColor(0xe0f2feaa).setLineWidth(1)
+    let b2 = px.Rect(86, 8).setGradient({{0, 0xff70c8ff}, {0.5, 0x64748bff}, {1, 0xff70c8ff}}, 0)
+        .setLineColor(0xffe4f6aa).setLineWidth(1)
+    arena.add(b1, b2)
+    b1.setXY(wc.x, wc.y).setRot(0).setBody('kinematic', {friction = 0.55, bounce = 0.45})
+    b2.setXY(wc.x, wc.y).setRot(90).setBody('kinematic', {friction = 0.55, bounce = 0.45})
+    let hub = px.Circle(6).setRadialGradient(0xffffffff, 0x38bdf8ff)
+    arena.add(hub)
+    hub.setXY(wc.x, wc.y)
+    wheels:push({b1 = b1, b2 = b2, dir = wc.s})
+end
+
+func applyWheelSpin()
+    for wh in wheels do
+        let spd = 92 * wh.dir * spinDir
+        wh.b1.setDrot(spd)
+        wh.b2.setDrot(spd)
+    end
+end
+applyWheelSpin()
+
+-- 중앙 하단 왕복 Kinematic 에너지 트램펄린
+let bridge = px.Rect(88, 10)
+    .setGradient({{0, 0x22ff99ff}, {0.5, 0xe8fff4ff}, {1, 0x22ff99ff}}, 0)
+    .setLineColor(0xffffffff).setLineWidth(1)
+arena.add(bridge)
+bridge.setXY(CX, 262)
+bridge.setBody('kinematic', {bounce = 1.08, friction = 0.25})
+let bridgeLm = px.Circle(78).setBlend('add')
+lightmap.add(bridgeLm)
+bridgeLm.setXY(CX, 262)
+
+-- 5개의 동적 회전 픽셀 아트 크리스탈 상자 (DotMap + Box2D dynamic rotate=true + 실시간 setTintGradient!)
+let CRATE_ART = {
+    'GGGGGGGG',
+    'GMMMMMMG',
+    'GMCCCCMG',
+    'GMCLWCMG',
+    'GMCCWCMG',
+    'GMCCCCMG',
+    'GMMMMMMG',
+    'GGGGGGGG',
+}
+let CRATE_PAL = {
+    G = 0x94a3b8ff, M = 0x475569ff, C = 0x38bdf8ff, L = 0xbae6fdff, W = 0xffffffff,
+}
+let crates = {}
+func spawnCrates()
+    for cr in crates do cr.remove() end
+    crates = {}
+    let cPos = {{x = 274, y = 138}, {x = 366, y = 138}, {x = 186, y = 190}, {x = 454, y = 190}, {x = 320, y = 224}}
+    for cp in cPos do
+        let dm = makeArt(CRATE_ART, CRATE_PAL, 2)
+        arena.add(dm)
+        dm.setXY(cp.x, cp.y).setBody('dynamic', {rotate = true, bounce = 0.52, friction = 0.28})
+        crates:push(dm)
+    end
+end
+spawnCrates()
+
+-- 하단 3개 에너지 회수 센서 게이트 (구체 통과 시 수직 광선 기둥 + 상단 대포에서 자동 재발사!)
+let gates = {}
+let gateSpecs = {
+    {x = 196, w = 86, pi = 0},
+    {x = 320, w = 96, pi = 2},
+    {x = 444, w = 86, pi = 3},
+}
+let orbs = {}
+let orbByRef = {}           -- 빠른 판별 없이 orbs 목록 순회로 처리
+
+for i = 0, len(gateSpecs) - 1 do
+    let gs = gateSpecs[i]
+    let pal = ORB_PALS[gs.pi]
+    let strip = px.Rect(gs.w, 8)
+        .setGradient({{0, withAlpha(pal.outer, 160)}, {0.5, pal.core}, {1, withAlpha(pal.outer, 160)}}, 0)
+    arena.add(strip)
+    strip.setXY(gs.x, SCENE_H - 12)
+
+    let lm = px.Circle(84).setBlend('add')
+    lightmap.add(lm)
+    lm.setXY(gs.x, SCENE_H - 18)
+
+    let flare = px.Rect(gs.w - 10, 96).setAnchor(0.5, 1).setBlend('add')
+    bloomGroup.add(flare)
+    flare.setXY(gs.x, SCENE_H - 10)
+
+    let gRec = {x = gs.x, pal = pal, lm = lm, flare = flare, glow = 0.55}
+    gates:push(gRec)
+
+    strip.setBody('static', {sensor = true, onHit = func(me, other, nx, ny)
+        if other.getBody() ~= 'dynamic' or other.getTag() ~= 'orb' then return end
+        for ob in orbs do
+            if ob.alive and ob.body == other then
+                ob.recycle = true
+                gRec.glow = 1.65
+                energyScore += 50
+                emitSparks(ob.body.getX(), SCENE_H - 14, 0, -1, pal, 8)
+                break
+            end
+        end
+    end})
+end
+
+-- =============================================================================================
+-- 4. 발광 물리 광자 구체 스폰 & 관리 (Box2D dynamic Circle + lightmap add 광원 + bloom 코어)
+-- =============================================================================================
+spawnOrb = func(x, y, vx, vy, pi)
+    if len(orbs) >= MAX_ORBS then
+        -- 가장 오래된 광자 하나를 재활용
+        let old = orbs[0]
+        old.body.remove()
+        old.lm.remove()
+        old.halo.remove()
+        let next = {}
+        for i = 1, len(orbs) - 1 do next:push(orbs[i]) end
+        orbs = next
+    end
+    let idx = if pi ~= nil then pi else (spawnSeq % len(ORB_PALS))
+    spawnSeq += 1
+    let pal = ORB_PALS[idx]
+    let rad = 7 + (spawnSeq % 3)
+
+    let body = px.Circle(rad)
+        .setRadialGradient({{0, 0xffffffff}, {0.38, pal.core}, {0.72, pal.mid}, {1, pal.outer}}, -2, -2, rad + 3)
+    arena.add(body)
+    body.setXY(x, y).setTag('orb')
+    body.setBody('dynamic', {rotate = true, bounce = 0.80, friction = 0.10, damping = 0.08})
+    body.setDx(vx).setDy(vy)
+
+    let lm = px.Circle(76 + rad * 2).setBlend('add')
+    lightmap.add(lm)
+    lm.setXY(x, y)
+
+    let halo = px.Circle(rad + 9).setBlend('add')
+        .setRadialGradient({{0, withAlpha(pal.core, 195)}, {0.42, withAlpha(pal.mid, 95)}, {1, withAlpha(pal.outer, 0)}})
+    bloomGroup.add(halo)
+    halo.setXY(x, y)
+
+    orbs:push({body = body, lm = lm, halo = halo, pal = pal, alive = true, recycle = false})
+end
+
+fireShockwave = func(sx, sy)
+    emitRing(sx, sy, 0x38f9ffff, 26, 7.5, 0.42)
+    emitRing(sx, sy, 0xffd166ff, 18, 5.2, 0.34)
+    emitSparks(sx, sy, 0, -1, ORB_PALS[0], 10)
+    emitSparks(sx, sy, 0, 1, ORB_PALS[1], 10)
+    -- 모든 동적 광자와 상자에 방사형 물리 충격량 적용!
+    for ob in orbs do
+        if ob.alive then
+            let dx = ob.body.getX() - sx
+            let dy = ob.body.getY() - sy
+            let d = math.max(12, math.sqrt(dx * dx + dy * dy))
+            if d < 260 then
+                let imp = (1.0 - d / 260.0) * 520 + 140
+                ob.body.setDx(ob.body.getDx() + dx / d * imp)
+                ob.body.setDy(ob.body.getDy() + dy / d * imp)
+                ob.body.flash(0xffffffff, 0.09)
+            end
+        end
+    end
+    for cr in crates do
+        let dx = cr.getX() - sx
+        let dy = cr.getY() - sy
+        let d = math.max(12, math.sqrt(dx * dx + dy * dy))
+        if d < 260 then
+            let imp = (1.0 - d / 260.0) * 420 + 100
+            cr.setDx(cr.getDx() + dx / d * imp)
+            cr.setDy(cr.getDy() + dy / d * imp)
+        end
+    end
+end
+
+-- =============================================================================================
+-- 5. 상단 HUD & 하단 컨트롤 도크 (ui 층)
+-- =============================================================================================
+let titleText = gtext('광자 핀볼 제련소', 0xffffffff, 24).setAnchor(0, 0).setXY(14, 10).setLayer('ui')
+titleText.setGradient({{0, 0xfff8dcff}, {0.5, 0x38e8ffff}, {1, 0xff4da6ff}}, 0)
+px.Text('BOX2D PHYSICS + 2D ISOLATED LIGHTMAP', 0x94a3b8ff).setAnchor(0, 0).setXY(15, 38).setLayer('ui')
+
+let hudPill = px.RoundRect(236, 22).setCornerRadius(5)
+    .setGradient(0x090f22e4, 0x121d3ce4, 90)
+    .setLineColor(0x3b5288bb).setLineWidth(1)
+    .setAnchor(1, 0).setXY(WIDTH - 10, 10).setLayer('ui')
+let statText = gtext('광자 14 · E 0', 0xfde047ff, 12).setAnchor(0, 0.5).setXY(WIDTH - 238, 21).setLayer('ui')
+let fpsText = gtext('60.0 FPS', 0x4ade80ff, 12).setAnchor(1, 0.5).setXY(WIDTH - 18, 21).setLayer('ui')
+
+px.Rect(WIDTH, HEIGHT - SCENE_H).setGradient(0x090f22f2, 0x040712ff, 90)
+    .setAnchor(0, 0).setXY(0, SCENE_H).setLayer('ui')
+px.Rect(WIDTH, 2).setGradient({{0, 0xffaa2bff}, {0.33, 0x22e8ffff}, {0.66, 0x22ff99ff}, {1, 0xff3da8ff}}, 0)
+    .setAnchor(0, 0).setXY(0, SCENE_H).setLayer('ui')
+
+const R1_Y = 358
+const R2_Y = 384
+let modeNames = {'1 최종합성', '2 라이트맵', '3 조명 끔'}
+let modeBtns = {}
+
+class ModeBtn(px.RoundRect)
+    let idx = 0
+    let lbl = nil
+    func init(i, x)
+        self.idx = i
+        super.init(74, 18)
+        self.setCornerRadius(4).setLineWidth(1).setXY(x, R1_Y).setLayer('ui')
+        self.lbl = gtext(modeNames[i], 0xffffffff, 12).setXY(x, R1_Y).setLayer('ui')
+    end
+    func sync()
+        if self.idx == viewMode then
+            self.setGradient(0x38bdf8ff, 0x1d4ed8ff, 90).setLineColor(0xffffffff)
+            self.lbl.setColor(0xffffffff)
+        else
+            self.setGradient(0x1e293bff, 0x0f172aff, 90).setLineColor(0x3b4d78ff)
+            self.lbl.setColor(0xcbd5f0ff)
+        end
+    end
+    func onTap(e)
+        self.flash(0xffffffff, 0.10)
+        setViewMode(self.idx)
+    end
+end
+for i = 0, 2 do
+    modeBtns:push(ModeBtn(i, 49 + i * 78))
+end
+
+class CtrlBtn(px.RoundRect)
+    let act = ''
+    let lbl = nil
+    func init(act, text, w, x, y)
+        self.act = act
+        super.init(w, 18)
+        self.setCornerRadius(4).setLineWidth(1).setXY(x, y).setLayer('ui')
+        self.lbl = gtext(text, 0xffffffff, 12).setXY(x, y).setLayer('ui')
+    end
+    func onTap(e)
+        self.flash(0xffffffff, 0.10)
+        if self.act == 'zero' then
+            zeroG = not zeroG
+            px.setGravity(gravX, if zeroG then 0 else 440)
+            syncDock()
+        elseif self.act == 'rev' then
+            spinDir = -spinDir
+            applyWheelSpin()
+            syncDock()
+        elseif self.act == 'burst' then
+            for i = 0, 5 do
+                spawnOrb(130 + i * 76, 32, math.random(-90, 90), 40 + math.random(0, 60), nil)
+            end
+        elseif self.act == 'shock' then
+            fireShockwave(CX, CY)
+        elseif self.act == 'reset' then
+            resetChamber()
+        end
+    end
+end
+
+let zeroBtn  = CtrlBtn('zero',  '중력 ON', 64, 304, R1_Y)
+let revBtn   = CtrlBtn('rev',   '역회전(Z)', 68, 376, R1_Y)
+let burstBtn = CtrlBtn('burst', '+6 투하', 64, 448, R1_Y)
+let shockBtn = CtrlBtn('shock', '충격파!', 64, 518, R1_Y)
+let resetBtn = CtrlBtn('reset', '초기화', 56, 584, R1_Y)
+
+gtext('클릭: 광자 발사 · ←→ 중력 기울기 · Space 충격파 · G 무중력 · ` 물리선', 0x8ea2ccff, 12)
+    .setXY(CX, R2_Y).setLayer('ui')
+
+-- =============================================================================================
+-- 6. 상태 전환 및 초기화
+-- =============================================================================================
+setViewMode = func(m)
+    viewMode = m
+    if viewMode == 0 then
+        arena.show()
+        lightmap.show()
+        lightmap.setBlend('multiply')
+        bloomGroup.show()
+    elseif viewMode == 1 then
+        arena.hide()
+        lightmap.show()
+        lightmap.setBlend('normal')
+        bloomGroup.hide()
+    else
+        arena.show()
+        lightmap.hide()
+        bloomGroup.hide()
+    end
+    syncDock()
+end
+
+syncDock = func()
+    for mb in modeBtns do mb.sync() end
+    if zeroG then
+        zeroBtn.setGradient(0x7c3aedff, 0x4c1d95ff, 90).setLineColor(0xd8b4feff)
+        zeroBtn.lbl.setText('무중력')
+    else
+        zeroBtn.setGradient(0x1e293bff, 0x0f172aff, 90).setLineColor(0x475569ff)
+        zeroBtn.lbl.setText('중력 ON')
+    end
+    revBtn.setGradient(0x0f766eff, 0x115e59ff, 90).setLineColor(0x5eead4ff)
+    burstBtn.setGradient(0x854d0eff, 0x422006ff, 90).setLineColor(0xfde047ff)
+    shockBtn.setGradient(0xbe123cff, 0x701a75ff, 90).setLineColor(0xfda4afff)
+    resetBtn.setGradient(0x334155ff, 0x1e293bff, 90).setLineColor(0x64748bff)
+end
+
+resetChamber = func()
+    for ob in orbs do
+        ob.body.remove()
+        ob.lm.remove()
+        ob.halo.remove()
+    end
+    orbs = {}
+    energyScore = 0
+    hitCount = 0
+    zeroG = false
+    gravX = 0
+    px.setGravity(0, 440)
+    spawnCrates()
+    -- 초기 16개 발광 광자 투입
+    math.randomSeed(460)
+    for i = 0, 15 do
+        spawnOrb(110 + (i % 8) * 60, 32 + (i // 8) * 24, math.random(-90, 90), math.random(20, 80), i % 4)
+    end
+    setViewMode(0)
+end
+
+resetChamber()
+
+-- =============================================================================================
+-- 7. 메인 프레임 루프: 물리 좌표 -> 라이트맵 광원 동기화 + 상자 setTintGradient + 충격 서지 감쇠
+-- =============================================================================================
+let fpsFrames = 0
+let fpsLast = os.monotonic()
+
+px.run(func(dt)
+    elapsed += dt
+
+    -- 1) 실시간 FPS
+    fpsFrames += 1
+    let now = os.monotonic()
+    let span = now - fpsLast
+    if span >= 0.25 then
+        let fps = fpsFrames / span
+        fpsText.setText('%.1f FPS':format(fps))
+        if fps >= 55 then fpsText.setGradient(0x4ade80ff, 0x38bdf8ff, 0)
+        elseif fps >= 35 then fpsText.setGradient(0xfde047ff, 0xfb923cff, 0)
+        else fpsText.setGradient(0xfb7185ff, 0xf97316ff, 0)
+        end
+        fpsFrames = 0
+        fpsLast = now
+    end
+
+    -- 2) 키보드 / 마우스 입력
+    if px.keyPressed('1') then setViewMode(0)
+    elseif px.keyPressed('2') then setViewMode(1)
+    elseif px.keyPressed('3') then setViewMode(2)
+    end
+    if px.keyPressed('g') then
+        zeroG = not zeroG
+        px.setGravity(gravX, if zeroG then 0 else 440)
+        syncDock()
+    end
+    if px.keyPressed('z') then
+        spinDir = -spinDir
+        applyWheelSpin()
+    end
+    if px.keyPressed('x') then
+        for i = 0, 5 do
+            spawnOrb(130 + i * 76, 32, math.random(-90, 90), 40 + math.random(0, 60), nil)
+        end
+    end
+    if px.keyPressed('space') then fireShockwave(mouseX, mouseY) end
+    if px.keyPressed('r') then resetChamber() end
+
+    let gxTarget = 0
+    if px.keyDown('left') then gxTarget = -320
+    elseif px.keyDown('right') then gxTarget = 320
+    end
+    if gxTarget ~= gravX then
+        gravX = gxTarget
+        px.setGravity(gravX, if zeroG then 0 else 440)
+    end
+
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if mx >= 0 and my >= 0 and my < SCENE_H then
+        mouseSeen = true
+        mouseX = mx
+        mouseY = my
+        if px.mousePressed('left') and mx > 18 and mx < WIDTH - 18 and my > 18 and my < SCENE_H - 18 then
+            for k = -1, 1 do
+                spawnOrb(mx + k * 8, my, k * 85 + math.random(-25, 25), -110 - math.random(0, 60), nil)
+            end
+            emitRing(mx, my, 0xffffffff, 16, 3.0, 0.28)
+        end
+    elseif not mouseSeen then
+        mouseX = CX + math.cos(elapsed * 44) * 185
+        mouseY = 128 + math.sin(elapsed * 66) * 68
+    end
+
+    -- 3) 중앙 Kinematic 트램펄린 왕복 이동 + 광원 동기화
+    let bx = CX + math.sin(elapsed * 85) * 62
+    bridge.setDx((bx - bridge.getX()) * 12).setDy(0)
+    bridgeLm.setXY(bridge.getX(), bridge.getY())
+        .setRadialGradient(lightStops(ORB_PALS[2], 0.72 + 0.14 * math.sin(elapsed * 160)))
+
+    -- 4) 천장 서치라이트 & 커서 광원 갱신
+    let spotAng = math.sin(elapsed * 42) * 44
+    overheadSpot.setRot(spotAng).setRadialGradient({
+        {0.00, 0xdbeafe98},
+        {0.42, 0x38bdf844},
+        {1.00, 0x1d4ed800},
+    }, 0, -110, 225)
+    lmCursor.setXY(mouseX, mouseY).setRadialGradient({
+        {0.00, 0xffffffc0},
+        {0.35, 0x93c5fd68},
+        {1.00, 0x3b82f600},
+    })
+
+    -- 5) 하단 게이트로 떨어진 광자 재활용 (상단 대포에서 자동 재발사!)
+    let recycled = 0
+    let keep = {}
+    for ob in orbs do
+        if ob.recycle then
+            ob.body.remove()
+            ob.lm.remove()
+            ob.halo.remove()
+            recycled += 1
+        else
+            keep:push(ob)
+        end
+    end
+    orbs = keep
+    for _ = 0, recycled - 1 do
+        let side = if (spawnSeq % 2 == 0) then 1 else -1
+        spawnOrb(CX + side * (160 + math.random(-35, 35)), 34, -side * (70 + math.random(0, 70)), 30, nil)
+    end
+
+    -- 6) 모든 발광 물리 광자의 라이트맵 & 블룸 좌표 동기화 (속도가 빠를수록 더 밝게 빛남!)
+    for ob in orbs do
+        let ox = ob.body.getX()
+        let oy = ob.body.getY()
+        let vx = ob.body.getDx()
+        let vy = ob.body.getDy()
+        let spd = math.sqrt(vx * vx + vy * vy)
+        let boost = 0.85 + math.min(0.55, spd / 420.0)
+        ob.lm.setXY(ox, oy).setRadialGradient(lightStops(ob.pal, boost))
+        ob.halo.setXY(ox, oy).setScale(0.9 + math.min(0.38, spd / 520.0))
+    end
+
+    -- 7) 범퍼·핀·하단 게이트 충돌 광원 서지 감쇠
+    for bm in bumpers do
+        bm.glow = math.max(0.62, bm.glow - dt * 2.6)
+        bm.lm.setRadialGradient(lightStops(bm.pal, bm.glow))
+        bm.halo.setRadialGradient({
+            {0,    withAlpha(bm.pal.core, 130 * bm.glow)},
+            {0.50, withAlpha(bm.pal.mid,   55 * bm.glow)},
+            {1,    withAlpha(bm.pal.outer,  0)},
+        }).setScale(0.9 + bm.glow * 0.25)
+    end
+    for pg in pegs do
+        if pg.glow > 0 then
+            pg.glow = math.max(0, pg.glow - dt * 4.5)
+            if pg.glow <= 0 then
+                pg.lm.hide()
+            else
+                pg.lm.setRadialGradient(lightStops(pg.pal, pg.glow))
+            end
+        end
+    end
+    for gt in gates do
+        gt.glow = math.max(0.50, gt.glow - dt * 2.2)
+        gt.lm.setRadialGradient(lightStops(gt.pal, gt.glow))
+        let fa = math.round(math.clamp((gt.glow - 0.35) * 165, 25, 220))
+        gt.flare.setGradient({
+            {0,    withAlpha(gt.pal.outer, 0)},
+            {0.58, withAlpha(gt.pal.mid,   math.round(fa * 0.52))},
+            {1,    withAlpha(gt.pal.core,  fa)},
+        }, 90)
+    end
+
+    -- 8) 회전하는 Box2D DotMap 크리스탈 상자에 가장 가까운 광원 기반 실시간 setTintGradient 적용!
+    for cr in crates do
+        let cx0 = cr.getX()
+        let cy0 = cr.getY()
+        let bestX = mouseX
+        let bestY = mouseY
+        let bestD2 = (cx0 - mouseX) * (cx0 - mouseX) + (cy0 - mouseY) * (cy0 - mouseY)
+        let bestCol = 0xbae6fdff
+        for ob in orbs do
+            let dx = cx0 - ob.body.getX()
+            let dy = cy0 - ob.body.getY()
+            let d2 = dx * dx + dy * dy
+            if d2 < bestD2 then
+                bestD2 = d2
+                bestX = ob.body.getX()
+                bestY = ob.body.getY()
+                bestCol = ob.pal.core
+            end
+        end
+        let prox = 1.0 / (1.0 + bestD2 / (120 * 120))
+        -- 회전된 DotMap 로컬 좌표에 맞춰 Box2D 회전각(cr.getRot())을 빼 주면 회전해도 빛 방향이 월드 고정!
+        let worldAng = math.atan(cy0 - bestY, cx0 - bestX)
+        let localAng = (worldAng - cr.getRot() + 720) % 360
+        let lit = px.mix(0xdbeafeff, bestCol, 0.35 + 0.65 * prox)
+        let shd = px.mix(0x3b4868ff, 0x647498ff, prox * 0.4)
+        cr.setTintGradient(lit, shd, localAng)
+    end
+
+    -- 9) HUD 갱신
+    statText.setText('광자 {len(orbs)} · E {energyScore}')
+end)

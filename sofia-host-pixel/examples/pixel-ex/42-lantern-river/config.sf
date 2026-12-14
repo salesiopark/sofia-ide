@@ -1,0 +1,6 @@
+-- 42-lantern-river: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '42 등불 강: 색조와 그라데이션'
+const BACKGROUND = '#05071a'

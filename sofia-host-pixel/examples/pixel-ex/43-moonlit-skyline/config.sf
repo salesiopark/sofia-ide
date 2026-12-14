@@ -1,0 +1,6 @@
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 400
+const FPS = 60
+const TITLE = '43 달빛 빌딩숲'
+const BACKGROUND = '#050814'

@@ -1,0 +1,368 @@
+-- data/upgrades.sf: 7종 무기 · 7종 패시브 · 7종 진화 · 2지선다 드래프트 생성기
+
+const MAX_WEAPONS = 4
+const MAX_WEP_LV = 3
+const MAX_PAS_LV = 3
+
+let WEAPON_DEFS = {
+    {
+        id = 'rocket', name = '어깨 로켓', evoName = '쌍발 로켓',
+        pair = 'impact', tag = '폭발', col = '#ffb447',
+        desc = '어깨에서 로켓을 발사해 착탄 지점 주변의 구조물을 파괴합니다.',
+        lvDesc = '로켓 피해·탄속·충격력 강화 및 재장전 단축',
+        evoDesc = '★진화: 로켓 2발을 동시에 발사하고 폭발 범위 확대',
+    },
+    {
+        id = 'railgun', name = '관통 레일건', evoName = '오비탈 랜스',
+        pair = 'scanner', tag = '관통', col = '#7ef9ff',
+        desc = '초고속 관통 빔으로 유리·벽돌·철골을 일직선 관통(철골 2배).',
+        lvDesc = '관통 피해·두께 증가 및 재충전 단축',
+        evoDesc = '★진화: 건물 전체를 횡단하는 극태 오비탈 빔',
+    },
+    {
+        id = 'orbit', name = '궤도 철구', evoName = '톱날 궤도 폭풍',
+        pair = 'armor', tag = '근접', col = '#ffd166',
+        desc = '메카고릴라 주위를 회전하는 철구! 근접 파쇄 및 적탄 차단.',
+        lvDesc = '공전 철구 수·회전 속도·파쇄력 증가',
+        evoDesc = '★진화: 초고속 톱날 궤도, 철구 수와 파쇄력 증가',
+    },
+    {
+        id = 'quake', name = '지진 드라이버', evoName = '단층 붕괴기',
+        pair = 'pancake', tag = '붕괴', col = '#f4a261',
+        desc = '지반을 타고 퍼지는 지진파로 1층 기초 기둥을 뒤흔듭니다.',
+        lvDesc = '지진파 사거리·상향 충격량 대폭 강화',
+        evoDesc = '★진화: 건물 하층 전체를 들어 올렸다가 압괴 낙하',
+    },
+    {
+        id = 'drone', name = '레이저 드론', evoName = '레이저 편대',
+        pair = 'multishot', tag = '지원', col = '#72efdd',
+        desc = '건물 상공을 선회하며 발전기와 기둥에 정밀 레이저 사격.',
+        lvDesc = '지원 드론 수·레이저 위력·연사 속도 강화',
+        evoDesc = '★진화: 3기 편대가 고출력 관통 펄스 레이저 연사',
+    },
+    {
+        id = 'saw', name = '도탄 톱날', evoName = '초고속 커터',
+        pair = 'overclock', tag = '속도', col = '#ff6b9d',
+        desc = '건물에 닿으면 잠시 뒤 폭발해 주변 블록을 밀어냅니다.',
+        lvDesc = '도탄 속도·폭발 피해 증가 및 발사 간격 단축',
+        evoDesc = '★진화: 최대 9회 도탄하며 더 넓은 충격파 발생',
+    },
+    {
+        id = 'gravity', name = '중력 붕괴탄', evoName = '특이점 압착기',
+        pair = 'magnet', tag = '중력', col = '#b388ff',
+        desc = '명중 지점에 미니 블랙홀을 열어 주변 기둥을 안쪽으로 끌어당깁니다.',
+        lvDesc = '블랙홀 흡입력·반경 및 구조 압착 피해 강화',
+        evoDesc = '★진화: 초강력 특이점으로 건물 중심부를 통째로 압착 붕괴',
+    },
+}
+
+let PASSIVE_DEFS = {
+    {
+        id = 'impact', name = '충격 증폭', pair = 'rocket', tag = '충격', col = '#ffb447',
+        desc = '펀치·로켓 밀침력 +30%, 모든 피해 +18% (로켓 진화 연계)',
+    },
+    {
+        id = 'scanner', name = '약점 스캐너', pair = 'railgun', tag = '관통', col = '#7ef9ff',
+        desc = '하중 기둥·발전기 피해 +38% (레일건 진화 연계)',
+    },
+    {
+        id = 'armor', name = '중력 장갑', pair = 'orbit', tag = '생존', col = '#ffd166',
+        desc = '최대 HP +25·실드 +15·즉시 회복 +30 (궤도 철구 진화 연계)',
+    },
+    {
+        id = 'pancake', name = '압괴 가속', pair = 'quake', tag = '붕괴', col = '#f4a261',
+        desc = '건물 낙하·압괴 연쇄 피해 +45% (지진 드라이버 진화 연계)',
+    },
+    {
+        id = 'multishot', name = '자동 장전', pair = 'drone', tag = '지원', col = '#72efdd',
+        desc = '모든 무기 발사체·드론 수 +1 (레이저 드론 진화 연계)',
+    },
+    {
+        id = 'overclock', name = '가속 연사', pair = 'saw', tag = '속도', col = '#ff6b9d',
+        desc = '모든 무기 쿨타임 -13%, 이동 속도 +10% (도탄 톱날 진화 연계)',
+    },
+    {
+        id = 'magnet', name = '고철 자석', pair = 'gravity', tag = '유틸', col = '#b388ff',
+        desc = '고철 흡수 범위 +65%, 오버드라이브 충전 2배 (중력탄 연계)',
+    },
+}
+
+func findWeaponDef(id)
+    for i = 0, len(WEAPON_DEFS) - 1 do
+        if WEAPON_DEFS[i].id == id then return WEAPON_DEFS[i] end
+    end
+    return nil
+end
+
+func findPassiveDef(id)
+    for i = 0, len(PASSIVE_DEFS) - 1 do
+        if PASSIVE_DEFS[i].id == id then return PASSIVE_DEFS[i] end
+    end
+    return nil
+end
+
+-- 2지선다 카드 2장 생성: 슬롯 A(무기/진화 우선) vs 슬롯 B(시너지 패시브/대안 무기)
+func rollDraftOptions(wepLv, wepEvo, pasLv, rngNextFn)
+    let ownedWepCount = 0
+    for i = 0, len(WEAPON_DEFS) - 1 do
+        let id = WEAPON_DEFS[i].id
+        if wepLv[id] > 0 then ownedWepCount = ownedWepCount + 1 end
+    end
+
+    -- 1) 진화 가능 무기 수집 (무기 Lv3 + 연계 패시브 Lv1 이상 + 미진화)
+    let evoCands = {}
+    for i = 0, len(WEAPON_DEFS) - 1 do
+        let wd = WEAPON_DEFS[i]
+        if wepLv[wd.id] >= MAX_WEP_LV and not wepEvo[wd.id] and pasLv[wd.pair] >= 1 then
+            evoCands:push({
+                kind = 'evo', id = wd.id,
+                title = wd.evoName,
+                badge = '★ EVOLUTION [{wd.tag}]',
+                desc = wd.evoDesc,
+                col = '#ffe066',
+                sub = '{wd.name} Lv.MAX → 초월 진화',
+            })
+        end
+    end
+
+    -- 2) 무기 업그레이드 / 신규 무기 후보
+    let wepCands = {}
+    for i = 0, len(WEAPON_DEFS) - 1 do
+        let wd = WEAPON_DEFS[i]
+        let lv = wepLv[wd.id]
+        if lv > 0 and lv < MAX_WEP_LV then
+            let nlv = lv + 1
+            wepCands:push({
+                kind = 'wep', id = wd.id,
+                title = '{wd.name} Lv.{nlv}',
+                badge = '▲ WEAPON [{wd.tag}]',
+                desc = wd.lvDesc,
+                col = wd.col,
+                sub = '현재 Lv.{lv} → Lv.{nlv}',
+            })
+        elseif lv == 0 and ownedWepCount < MAX_WEAPONS then
+            let slotN = ownedWepCount + 1
+            wepCands:push({
+                kind = 'wep', id = wd.id,
+                title = wd.name,
+                badge = '★ NEW WEAPON [{wd.tag}]',
+                desc = wd.desc,
+                col = wd.col,
+                sub = '신규 무기 장착 ({slotN}/{MAX_WEAPONS})',
+            })
+        end
+    end
+
+    -- 3) 패시브 후보 (보유 무기와 시너지 연계가 있으면 가중치 2배)
+    let pasCands = {}
+    for i = 0, len(PASSIVE_DEFS) - 1 do
+        let pd = PASSIVE_DEFS[i]
+        let lv = pasLv[pd.id]
+        if lv < MAX_PAS_LV then
+            let nlv = lv + 1
+            let subTxt = if lv == 0 then '신규 패시브 모듈' else '현재 Lv.{lv} → Lv.{nlv}'
+            let item = {
+                kind = 'pas', id = pd.id,
+                title = '{pd.name} Lv.{nlv}',
+                badge = '◆ PASSIVE [{pd.tag}]',
+                desc = pd.desc,
+                col = pd.col,
+                sub = subTxt,
+            }
+            pasCands:push(item)
+            if wepLv[pd.pair] > 0 then
+                pasCands:push(item)
+            end
+        end
+    end
+
+    -- 비상 폴백
+    let fallbackA = {
+        kind = 'bonus', id = 'atk_boost',
+        title = '화력 과부하', badge = '★ OVERCLOCK',
+        desc = '모든 무기 공격력 +25% 영구 증가 + HP 30 회복',
+        col = '#ff8c42', sub = '최고 단계 보너스',
+    }
+    let fallbackB = {
+        kind = 'bonus', id = 'hull_boost',
+        title = '반응 장갑 보강', badge = '◆ SURVIVAL',
+        desc = '최대 HP +35 · 실드 +20 · HP 전체 회복',
+        col = '#7ef9ff', sub = '최고 단계 보너스',
+    }
+
+    let optA = nil
+    if len(evoCands) > 0 then
+        optA = evoCands[rngNextFn() % len(evoCands)]
+    elseif len(wepCands) > 0 then
+        optA = wepCands[rngNextFn() % len(wepCands)]
+    elseif len(pasCands) > 0 then
+        optA = pasCands[rngNextFn() % len(pasCands)]
+    else
+        optA = fallbackA
+    end
+
+    let poolB = {}
+    let preferWepB = (rngNextFn() % 100) < 30 and len(wepCands) > 1
+    let srcB = if preferWepB then wepCands elseif len(pasCands) > 0 then pasCands else wepCands
+    for i = 0, len(srcB) - 1 do
+        if srcB[i].id ~= optA.id or srcB[i].kind ~= optA.kind then
+            poolB:push(srcB[i])
+        end
+    end
+    if len(poolB) == 0 then
+        for i = 0, len(pasCands) - 1 do
+            if pasCands[i].id ~= optA.id or pasCands[i].kind ~= optA.kind then
+                poolB:push(pasCands[i])
+            end
+        end
+    end
+    let optB = if len(poolB) > 0 then poolB[rngNextFn() % len(poolB)] else fallbackB
+    return {optA, optB}
+end
+
+-- 슬롯머신용 후보 풀과 당첨 항목 생성 (무기 · 패시브 · 진화 · 보너스)
+func rollSlotMachine(wepLv, wepEvo, pasLv, rngNextFn)
+    let ownedWepCount = 0
+    for i = 0, len(WEAPON_DEFS) - 1 do
+        if wepLv[WEAPON_DEFS[i].id] > 0 then
+            ownedWepCount = ownedWepCount + 1
+        end
+    end
+
+    let pool = {}
+    let tickets = {}
+    let hasEvo = false
+
+    -- 1) 진화 가능 무기 (가장 높은 가중치)
+    for i = 0, len(WEAPON_DEFS) - 1 do
+        let wd = WEAPON_DEFS[i]
+        if wepLv[wd.id] >= MAX_WEP_LV and not wepEvo[wd.id] and pasLv[wd.pair] >= 1 then
+            let idx = len(pool)
+            let sName = if wd.id == 'orbit' then '톱날 폭풍' else wd.evoName
+            pool:push({
+                kind = 'evo', id = wd.id,
+                title = wd.evoName,
+                shortName = sName,
+                lvTag = '★ 초월진화',
+                sym = '★',
+                badge = '★ EVOLUTION [{wd.tag}]',
+                desc = wd.evoDesc,
+                col = '#ffe066',
+                sub = '{wd.name} Lv.MAX → 초월 진화',
+            })
+            hasEvo = true
+            for _ = 1, 5 do tickets:push(idx) end
+        end
+    end
+
+    -- 2) 무기 강화 / 신규 무기
+    let wepWeight = if ownedWepCount < 2 then 3 else 2
+    for i = 0, len(WEAPON_DEFS) - 1 do
+        let wd = WEAPON_DEFS[i]
+        let lv = wepLv[wd.id]
+        if lv > 0 and lv < MAX_WEP_LV then
+            let nlv = lv + 1
+            let idx = len(pool)
+            pool:push({
+                kind = 'wep', id = wd.id,
+                title = '{wd.name} Lv.{nlv}',
+                shortName = wd.name,
+                lvTag = '무기 Lv.{nlv}',
+                sym = '▲',
+                badge = '▲ WEAPON [{wd.tag}]',
+                desc = wd.lvDesc,
+                col = wd.col,
+                sub = '현재 Lv.{lv} → Lv.{nlv}',
+            })
+            for _ = 1, wepWeight do tickets:push(idx) end
+        elseif lv == 0 and ownedWepCount < MAX_WEAPONS then
+            let slotN = ownedWepCount + 1
+            let idx = len(pool)
+            pool:push({
+                kind = 'wep', id = wd.id,
+                title = wd.name,
+                shortName = wd.name,
+                lvTag = 'NEW 무기',
+                sym = '▲',
+                badge = '★ NEW WEAPON [{wd.tag}]',
+                desc = wd.desc,
+                col = wd.col,
+                sub = '신규 무기 장착 ({slotN}/{MAX_WEAPONS})',
+            })
+            for _ = 1, wepWeight do tickets:push(idx) end
+        end
+    end
+
+    -- 3) 패시브 (보유 무기 시너지 연계 시 가중치 2배)
+    for i = 0, len(PASSIVE_DEFS) - 1 do
+        let pd = PASSIVE_DEFS[i]
+        let lv = pasLv[pd.id]
+        if lv < MAX_PAS_LV then
+            let nlv = lv + 1
+            let subTxt = if lv == 0 then '신규 패시브 모듈' else '현재 Lv.{lv} → Lv.{nlv}'
+            let idx = len(pool)
+            pool:push({
+                kind = 'pas', id = pd.id,
+                title = '{pd.name} Lv.{nlv}',
+                shortName = pd.name,
+                lvTag = '패시브 L{nlv}',
+                sym = '◆',
+                badge = '◆ PASSIVE [{pd.tag}]',
+                desc = pd.desc,
+                col = pd.col,
+                sub = subTxt,
+            })
+            let w = if wepLv[pd.pair] > 0 then 2 else 1
+            for _ = 1, w do tickets:push(idx) end
+        end
+    end
+
+    -- 4) 모든 장비 최대치일 때 보너스 폴백
+    if len(pool) == 0 then
+        pool:push({
+            kind = 'bonus', id = 'atk_boost',
+            title = '화력 과부하',
+            shortName = '화력 과부하',
+            lvTag = '보너스',
+            sym = '●',
+            badge = '★ OVERCLOCK',
+            desc = '모든 무기 공격력 +25% 영구 증가 + HP 30 회복',
+            col = '#ff8c42',
+            sub = '최고 단계 보너스',
+        })
+        pool:push({
+            kind = 'bonus', id = 'hull_boost',
+            title = '반응 장갑 보강',
+            shortName = '반응 장갑',
+            lvTag = '보너스',
+            sym = '●',
+            badge = '◆ SURVIVAL',
+            desc = '최대 HP +35 · 실드 +20 · HP 전체 회복',
+            col = '#7ef9ff',
+            sub = '최고 단계 보너스',
+        })
+        tickets:push(0)
+        tickets:push(1)
+    end
+
+    let chosenIdx = tickets[rngNextFn() % len(tickets)]
+    let winner = pool[chosenIdx]
+
+    -- 릴 순서를 매 판 무작위로 섞고 당첨 항목의 새 인덱스를 기록
+    let n = len(pool)
+    for i = n - 1, 1, -1 do
+        let j = rngNextFn() % (i + 1)
+        let tmp = pool[i]
+        pool[i] = pool[j]
+        pool[j] = tmp
+    end
+    let winIdx = 0
+    for i = 0, n - 1 do
+        if pool[i] == winner then
+            winIdx = i
+            break
+        end
+    end
+
+    return {pool = pool, winIdx = winIdx, winner = winner, hasEvo = hasEvo}
+end

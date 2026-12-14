@@ -1,0 +1,212 @@
+-- 쐐기돌 아치 시험장. 모든 돌은 독립된 강체이며 이웃 돌과의 접촉으로 버틴다.
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const CX = 320
+const CY = 310
+const INNER = 141
+const OUTER = 178
+const COUNT = 13
+const KEY = 6
+const SILL = 354
+const PAPER = '#e7e4c7'
+const TEAL = '#89c2bd'
+const GOLD = '#ffca68'
+const INK = '#173744'
+let stoneColors = {'#f0d9a9', '#c7c6a4', '#f5e6c4', '#d5c395'}
+let stones = {}
+let timber = {}
+let weights = {}
+let age = 0
+let lowered = 0
+let released = false
+let hasKey = true
+let firstLoad = true
+let trolleyX = CX
+let blocked = 0
+
+func rect(x,y,w,h,color)
+    return px.Rect(math.round(w),math.round(h),color).setXY(x,y)
+end
+
+func label(x,y,s,color)
+    return px.Text(s,color).setFont('galmuri').setAnchor(0,0.5).setXY(x,y).setLayer('ui')
+end
+
+-- 같은 꼭짓점으로 그림과 몸을 만든다. setHitPolygon의 원점은 점 격자의
+-- 가운데라서, 설계도 좌표에서 경계 상자의 중심을 빼서 넘긴다.
+func cut(points,color,kind,opts)
+    let x0,y0 = points[0][0],points[0][1]
+    let x1,y1 = x0,y0
+    for p in points do
+        x0 = math.min(x0,p[0])
+        x1 = math.max(x1,p[0])
+        y0 = math.min(y0,p[1])
+        y1 = math.max(y1,p[1])
+    end
+    let x,y = (x0+x1)/2,(y0+y1)/2
+    let localPoints = {}
+    for p in points do localPoints:push({p[0]-x,p[1]-y}) end
+    let obj = px.Shape(localPoints,color).setXY(x,y)
+    obj.setHitPolygon(localPoints)
+    return obj.setBody(kind,opts)
+end
+
+func arc(r,deg)
+    return {math.round(CX+r*math.cos(deg)), math.round(CY-r*math.sin(deg))}
+end
+
+func segment(x0,y0,x1,y1,width,color)
+    let dx,dy = x1-x0,y1-y0
+    return rect((x0+x1)/2,(y0+y1)/2,math.sqrt(dx*dx+dy*dy),width,color).setRot(math.atan(dy,dx))
+end
+
+-- 강 위의 도면. 가는 원호는 돌이 움직인 뒤에도 조립 당시 위치에 남는다.
+rect(320,209,640,330,INK).setGradient('#1a3949','#20525b',90)
+for x = 0, WIDTH, 24 do rect(x,207,1,320,'#a8d5ca10') end
+for y = 62, 359, 24 do rect(320,y,640,1,'#a8d5ca10') end
+for a = 14, 164, 5 do
+    let p,q = arc(OUTER+5,a),arc(OUTER+5,a+2)
+    segment(p[0],p[1],q[0],q[1],1,'#81b8b1')
+end
+rect(CX,224,1,204,'#a8d5ca27')
+let span = 2*(arc(INNER,14)[0]-CX)
+rect(CX,309,span,1,'#7eb0ab')
+for x in {CX-span/2,CX+span/2} do segment(x-3,313,x+3,305,1,TEAL) end
+rect(CX,309,84,15,'#204852')
+px.Text('경간 {span} px',TEAL).setFont('galmuri').setXY(CX,309)
+rect(320,362,640,16,'#132e3d').setGradient('#43818b','#143543',90)
+for i = 0, 33 do rect((i*67)%WIDTH,355+i%8,4+i%15,1,'#82c4c184') end
+
+-- 양쪽 교대의 윗면도 첫 돌의 절단각에 맞춰 깎는다.
+for sign in {-1,1} do
+    let a,b = arc(INNER,14),arc(OUTER,14)
+    let pts = {{a[0],a[1]},{b[0],b[1]},{528,285},{552,SILL},{442,SILL}}
+    for p in pts do p[0] = CX + sign*(p[0]-CX) end
+    cut(pts,'#849d99','static',{friction=0.9}).setGradient('#b4b8a1','#576f72',95).setLineColor(INK)
+    for y = 301, 349, 14 do
+        let extent = 77+(y-301)*0.28
+        rect(CX+sign*(136+extent/2),y,extent,1,'#536e70')
+        rect(CX+sign*(159+14*((y-301)/14%2)),y+7,1,13,'#536e70')
+    end
+end
+rect(CX,SILL+22,WIDTH,20,nil).setBody('static',{friction=0.8})
+
+-- 하중을 떨어뜨리는 이동식 호이스트.
+rect(320,70,360,7,'#172c37').setLineColor('#799791')
+for x = 152, 490, 12 do rect(x,69,3,2,'#a5b6a4') end
+let hoist = px.Group().setXY(CX,70)
+func hoistPart(x,y,w,h,color)
+    let part = px.Rect(w,h,color)
+    hoist.add(part)
+    part.setXY(x,y)
+end
+hoistPart(0,0,30,9,'#dca65d')
+hoistPart(-9,-3,6,5,INK)
+hoistPart(9,-3,6,5,INK)
+hoistPart(0,12,2,16,'#c9ccb1')
+hoistPart(3,20,7,2,GOLD)
+hoistPart(6,18,2,4,GOLD)
+
+rect(CX,21,WIDTH,42,'#0c2634').setLayer('ui')
+rect(CX,42,WIDTH,2,'#89b9ae').setLayer('ui')
+label(16,21,'쐐기돌 아치 시험장',PAPER).setScale(2)
+let status = label(624,22,'',GOLD).setAnchor(1,0.5)
+rect(CX,395,WIDTH,50,'#0c2634').setLayer('ui')
+let gauge = label(16,382,'',TEAL)
+label(16,405,'Space 거푸집 내리기    ← → 호이스트    D 하중 투하    K 쐐기돌 빼기    R 재조립',PAPER)
+
+-- 가운데 쐐기돌은 74~106도, 나머지 양쪽 60도씩은 여섯 돌로 나눈다.
+-- 이웃 돌은 같은 이음점을 써서 빗면끼리 정확히 맞닿는다.
+func joint(i)
+    if i <= KEY then return 14+60*i/KEY end
+    return 166-60*(COUNT-i)/KEY
+end
+
+func reset()
+    for s in stones do s.obj.remove() end
+    for obj in timber do obj.remove() end
+    for obj in weights do obj.remove() end
+    stones,timber,weights = {},{},{}
+    age,lowered,trolleyX,blocked = 0,0,CX,0
+    released,hasKey,firstLoad = false,true,true
+    hoist.setX(trolleyX)
+    for i = 0, COUNT-1 do
+        let a,b = joint(i),joint(i+1)
+        let u,v = arc(INNER,a),arc(INNER,b)
+        let form = cut({u,v,arc(INNER-8,b),arc(INNER-8,a)},'#a47650','kinematic',{friction=0.6})
+        form.setLineColor('#553f37')
+        timber:push(form)
+        if i%2 == 0 then
+            let tip = arc(INNER-7,(a+b)/2)
+            timber:push(segment(tip[0],tip[1],tip[0],SILL,3,'#9d7957'))
+        end
+        let block = cut({u,arc(OUTER,a),arc(OUTER,b),v},PAPER,'dynamic',{friction=0.8,rotate=true})
+        let color = if i == KEY then GOLD else stoneColors[i%4]
+        block.setGradient(color,px.tint(color,'#93948c'),76).setLineColor('#504e46')
+        stones:push({obj=block, startY=block.getY()})
+    end
+end
+
+func releaseForm()
+    released = true
+    for obj in timber do obj.setDy(140) end
+end
+
+func dropLoad()
+    if len(weights) >= 12 then return end
+    let x,y = trolleyX,102
+    let w = cut({{x-12,y-6},{x-7,y-10},{x+7,y-10},{x+12,y-6},
+                 {x+12,y+6},{x+7,y+10},{x-7,y+10},{x-12,y+6}},
+                '#eb8068','dynamic',{friction=0.55,rotate=true})
+    for old in weights do
+        if w.hits(old) then
+            w.remove()
+            blocked = 1.5
+            return
+        end
+    end
+    w.setGradient('#ffd3a1','#c36050',70).setLineColor('#653e39')
+    weights:push(w)
+end
+
+px.setGravity(0,400)
+reset()
+func update(dt)
+    if px.keyPressed('r') then reset() end
+    age += dt
+    if px.keyDown('left') then trolleyX -= 155*dt end
+    if px.keyDown('right') then trolleyX += 155*dt end
+    trolleyX = math.clamp(trolleyX,160,480)
+    hoist.setX(trolleyX)
+    if not released and (age >= 3 or px.keyPressed('space')) then releaseForm() end
+    if released and len(timber)>0 then
+        lowered += dt
+        if lowered >= 1.6 then
+            for obj in timber do obj.remove() end
+            timber = {}
+        end
+    end
+    if px.keyPressed('d') or (firstLoad and age >= 6) then
+        firstLoad = false
+        dropLoad()
+    end
+    if hasKey and px.keyPressed('k') then
+        stones[KEY].obj.remove()
+        stones:remove(KEY)
+        hasKey = false
+    end
+    let sag = 0
+    for s in stones do
+        sag = math.max(sag,s.obj.getY()-s.startY)
+    end
+    if sag > 16 then status.setText('아치 붕괴')
+    elseif not hasKey then status.setText('쐐기돌 제거')
+    elseif not released then status.setText('거푸집 설치')
+    elseif len(timber)>0 then status.setText('거푸집 하강')
+    else status.setText('아치 자립') end
+    blocked = math.max(0,blocked-dt)
+    let hint = if blocked > 0 then '    투하구가 막혔습니다. 호이스트를 옮기세요.' else ''
+    gauge.setText('최대 침하  {math.round(sag)} px      투하한 하중  {len(weights)} / 12{hint}')
+end
+px.run(update)

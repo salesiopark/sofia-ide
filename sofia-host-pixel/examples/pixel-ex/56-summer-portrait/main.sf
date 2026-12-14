@@ -1,0 +1,609 @@
+-- 56-summer-portrait: 640x480 픽셀아트 소녀 Live2D (B방식 컷아웃 리깅 · 원본 504x542 해상도 유지)
+--   원본 일러스트(504x542)의 픽셀 해상도와 색감을 그대로 유지한 채 Sofia IDE 애니메이션 편집기용
+--   컷아웃 부품 11개(torso · head · hair_l · hair_r · ahoge · eye_l 4프레임 · eye_r 4프레임 · mouth 5프레임
+--   + 계층 뼈대 3개)로 분리해 640x480 화면에 맞춰 배치했다.
+--   eye_l.png · eye_r.png · mouth.png · ahoge.png는 모두 128x128 이하라 도트 편집기에서도 바로 수정할 수 있다.
+
+import os
+import pixel as px
+import config (WIDTH, HEIGHT)
+import ani.hana.hana
+
+const PORTRAIT_SCALE = 0.77
+const BASE_X = 296
+const BASE_Y = 468
+
+-- 결정론적 난수 (LCG)
+let rngState = 5602026
+func rngNext()
+    rngState = (rngState * 1103515245 + 12345) % 2147483648
+    return rngState
+end
+func rngRange(lo, hi)
+    return lo + (rngNext() % 10000) / 10000 * (hi - lo)
+end
+
+-- 효과음
+let sndBlip  = px.Sound(here('sounds/blip.wav')).setVolume(0.45)
+let sndChime = px.Sound(here('sounds/chime.wav')).setVolume(0.42)
+
+-- =========================================================================
+-- 1. 배경 레이어 (여름 푸른 하늘 + 수평선 + 뭉게구름 + 햇살, 2.5D 시차 연동)
+-- =========================================================================
+let bgLayer = px.Group().setXY(0, 0)
+
+-- 맑은 여름 하늘 그라데이션
+let sky = px.Rect(WIDTH + 48, HEIGHT + 24, '#59a8ec')
+sky.setGradient({
+    {0.0, '#4697e6'},
+    {0.48, '#62b2f2'},
+    {0.78, '#8bd0fa'},
+    {1.0, '#b8e4fc'},
+}, 90)
+bgLayer.add(sky)
+sky.setXY(WIDTH / 2, HEIGHT / 2)
+
+-- 좌상단 따스한 여름 햇살 글로우 & 빛줄기
+let sunGlow = px.Circle(130, '#fff7cc').setRadialGradient('#fffce055', '#88ccff00').setBlend('add')
+bgLayer.add(sunGlow)
+sunGlow.setXY(92, 74)
+
+let ray1 = px.Shape({{0, 0}, {110, 0}, {340, 420}, {190, 420}}, '#ffffff').setAlpha(0.06).setBlend('add')
+bgLayer.add(ray1)
+ray1.setXY(140, 210)
+let ray2 = px.Shape({{0, 0}, {70, 0}, {260, 420}, {150, 420}}, '#fff8dc').setAlpha(0.05).setBlend('add')
+bgLayer.add(ray2)
+ray2.setXY(280, 210)
+
+-- 원경 바다 수평선 밴드 (원본 일러스트 하단 푸른 수평선 느낌)
+let seaBand = px.Rect(WIDTH + 48, 170, '#72bcf2')
+seaBand.setGradient({
+    {0.0, '#6db6ee'},
+    {0.45, '#7ec3f5'},
+    {1.0, '#9bd4fa'},
+}, 90)
+bgLayer.add(seaBand)
+seaBand.setXY(WIDTH / 2, 396)
+
+let horizonLine = px.Rect(WIDTH + 48, 2, '#c8e9ff').setAlpha(0.55)
+bgLayer.add(horizonLine)
+horizonLine.setXY(WIDTH / 2, 312)
+
+-- 뭉게구름 생성 헬퍼 (픽셀아트풍 3단 명암 구름 클러스터)
+let clouds = {}
+func addCloudCluster(cx, cy, sc, spd)
+    let g = px.Group().setXY(cx, cy)
+    let ri = func(v) return math.floor(v * sc + 0.5) end
+    -- 구름 하단 청회색 그림자
+    let sh1 = px.Circle(ri(36), '#9ec0dc')
+    g.add(sh1)
+    sh1.setXY(-26 * sc, 14 * sc)
+    let sh2 = px.Circle(ri(42), '#9ec0dc')
+    g.add(sh2)
+    sh2.setXY(18 * sc, 16 * sc)
+    let shBase = px.Rect(ri(92), ri(24), '#9ec0dc')
+    g.add(shBase)
+    shBase.setXY(0, 22 * sc)
+    -- 중간 하늘빛 음영
+    let mid1 = px.Circle(ri(34), '#c9e2f5')
+    g.add(mid1)
+    mid1.setXY(-30 * sc, 6 * sc)
+    let mid2 = px.Circle(ri(42), '#c9e2f5')
+    g.add(mid2)
+    mid2.setXY(4 * sc, -4 * sc)
+    let mid3 = px.Circle(ri(32), '#c9e2f5')
+    g.add(mid3)
+    mid3.setXY(34 * sc, 8 * sc)
+    -- 상단 눈부신 흰빛 하이라이트
+    let hi1 = px.Circle(ri(28), '#f2f9ff')
+    g.add(hi1)
+    hi1.setXY(-28 * sc, -2 * sc)
+    let hi2 = px.Circle(ri(36), '#f7fcff')
+    g.add(hi2)
+    hi2.setXY(4 * sc, -12 * sc)
+    let hi3 = px.Circle(ri(24), '#eef8ff')
+    g.add(hi3)
+    hi3.setXY(30 * sc, 0)
+    bgLayer.add(g)
+    g.setXY(cx, cy)
+    clouds:push({obj = g, x = cx, y = cy, spd = spd})
+end
+
+-- 원경 & 좌우 뭉게구름 (원본의 좌·우 하단 뭉게구름 구도 반영)
+addCloudCluster(72,  296, 1.05, 5.5)
+addCloudCluster(156, 326, 0.85, 4.0)
+addCloudCluster(546, 304, 1.00, 5.0)
+addCloudCluster(620, 338, 0.90, 3.8)
+addCloudCluster(430, 122, 0.55, 7.5)
+addCloudCluster(118, 138, 0.48, 6.2)
+
+-- 바람에 흩날리는 여름 꽃잎 & 햇빛 먼지
+let petals = {}
+for i = 0, 15 do
+    let isPetal = (i % 3) == 0
+    let p = if isPetal then px.Rect(4, 2, '#ffd6d6') else px.Rect(2, 2, '#fffbe0').setBlend('add')
+    bgLayer.add(p)
+    let px0 = rngRange(20, 620)
+    let py0 = rngRange(44, 348)
+    p.setXY(px0, py0)
+    petals:push({obj = p, x = px0, y = py0, vx = rngRange(10, 26), vy = rngRange(-8, 10), ph = rngRange(0, 360), rotSpd = rngRange(-90, 90)})
+end
+
+-- =========================================================================
+-- 2. Live2D 인물 레이어 (import ani.hana.hana — B방식 10부품 컷아웃 리깅)
+-- =========================================================================
+let portraitLayer = px.Group().setXY(0, 0)
+
+let hero = hana.spawn(BASE_X, BASE_Y)
+portraitLayer.add(hero)
+hero.setXY(BASE_X, BASE_Y)
+hero.setScaleX(PORTRAIT_SCALE)
+hero.setScaleY(PORTRAIT_SCALE)
+
+-- 반짝임 파티클 & FK 뼈대 오버레이 레이어
+let fxLayer = px.Group().setXY(0, 0)
+let sparkles = {}
+
+func spawnSparkle(x, y, col)
+    let s = px.Shape({{0, -6}, {2, -2}, {6, 0}, {2, 2}, {0, 6}, {-2, 2}, {-6, 0}, {-2, -2}}, col).setBlend('add')
+    fxLayer.add(s)
+    s.setXY(x, y)
+    sparkles:push({obj = s, x = x, y = y, vx = rngRange(-32, 32), vy = rngRange(-50, -18), life = 0.72, maxLife = 0.72})
+end
+
+-- FK Live2D 뼈대 오버레이 (hana.part(id).getGlobalXY() 실시간 추적)
+let showBones = false
+let boneEdges = {
+    {'root', 'body_piv'},
+    {'body_piv', 'torso'},
+    {'body_piv', 'head_piv'},
+    {'head_piv', 'hair_l'},
+    {'head_piv', 'hair_r'},
+    {'head_piv', 'head'},
+    {'head_piv', 'eye_l'},
+    {'head_piv', 'eye_r'},
+    {'head_piv', 'mouth'},
+    {'head_piv', 'ahoge'},
+}
+let boneJointIds = {'root', 'body_piv', 'torso', 'head_piv', 'hair_l', 'hair_r', 'head', 'eye_l', 'eye_r', 'mouth', 'ahoge'}
+let boneLines = {}
+let boneDots = {}
+
+for i = 0, len(boneEdges) - 1 do
+    let bar = px.Rect(64, 2, '#fff07c').setAnchor(0, 0.5).setAlpha(0.92)
+    bar.hide()
+    fxLayer.add(bar)
+    boneLines:push({a = boneEdges[i][0], b = boneEdges[i][1], obj = bar})
+end
+for i = 0, len(boneJointIds) - 1 do
+    let dot = px.Circle(4, '#ff7380').setLineColor('#162440').setLineWidth(1)
+    dot.hide()
+    fxLayer.add(dot)
+    boneDots:push({id = boneJointIds[i], obj = dot})
+end
+
+func updateBonesOverlay()
+    if not showBones then
+        for i = 0, len(boneLines) - 1 do boneLines[i].obj.hide() end
+        for i = 0, len(boneDots) - 1 do boneDots[i].obj.hide() end
+        return
+    end
+    for i = 0, len(boneLines) - 1 do
+        let e = boneLines[i]
+        let p1 = hero.part(e.a).getGlobalXY()
+        let p2 = hero.part(e.b).getGlobalXY()
+        let dx = p2.x - p1.x
+        let dy = p2.y - p1.y
+        let dist = math.sqrt(dx * dx + dy * dy)
+        if dist > 0.5 then
+            e.obj.show()
+            e.obj.setXY(p1.x, p1.y).setScaleX(dist / 64).setRot(math.atan(dy, dx))
+        else
+            e.obj.hide()
+        end
+    end
+    for i = 0, len(boneDots) - 1 do
+        let d = boneDots[i]
+        let p = hero.part(d.id).getGlobalXY()
+        d.obj.show()
+        d.obj.setXY(p.x, p.y)
+    end
+end
+
+-- =========================================================================
+-- 3. UI 레이어 (상단 바 · 우측 컨트롤 버튼 · 하단 비주얼노벨 대화창)
+-- =========================================================================
+let uiLayer = px.Group().setXY(0, 0).setLayer('ui')
+
+-- 상단 바
+let topBg = px.Rect(WIDTH, 34, '#102442').setAlpha(0.88)
+uiLayer.add(topBg)
+topBg.setXY(WIDTH / 2, 17)
+let topLine = px.Rect(WIDTH, 1, '#79c2f5')
+uiLayer.add(topLine)
+topLine.setXY(WIDTH / 2, 34)
+
+let titleTxt = px.Text('여름 하늘 소녀 Live2D (B방식 컷아웃)', '#f2f8ff').setFont('galmuri', 12).setAnchor(0, 0.5)
+uiLayer.add(titleTxt)
+titleTxt.setXY(12, 11)
+
+let subTxt = px.Text('ani/hana · 원본 504×542 · 11부품 · 4클립', '#9bd2ff').setFont('galmuri', 12).setAnchor(0, 0.5)
+uiLayer.add(subTxt)
+subTxt.setXY(12, 25)
+
+let clipTxt = px.Text('클립: talk', '#ffe680').setFont('galmuri', 12).setAnchor(0, 0.5)
+uiLayer.add(clipTxt)
+clipTxt.setXY(364, 17)
+
+let evPill = px.Rect(162, 22, '#18335c').setLineColor('#6cb8f2').setLineWidth(1)
+uiLayer.add(evPill)
+evPill.setXY(WIDTH - 92, 17)
+let evTxt = px.Text('onEvent 대기', '#c6e5ff').setFont('galmuri', 12)
+uiLayer.add(evTxt)
+evTxt.setXY(WIDTH - 92, 17)
+
+-- 우측 컴팩트 컨트롤 패널
+let ctrlBtns = {}
+func addCtrlBtn(id, label, y, kind)
+    let x = 574
+    let w = 104
+    let h = 24
+    let bg = px.RoundRect(w, h, '#142c4f').setCornerRadius(5).setAlpha(0.90).setLineColor('#68b0e8').setLineWidth(1)
+    uiLayer.add(bg)
+    bg.setXY(x, y)
+    let txt = px.Text(label, '#eaf5ff').setFont('galmuri', 12)
+    uiLayer.add(txt)
+    txt.setXY(x, y)
+    ctrlBtns:push({id = id, bg = bg, txt = txt, x = x, y = y, w = w, h = h, kind = kind})
+end
+
+addCtrlBtn('idle',     '1 대기 idle',  60,  'clip')
+addCtrlBtn('blink',    '2 깜빡 blink', 90,  'clip')
+addCtrlBtn('talk',     '3 말하기 talk', 120, 'clip')
+addCtrlBtn('happy',    '4 미소 happy', 150, 'clip')
+addCtrlBtn('sync',     'E 대화연동 ON', 190, 'tog')
+addCtrlBtn('bones',    'B 뼈대 보기',   220, 'tog')
+addCtrlBtn('parallax', 'M 시선 시차',   250, 'tog')
+addCtrlBtn('pause',    'P 일시정지',    280, 'tog')
+
+-- 하단 비주얼노벨 대화창 (y = 358..452)
+let dlgBg = px.RoundRect(608, 92, '#0f213d').setCornerRadius(8).setAlpha(0.91).setLineColor('#f68181').setLineWidth(1)
+uiLayer.add(dlgBg)
+dlgBg.setXY(WIDTH / 2, 405)
+
+let namePill = px.RoundRect(156, 22, '#3d1e30').setCornerRadius(6).setLineColor('#fca29d').setLineWidth(1)
+uiLayer.add(namePill)
+namePill.setXY(104, 358)
+
+let nameTxt = px.Text('여름 하늘 · 하나', '#ffd6cf').setFont('galmuri', 12)
+uiLayer.add(nameTxt)
+nameTxt.setXY(104, 358)
+
+let pageTxt = px.Text('1 / 5', '#9ec5ea').setFont('galmuri', 12).setAnchor(1, 0.5)
+uiLayer.add(pageTxt)
+pageTxt.setXY(610, 371)
+
+let dlgTxt = px.Text('', '#f5f9ff').setFont('galmuri', 12).setWidth(568).setLineSpacing(7).setAnchor(0, 0)
+uiLayer.add(dlgTxt)
+dlgTxt.setXY(36, 379)
+
+let nextHint = px.Text('▼ 클릭 / Space', '#ffd0c4').setFont('galmuri', 12).setAnchor(1, 0.5)
+uiLayer.add(nextHint)
+nextHint.setXY(610, 440)
+nextHint.hide()
+
+-- 하단 상태 줄 (y = 468)
+let footBg = px.Rect(WIDTH, 22, '#0b1930').setAlpha(0.86)
+uiLayer.add(footBg)
+footBg.setXY(WIDTH / 2, 469)
+
+let footHint = px.Text('IDE에서 ani-hana.json(애니) · eye_l/eye_r/mouth.png(도트) 편집 가능', '#9ec5ea')
+    .setFont('galmuri', 12).setAnchor(0, 0.5)
+uiLayer.add(footHint)
+footHint.setXY(16, 469)
+
+let perfTxt = px.Text('dobj: 0 · FPS: 60', '#ffe680').setFont('galmuri', 12).setAnchor(1, 0.5)
+uiLayer.add(perfTxt)
+perfTxt.setXY(WIDTH - 16, 469)
+
+-- =========================================================================
+-- 4. 대화 스크립트 & 애니메이션 상태 동기화
+-- =========================================================================
+let LINES = {
+    '안녕! 오늘 여름 하늘 정말 맑지 않아? 시원한 바람에 단발머리가 살랑살랑 흔들려!',
+    '원본 504×542 해상도와 색감을 그대로 살린 채 몸통·얼굴·옆머리·바보털·양쪽 눈·입을 컷아웃 부품으로 분리했어.',
+    '몸통이 숨을 쉬면 고개가 살짝 따라 움직이고, 양옆 머리카락과 바보털은 한 박자 늦게 바람을 타!',
+    '눈(eye_l·eye_r.png)과 입(mouth.png)은 128×128 이하 스프라이트라서 Sofia 도트 편집기에서도 바로 고칠 수 있어.',
+    '오른쪽 버튼으로 idle · blink · talk · happy와 FK 뼈대(B)를 눌러 봐! 얼굴을 클릭해도 눈을 깜빡여~',
+}
+
+let lineIdx = 0
+let shownChars = 0
+let charTimer = 0
+let typing = true
+let vnSync = true
+let paused = false
+let parallaxOn = true
+let eventFlash = 0
+let simTime = 0
+let curPX = 0
+let curPY = 0
+
+func showEvent(msg, col)
+    evTxt.setText(msg).setColor(col)
+    evPill.setLineColor(col)
+    eventFlash = 0.55
+end
+
+func onBlinkEnd(me)
+    hero.play('idle')
+end
+
+func startLine(idx)
+    lineIdx = idx % len(LINES)
+    shownChars = 0
+    charTimer = 0
+    typing = true
+    dlgTxt.setText('')
+    pageTxt.setText('{lineIdx + 1} / {len(LINES)}')
+    nextHint.hide()
+    if vnSync and (not paused) then
+        hero.play('talk')
+    end
+end
+
+func advanceDialogue()
+    let s = LINES[lineIdx]
+    if typing and shownChars < len(s) then
+        shownChars = len(s)
+        dlgTxt.setText(s)
+        typing = false
+        nextHint.show()
+        if vnSync and (not paused) then
+            if lineIdx == len(LINES) - 1 then
+                hero.play('happy')
+            else
+                hero.play('idle')
+            end
+        end
+    else
+        startLine(lineIdx + 1)
+    end
+end
+
+func playManualClip(name)
+    if paused then return end
+    vnSync = false
+    if name == 'blink' then
+        hero.play('blink', 1, onBlinkEnd)
+    else
+        hero.play(name)
+    end
+    showEvent('수동: {name}', '#ffe680')
+end
+
+func togglePause()
+    paused = not paused
+    if paused then
+        hero.pause()
+        showEvent('hana.pause()', '#ffe066')
+    else
+        hero.resume()
+        showEvent('hana.resume()', '#8cf080')
+    end
+end
+
+-- ---- 애니메이션 타임라인 마커(onEvent) 콜백 ----
+hero.onEvent = func(ev)
+    showEvent('onEvent: {ev}', if ev == 'syl' then '#ffe680' elseif ev == 'sparkle' then '#ffb8c6' else '#9ef2ff')
+    if ev == 'syl' then
+        sndBlip.play()
+    elseif ev == 'sparkle' then
+        sndChime.play()
+        let hp = hero.part('head_piv').getGlobalXY()
+        for _ = 0, 4 do
+            spawnSparkle(hp.x + rngRange(-105, 105), hp.y + rngRange(-130, 15), if (rngNext() % 2) == 0 then '#fff29c' else '#ffb8c6')
+        end
+    end
+end
+
+func handleButtonClick(mx, my)
+    for i = 0, len(ctrlBtns) - 1 do
+        let b = ctrlBtns[i]
+        if mx >= b.x - b.w / 2 and mx <= b.x + b.w / 2 and my >= b.y - b.h / 2 and my <= b.y + b.h / 2 then
+            if b.kind == 'clip' then
+                playManualClip(b.id)
+            elseif b.id == 'sync' then
+                vnSync = not vnSync
+                if vnSync then startLine(lineIdx) end
+                showEvent(if vnSync then '대화 연동 ON' else '수동 클립 모드', '#8cf080')
+            elseif b.id == 'bones' then
+                showBones = not showBones
+                showEvent(if showBones then 'FK 뼈대 ON' else 'FK 뼈대 OFF', '#ffe680')
+            elseif b.id == 'parallax' then
+                parallaxOn = not parallaxOn
+                showEvent(if parallaxOn then '시선 시차 ON' else '시선 시차 OFF', '#9ef2ff')
+            elseif b.id == 'pause' then
+                togglePause()
+            end
+            return true
+        end
+    end
+    return false
+end
+
+func updateButtonsUI()
+    let cur = hero.playing()
+    for i = 0, len(ctrlBtns) - 1 do
+        let b = ctrlBtns[i]
+        let on = false
+        if b.kind == 'clip' then
+            on = (cur == b.id)
+        elseif b.id == 'sync' then
+            on = vnSync
+            b.txt.setText(if vnSync then 'E 대화연동 ON' else 'E 수동 테스트')
+        elseif b.id == 'bones' then
+            on = showBones
+        elseif b.id == 'parallax' then
+            on = parallaxOn
+        elseif b.id == 'pause' then
+            on = paused
+        end
+        if on then
+            b.bg.setColor('#c94d5b').setLineColor('#ffd0c4')
+            b.txt.setColor('#ffffff')
+        else
+            b.bg.setColor('#142c4f').setLineColor('#68b0e8')
+            b.txt.setColor('#e4f2ff')
+        end
+    end
+end
+
+-- 시작: 첫 대사 타자기 + talk 클립 자동 시작
+startLine(0)
+
+-- =========================================================================
+-- 5. 메인 루프
+-- =========================================================================
+let fpsFrames = 0
+let fpsLast = os.monotonic()
+let curFps = 60
+const HANA_INTERNAL_DOBJ = 12   -- 부품 11개 + 숨은 시계 그룹 1개
+
+px.run(func(dt)
+    -- 단축키
+    if px.keyPressed('1') then playManualClip('idle') end
+    if px.keyPressed('2') then playManualClip('blink') end
+    if px.keyPressed('3') then playManualClip('talk') end
+    if px.keyPressed('4') then playManualClip('happy') end
+    if px.keyPressed('e') then
+        vnSync = not vnSync
+        if vnSync then startLine(lineIdx) end
+    end
+    if px.keyPressed('b') then
+        showBones = not showBones
+        showEvent(if showBones then 'FK 뼈대 ON' else 'FK 뼈대 OFF', '#ffe680')
+    end
+    if px.keyPressed('m') then
+        parallaxOn = not parallaxOn
+    end
+    if px.keyPressed('p') then togglePause() end
+    if px.keyPressed('space') or px.keyPressed('enter') then
+        advanceDialogue()
+    end
+
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if px.mousePressed('left') then
+        if not handleButtonClick(mx, my) then
+            if my >= 346 and my <= 456 then
+                advanceDialogue()
+            elseif my > 34 and my < 346 then
+                if not paused then
+                    hero.play('blink', 1, func(me)
+                        if vnSync and typing then hero.play('talk') else hero.play('idle') end
+                    end)
+                end
+            end
+        end
+    end
+
+    if not paused then
+        simTime = simTime + dt
+
+        -- 비주얼노벨 타자기 진행 & talk → idle 자동 전환
+        if typing then
+            let s = LINES[lineIdx]
+            charTimer = charTimer + dt
+            while charTimer >= 0.042 and shownChars < len(s) do
+                charTimer = charTimer - 0.042
+                shownChars = shownChars + 1
+                dlgTxt.setText(s:slice(0, shownChars))
+            end
+            if shownChars >= len(s) then
+                typing = false
+                nextHint.show()
+                if vnSync then
+                    if lineIdx == len(LINES) - 1 then
+                        hero.play('happy')
+                    else
+                        hero.play('idle')
+                    end
+                end
+            end
+        else
+            nextHint.setAlpha(0.45 + 0.55 * (0.5 + 0.5 * math.sin(simTime * 360)))
+        end
+
+        -- 마우스 2.5D 시차(Parallax)
+        let targetPX = if parallaxOn then math.clamp((mx - WIDTH / 2) / (WIDTH / 2), -1, 1) else 0
+        let targetPY = if parallaxOn then math.clamp((my - HEIGHT / 2) / (HEIGHT / 2), -1, 1) else 0
+        curPX = curPX + (targetPX - curPX) * math.min(1, dt * 6)
+        curPY = curPY + (targetPY - curPY) * math.min(1, dt * 6)
+        bgLayer.setXY(-curPX * 9, -curPY * 4)
+        hero.setXY(BASE_X + curPX * 6, BASE_Y + curPY * 2.5)
+
+        -- 뭉게구름 느린 여름 바람 이동
+        for i = 0, len(clouds) - 1 do
+            let cl = clouds[i]
+            cl.x = cl.x + cl.spd * dt
+            if cl.x > WIDTH + 120 then cl.x = -120 end
+            cl.obj.setXY(cl.x, cl.y + math.sin(simTime * 18 + i * 70) * 1.5)
+        end
+
+        -- 햇살 글로우 & 꽃잎 바람
+        sunGlow.setAlpha(0.75 + 0.2 * math.sin(simTime * 80))
+        for i = 0, len(petals) - 1 do
+            let pt = petals[i]
+            pt.x = pt.x + pt.vx * dt
+            pt.y = pt.y + (pt.vy + math.sin(simTime * 90 + pt.ph) * 12) * dt
+            if pt.x > WIDTH + 16 then
+                pt.x = -16
+                pt.y = rngRange(44, 340)
+            end
+            if pt.y < 36 then pt.y = 342 end
+            if pt.y > 350 then pt.y = 44 end
+            pt.obj.setXY(pt.x, pt.y).setRot(pt.obj.getRot() + pt.rotSpd * dt)
+        end
+
+        -- 반짝임 파티클 갱신
+        let aliveS = {}
+        for i = 0, len(sparkles) - 1 do
+            let sp = sparkles[i]
+            sp.life = sp.life - dt
+            if sp.life > 0 then
+                sp.x = sp.x + sp.vx * dt
+                sp.y = sp.y + sp.vy * dt
+                sp.obj.setXY(sp.x, sp.y).setRot(sp.obj.getRot() + 140 * dt).setAlpha(sp.life / sp.maxLife)
+                aliveS:push(sp)
+            else
+                sp.obj.remove()
+            end
+        end
+        sparkles = aliveS
+
+        if eventFlash > 0 then
+            eventFlash = eventFlash - dt
+            if eventFlash <= 0 then evPill.setLineColor('#6cb8f2') end
+        end
+    end
+
+    -- 실시간 FPS & dobj 표시
+    fpsFrames = fpsFrames + 1
+    let nowT = os.monotonic()
+    let dtFps = nowT - fpsLast
+    if dtFps >= 0.25 then
+        curFps = math.floor(fpsFrames / dtFps + 0.5)
+        fpsFrames = 0
+        fpsLast = nowT
+    end
+
+    let curClip = hero.playing()
+    clipTxt.setText(if curClip ~= nil then '클립: {curClip}' else '클립: 정지')
+    let cloudChildren = len(clouds) * 9
+    let dobjCount = 4 + HANA_INTERNAL_DOBJ + bgLayer.getNumChildren() + cloudChildren + portraitLayer.getNumChildren() + fxLayer.getNumChildren() + uiLayer.getNumChildren()
+    perfTxt.setText('dobj: {dobjCount} · FPS: {curFps}')
+
+    updateBonesOverlay()
+    updateButtonsUI()
+end)

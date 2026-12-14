@@ -1,0 +1,6 @@
+-- 43-city-moonlight: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '43 빌딩숲의 달빛: 광원 그라데이션'
+const BACKGROUND = '#020309'

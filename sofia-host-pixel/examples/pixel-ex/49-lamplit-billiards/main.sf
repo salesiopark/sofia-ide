@@ -1,0 +1,1200 @@
+-- 49-lamplit-billiards: 램프 아래 당구장 (Box2D 물리 × 노멀맵 3단계 조명)
+-- 위에서 내려다본 당구대. 공 16개(대형 랙이면 56개)가 무중력·감쇠(damping) 물리로 구르고 부딪히고,
+-- 포켓 센서에 빠진다. 공의 무늬는 Sprite 시트(balls.png)의 프레임으로, 실제로 구르는 것처럼 돈다.
+-- 펠트 직조·마호가니 레일·쪽모이 바닥·가죽 포켓은 절차적 노멀맵이고,
+-- 흔들리는 램프 세 개와 방향광이 공마다 하이라이트와 그림자를 만든다. 세게 부딪힌 자리는 잠깐 빛나고,
+-- 부딪힘·쿠션·큐·포켓·주판 소리가 난다(make_sounds.py가 만든 WAV).
+-- 조작: 마우스(조준), 왼쪽 버튼 누르고 떼기(힘을 모아 치기), 오른쪽 버튼(취소), Space(자동으로 한 번),
+--       A(자동 연습), T 누르는 동안(테이블 기울이기), L(램프 흔들기), S(그림자), N(노멀맵 ON/OFF),
+--       M(15볼/55볼 대형 랙), Q(계조화), V(소리 켜기·끄기), 1~5(보기), R(다시 놓기)
+import pixel as px
+import os
+import config (WIDTH, HEIGHT)
+
+math.randomSeed(4949)
+
+const SCENE_H = 420
+const CX = 320
+const CY = 210
+const BALL_R = 7
+const CONTACT = 15          -- 두 공의 판정 원(반지름 7.5)이 닿는 중심 거리
+const DAMP = 1.05           -- 펠트의 구름 저항(초당 감속)
+
+-- 펠트는 x 80~560, y 90~330. 쿠션(두께 12)의 코가 공이 닿는 선이다.
+const PX0 = 92
+const PX1 = 548
+const PY0 = 102
+const PY1 = 318
+const HEAD_X = 206          -- 머리 스폿(큐볼 자리)
+const FOOT_X = 434          -- 발 스폿(랙의 맨 앞 공)
+
+-- ---------------------------------------------------------------- 도우미
+
+func clampI(v)
+    return math.clamp(math.round(v), 0, 255)
+end
+
+func hash2(x, y)
+    let h = (x * 374761 + y * 668265 + 1013) % 1000003
+    h = (h * h) % 1000003
+    return (h % 1000) / 1000
+end
+
+func shade(c, k)
+    return px.rgb(clampI(c[0] * k), clampI(c[1] * k), clampI(c[2] * k))
+end
+
+func dist(x0, y0, x1, y1)
+    let dx = x1 - x0
+    let dy = y1 - y0
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+-- ---------------------------------------------------------------- 절차적 표면 (색 + 높이 → px.normalFromHeight)
+
+-- 쪽모이 바닥: 160x105점을 4배로 = 640x420. 판자 한 줄 6점, 길이 40점, 줄마다 엇갈린다.
+func buildFloor()
+    let tones = {{50, 32, 20}, {42, 27, 17}, {55, 36, 22}, {39, 26, 16}, {47, 31, 19}}
+    let cols = {}
+    let hts = {}
+    for y = 0, 104 do
+        let crow = {}
+        let hrow = {}
+        let band = y // 6
+        let yy = y % 6
+        let off = (band * 23) % 40
+        for x = 0, 159 do
+            let xx = (x + off) % 40
+            let plank = band * 7 + (x + off) // 40
+            let tone = tones[plank % 5]
+            let g = math.sin(yy * 70 + plank * 47 + math.sin(x * 9 + plank * 31) * 50)   -- 결은 판자를 따라 가로로
+            let k = 1 + g * 0.06 + (hash2(x, y) - 0.5) * 0.05
+            let h = 0.62 + g * 0.012
+            if yy == 0 or xx == 0 then
+                k = 0.42
+                h = 0.12
+            end
+            crow:push(shade(tone, k))
+            hrow:push(h)
+        end
+        cols:push(crow)
+        hts:push(hrow)
+    end
+    return {cols = cols, nm = px.normalFromHeight(hts, 1.2)}
+end
+
+-- 마호가니 레일: 134x74점을 4배로 = 536x296, 두께 7점. 바깥 둥근 모 → 평평한 윗면 → 쿠션 쪽 턱.
+-- 가로 레일은 결이 가로, 세로 레일은 세로이고, 네 모서리는 45도로 맞댄다.
+const RAIL_PROFILE = {0.30, 0.62, 0.86, 0.95, 0.95, 0.84, 0.58}
+func buildFrame()
+    let wood = {120, 52, 28}
+    let cols = {}
+    let hts = {}
+    for y = 0, 73 do
+        let crow = {}
+        let hrow = {}
+        for x = 0, 133 do
+            let dx = math.min(x, 133 - x)
+            let dy = math.min(y, 73 - y)
+            let e = math.min(dx, dy)
+            if e >= 7 then
+                crow:push(nil)
+                hrow:push(0)
+            else
+                let horiz = dy <= dx
+                let u = if horiz then x else y
+                let v = if horiz then y else x
+                let g = math.sin(u * 7 + v * 23 + math.sin(u * 2.3 + v * 40) * 55)
+                let p = RAIL_PROFILE[e]
+                let h = p + g * 0.025
+                let k = 0.78 + 0.22 * p + g * 0.09 + (hash2(x, y) - 0.5) * 0.05
+                if dx == dy then
+                    h -= 0.12
+                    k = k * 0.78
+                end
+                crow:push(shade(wood, k))
+                hrow:push(h)
+            end
+        end
+        cols:push(crow)
+        hts:push(hrow)
+    end
+    return {cols = cols, nm = px.normalFromHeight(hts, 2.3)}
+end
+
+-- 펠트: 240x120점을 2배로 = 480x240. 체크 직조 + 보풀, 분필로 그은 머리줄, 도톰한 스폿 셋.
+func buildFeltNM()
+    let spots = {{63, 60}, {120, 60}, {177, 60}}
+    let hts = {}
+    for y = 0, 119 do
+        let row = {}
+        for x = 0, 239 do
+            let weave = if (x + y) % 2 == 0 then 0.03 else -0.03
+            let h = 0.5 + weave + (hash2(x * 3 + 7, y * 5 + 1) - 0.5) * 0.02
+            if x == 63 then h -= 0.07 end
+            for s in spots do
+                let ddx = x - s[0]
+                let ddy = y - s[1]
+                if ddx * ddx + ddy * ddy <= 1 then h += 0.22 end
+            end
+            row:push(h)
+        end
+        hts:push(row)
+    end
+    return px.normalFromHeight(hts, 1.1)
+end
+
+-- 가죽 포켓: 가운데가 가장 깊은 사발(반지름 r의 Circle과 같은 2r+1 격자)
+func buildPocketNM(r)
+    let hts = {}
+    for y = 0, 2 * r do
+        let row = {}
+        for x = 0, 2 * r do
+            let d = math.sqrt((x - r) * (x - r) + (y - r) * (y - r)) / r
+            row:push(math.clamp(d * d, 0, 1))
+        end
+        hts:push(row)
+    end
+    return px.normalFromHeight(hts, 3.2)
+end
+
+let FLOOR = buildFloor()
+let FRAME = buildFrame()
+let NM_FELT = buildFeltNM()
+let NM_POCKET = buildPocketNM(14)
+let NM_POCKET_MID = buildPocketNM(12)
+
+-- ---------------------------------------------------------------- 노멀맵 ON/OFF
+
+let normalOn = true
+let normRecs = {}
+
+func applyNorm(rec)
+    if not normalOn then
+        rec.obj.clearNormal()
+    elseif rec.kind == 'nm' then
+        rec.obj.setNormalMap(rec.nm)
+    elseif rec.kind == 'dome' then
+        rec.obj.setDome(rec.a)
+    else
+        rec.obj.setBevel(rec.a, rec.b)
+    end
+end
+
+func regNorm(obj, kind, nm, a, b)
+    let rec = {obj = obj, kind = kind, a = a, b = b}
+    if nm ~= nil then rec.nm = nm end
+    normRecs:push(rec)
+    applyNorm(rec)
+    return obj
+end
+
+-- ---------------------------------------------------------------- 조명 세계와 테이블
+
+let world = px.Group().setXY(0, 0).setLighting({ambient = '#1d1813'})
+
+-- 바닥
+let floor = px.DotMap(FLOOR.cols)
+world.add(floor)
+floor.setScale(4).setXY(CX, SCENE_H / 2).setSpecular(0.3, 18)
+regNorm(floor, 'nm', FLOOR.nm, 0, 0)
+
+-- 점수 주판: 놋쇠 줄에 꿴 알 15개. 넣은 공마다 알 하나가 왼쪽으로 미끄러진다
+let wire = px.Rect(530, 2, '#cfae6a').setSpecular(1.6, 40)
+world.add(wire)
+wire.setXY(CX, 31)
+for wx in {54, 586} do
+    let post = px.Circle(4, '#8c6a32').setSpecular(1.8, 48).setOccluder({height = 12, selfShadow = false, opacity = 0.7})
+    world.add(post)
+    post.setXY(wx, 31)
+    regNorm(post, 'dome', nil, 1.4, 0)
+end
+
+func beadHome(i) return 572 - i * 11 - (i // 5) * 5 end
+func beadScore(k) return 68 + k * 11 + (k // 5) * 5 end
+
+let beads = {}
+for i = 0, 14 do
+    let col = if (i // 5) % 2 == 0 then '#efe5cc' else '#2e1f15'
+    let bd = px.Circle(5, col).setSpecular(1.9, 64).setOccluder({height = 10, selfShadow = false, opacity = 0.75})
+    world.add(bd)
+    bd.setXY(beadHome(i), 31)
+    regNorm(bd, 'dome', nil, 1.4, 0)
+    beads:push(bd)
+end
+
+-- 레일(틀)
+let frame = px.DotMap(FRAME.cols)
+world.add(frame)
+frame.setScale(4).setXY(CX, CY).setSpecular(1.2, 34)
+regNorm(frame, 'nm', FRAME.nm, 0, 0)
+
+-- 레일의 자개 다이아몬드(겨냥점)
+let DIAMOND = {{0, -4}, {3, 0}, {0, 4}, {-3, 0}}
+let diamondSpots = {}
+for x in {140, 200, 260, 380, 440, 500} do
+    diamondSpots:push({x, 76, 0})
+    diamondSpots:push({x, 344, 0})
+end
+for y in {150, 210, 270} do
+    diamondSpots:push({66, y, 90})
+    diamondSpots:push({574, y, 90})
+end
+for ds in diamondSpots do
+    let dm = px.Shape(DIAMOND, '#ece6d6').setSpecular(2.0, 72).setEmissive(0.10)
+    world.add(dm)
+    dm.setXY(ds[0], ds[1]).setRot(ds[2])
+    regNorm(dm, 'bevel', nil, 2, 1.6)
+end
+
+-- 레일 위의 초크
+let chalk = px.Rect(8, 8, '#2f6fd0').setSpecular(0.35, 8).setOccluder({height = 8, selfShadow = false, opacity = 0.7})
+world.add(chalk)
+chalk.setXY(577, 72).setRot(14)
+regNorm(chalk, 'bevel', nil, 2, 2.0)
+
+-- 펠트
+let felt = px.Rect(240, 120, '#1e7149').setGradient('#217a4f', '#1a6642', 90).setSpecular(0.18, 8)
+world.add(felt)
+felt.setScale(2).setXY(CX, CY)
+regNorm(felt, 'nm', NM_FELT, 0, 0)
+
+-- 포켓: 놋쇠 테 → 쿠션 → 가죽 사발. 사발 안의 판정 원이 센서다.
+-- {x, y, 반지름, 센서 반지름, 센서를 테이블 안쪽으로 옮기는 dx, dy, 자동 연습이 겨누는 입구 x, y}
+-- 코너는 레일을 따라 굴러온 공도 들어가게 센서를 입구 쪽으로 조금 옮기고 크게 했다.
+let POCKETS = {
+    {85, 95, 14, 8, 2, 2, 96, 106}, {555, 95, 14, 8, -2, 2, 544, 106},
+    {85, 325, 14, 8, 2, -2, 96, 314}, {555, 325, 14, 8, -2, -2, 544, 314},
+    {320, 89, 12, 5, 0, 0, 320, 99}, {320, 331, 12, 5, 0, 0, 320, 321},
+}
+for pk in POCKETS do
+    let rim = px.Circle(pk[2] + 3, '#a8813c').setSpecular(2.0, 64)
+    world.add(rim)
+    rim.setXY(pk[0], pk[1])
+    regNorm(rim, 'bevel', nil, 3, 2.0)
+end
+
+-- 쿠션: static 몸. 포켓 자리는 비워 둔다(코너 입구 28점, 가운데 입구 26점)
+let CUSHIONS = {
+    {207.5, 96, 199, 12}, {432.5, 96, 199, 12},
+    {207.5, 324, 199, 12}, {432.5, 324, 199, 12},
+    {86, 210, 12, 184}, {554, 210, 12, 184},
+}
+for cs in CUSHIONS do
+    let c = px.RoundRect(cs[2], cs[3], '#17603d').setCornerRadius(4).setSpecular(0.45, 14)
+    world.add(c)
+    c.setXY(cs[0], cs[1]).setTag('rail').setBody('static', {bounce = 0.8, friction = 0.18})
+    regNorm(c, 'bevel', nil, 3, 1.8)
+end
+
+-- 펠트 바깥의 보이지 않는 벽(포켓 입구로 들어간 공이 밖으로 나가지 않게)
+for fb in {{320, 76, 536, 28}, {320, 344, 536, 28}, {66, 210, 28, 296}, {574, 210, 28, 296}} do
+    let w = px.Rect(fb[2], fb[3], '#000000')
+    world.add(w)
+    w.setXY(fb[0], fb[1]).setTag('rail').setBody('static', {bounce = 0.5, friction = 0.2}).hide()
+end
+
+let sinkBall = nil      -- 아래에서 정한다(포켓의 onHit이 부른다)
+
+for pk in POCKETS do
+    let nm = if pk[2] == 14 then NM_POCKET else NM_POCKET_MID
+    let cup = px.Circle(pk[2], '#140c08').setSpecular(0.6, 10)
+    world.add(cup)
+    cup.setXY(pk[0], pk[1]).setTag('pocket').setHitCircle(pk[3], pk[4], pk[5])
+        .setBody('static', {sensor = true, onHit = func(me, other)
+            let tag = other.getTag()
+            if (tag == 'ball' or tag == 'cue') and not other.sinking then
+                sinkBall(other, me.getX(), me.getY())
+            end
+        end})
+    regNorm(cup, 'nm', nm, 0, 0)
+end
+
+-- ---------------------------------------------------------------- 소리 (make_sounds.py가 만든 WAV)
+
+let soundOn = true
+let SND_CLACK = {px.Sound('clack_soft.wav').setVolume(0.5), px.Sound('clack_mid.wav').setVolume(0.75),
+                 px.Sound('clack_hard.wav').setVolume(0.95)}
+let SND_CUSHION = {px.Sound('cushion_soft.wav').setVolume(0.6), px.Sound('cushion.wav').setVolume(0.85)}
+let SND_POCKET = px.Sound('pocket.wav').setVolume(0.9)
+let SND_CUE = px.Sound('cue.wav').setVolume(0.85)
+let SND_BEAD = px.Sound('bead.wav').setVolume(0.55)
+let SND_RACK = px.Sound('rack.wav').setVolume(0.7)
+
+-- 브레이크처럼 한 프레임에 부딪힘이 많으면 부딪힘 소리는 넷까지만 낸다(함께 울리는 소리는 16개까지, 규격 7.2).
+-- 큐·포켓·주판·랙 소리(must)는 언제나 낸다.
+let sndFrame = -1
+let sndCount = 0
+func playSnd(s, must)
+    if not soundOn then return end
+    let f = px.frame()
+    if f ~= sndFrame then
+        sndFrame = f
+        sndCount = 0
+    end
+    if not must then
+        if sndCount >= 4 then return end
+        sndCount += 1
+    end
+    s.play()
+end
+
+-- ---------------------------------------------------------------- 공
+
+const PAL = {'#f2c230', '#2a5bd0', '#d2362e', '#5e2c8c', '#f07818', '#1f8f4e', '#7c2226'}   -- make_sheet.py와 같다
+
+-- 공의 무늬 시트(make_sheet.py): 15x15 프레임. 한 줄은 무늬의 축이 화면 앞에서 오른쪽으로 0~90도 기운
+-- 16단계이고, 공 종류마다 한 줄이다(0 큐볼, 1~7 단색, 8 검정, 9~15 줄무늬).
+let BALL_SHEET = px.ImageSheet('balls.png', 15, 15)
+const TILT_STEP = 6                 -- 프레임 한 칸의 기울기(도)
+const ROLL_DEG = 7.639437           -- 한 점 굴러갈 때 공(반지름 7.5)이 도는 각: 180 / (π × 7.5)
+
+class Ball(px.Circle)
+    let num = 0
+    let isCue = false
+    let skin = nil          -- 무늬를 보이는 Sprite(이 원은 그 밑에서 몸과 그림자를 맡는다)
+    let row = 0             -- balls.png의 줄
+    let ax = 0.0            -- 무늬의 축(번호 원의 가운데, 줄무늬 띠의 축). 화면 좌표이고 z는 화면 안쪽(테이블 쪽)
+    let ay = 0.0
+    let az = -1.0
+    let lastX = 0.0
+    let lastY = 0.0
+    let pvx = 0
+    let pvy = 0
+    let sinking = false
+    func init(col)
+        super.init(BALL_R, col)
+    end
+end
+
+-- 공의 겉: {밑의 원 색, 시트의 줄}. 1~7 단색, 8 검정, 9~15 줄무늬(대형 랙은 그 뒤로 되풀이)
+func ballLook(num)
+    if num == 0 then return {'#f6f3ea', 0} end
+    if num == 8 then return {'#151515', 8} end
+    let idx = if num < 8 then num - 1 else num - 2
+    if (idx // 7) % 2 == 1 then return {'#f1ece0', 9 + idx % 7} end
+    return {PAL[idx % 7], 1 + idx % 7}
+end
+
+-- 미끄러지지 않고 구른다: 지난 프레임부터 옮긴 거리 d만큼, 진행 방향에 수직인 테이블 위의 축
+-- k = (dy, -dx, 0) / d 둘레로 d / 7.5 라디안 돌린다(로드리게스 회전). 그다음 보이는 쪽(z < 0)의 무늬가
+-- 앞에서 기운 각으로 프레임을, 기운 방향으로 스프라이트의 회전을 고른다. 그래서 부딪혀 방향이 꺾여도
+-- 무늬가 끊기지 않고 이어서 구른다.
+func rollBall(b)
+    let x = b.getX()
+    let y = b.getY()
+    let dx = x - b.lastX
+    let dy = y - b.lastY
+    b.lastX = x
+    b.lastY = y
+    let d = math.sqrt(dx * dx + dy * dy)
+    if d > 0.0001 then
+        let kx = dy / d
+        let ky = -dx / d
+        let c = math.cos(d * ROLL_DEG)
+        let s = math.sin(d * ROLL_DEG)
+        let vx = b.ax
+        let vy = b.ay
+        let vz = b.az
+        let kv = (kx * vx + ky * vy) * (1 - c)
+        let nx = vx * c + ky * vz * s + kx * kv
+        let ny = vy * c - kx * vz * s + ky * kv
+        let nz = vz * c + (kx * vy - ky * vx) * s
+        let l = math.sqrt(nx * nx + ny * ny + nz * nz)
+        b.ax = nx / l
+        b.ay = ny / l
+        b.az = nz / l
+    end
+    let sx = b.ax
+    let sy = b.ay
+    let sz = b.az
+    if sz > 0 then              -- 번호 원과 띠는 맞은편에도 있다: 보이는 쪽을 쓴다
+        sx = -sx
+        sy = -sy
+        sz = -sz
+    end
+    let f = math.clamp(math.round(math.acos(math.clamp(-sz, -1, 1)) / TILT_STEP), 0, 15)
+    b.skin.setXY(x, y).setRot(math.atan(sy, sx)).setFrame(b.row * 16 + f)
+end
+
+let balls = {}
+let glints = {}
+let bloom = nil         -- 아래에서 만든다(조명 밖의 add 그룹)
+let hits = 0
+
+func applyBallNorm(b)
+    if normalOn then
+        b.setDome(1.5)
+        b.skin.setDome(1.5)
+    else
+        b.clearNormal()
+        b.skin.clearNormal()
+    end
+end
+
+func spawnGlint(x, y, power)
+    if len(glints) >= 6 then return end
+    let lt = px.PointLight(64, '#fff1d2', {intensity = 1.5 * power, height = 10, falloff = 'quad'})
+    world.add(lt)
+    lt.setXY(x, y)
+    let sp = px.Circle(3, '#ffe9b8').setBlend('add')
+    bloom.add(sp)
+    sp.setXY(x, y).setRadialGradient('#ffffff', '#ffc87000').setScale(0.6 + power)
+    glints:push({light = lt, spark = sp, life = 0.18, power = power})
+end
+
+func ballHit(me, other, nx, ny)
+    let tag = other.getTag()
+    if tag == 'pocket' then return end
+    if tag == 'rail' then
+        let imp = math.abs(me.pvx * nx + me.pvy * ny)
+        if imp > 60 then playSnd(SND_CUSHION[if imp > 330 then 1 else 0], false) end
+        if imp > 420 then
+            spawnGlint(me.getX() - nx * BALL_R, me.getY() - ny * BALL_R, math.min(1, imp / 1200) * 0.6)
+        end
+        return
+    end
+    if me.num > other.num then return end      -- 한 쌍에 두 번 오므로 한 번만
+    hits += 1
+    let rvx = me.pvx - other.pvx
+    let rvy = me.pvy - other.pvy
+    let imp = math.abs(rvx * nx + rvy * ny)
+    if imp > 35 then
+        playSnd(SND_CLACK[if imp > 520 then 2 elseif imp > 190 then 1 else 0], false)
+    end
+    if imp > 200 then
+        spawnGlint(me.getX() - nx * BALL_R, me.getY() - ny * BALL_R, math.min(1, imp / 900))
+    end
+end
+
+func makeBall(num, x, y)
+    let look = ballLook(num)
+    let b = Ball(look[0])
+    world.add(b)
+    b.setXY(x, y)
+    b.num = num
+    b.isCue = num == 0
+    b.row = look[1]
+    b.setTag(if num == 0 then 'cue' else 'ball')
+    b.setSpecular(2.0, 90).setOccluder({height = 14, selfShadow = false, opacity = 0.8})
+    b.setBody('dynamic', {bounce = 0.93, friction = 0.06, damping = DAMP, onHit = ballHit})
+    let z = math.random() * 2 - 1                -- 무늬의 축은 아무 방향에서 시작한다
+    let a = math.random() * 360
+    let r = math.sqrt(1 - z * z)
+    b.ax = r * math.cos(a)
+    b.ay = r * math.sin(a)
+    b.az = z
+    b.lastX = x
+    b.lastY = y
+    let sk = px.Sprite(BALL_SHEET).setSpecular(2.0, 90)
+    world.add(sk)
+    b.skin = sk
+    applyBallNorm(b)
+    rollBall(b)
+    balls:push(b)
+    return b
+end
+
+-- ---------------------------------------------------------------- 큐
+
+const CUE_LEN = 236
+let cueStick = px.RoundRect(CUE_LEN, 6, '#d8b680').setCornerRadius(3)
+    .setGradient({{0, '#140c08'}, {0.31, '#3a2414'}, {0.33, '#c99a62'}, {0.95, '#ecd7ae'}, {0.955, '#f7f5ee'},
+                  {0.982, '#f7f5ee'}, {0.986, '#3d7ad8'}, {1, '#3d7ad8'}}, 0)
+    .setSpecular(1.7, 56)
+world.add(cueStick)
+cueStick.setOccluder({height = 34, selfShadow = false, opacity = 0.5}).hide()
+regNorm(cueStick, 'bevel', nil, 2, 2.2)
+
+-- ---------------------------------------------------------------- 램프와 방향광
+
+let lamps = {}
+for i = 0, 2 do
+    let lt = px.PointLight(240, '#ffd9a3', {
+        intensity = if i == 1 then 1.2 else 1.0,
+        height = 95,
+        falloff = 'quad',
+        castShadow = i == 1,
+        softness = 14,
+    })
+    world.add(lt)
+    lt.setXY(200 + i * 120, CY)
+    lamps:push({light = lt, bx = 200 + i * 120, ph = i * 70})
+end
+let keyLight = px.DirLight(72, '#ffe4bd', {intensity = 0.5, elevation = 52, castShadow = true, softness = 4})
+world.add(keyLight)
+
+let lampAmp = 3.0
+
+-- 그림자 방식: 0 가운데 램프 + 방향광, 1 방향광만(짧게), 2 램프 셋 + 방향광, 3 끔
+let shadowMode = 0
+const SHADOW_NAMES = {'그림자 기본', '그림자 짧게', '그림자 셋', '그림자 끔'}
+func applyShadows()
+    for i = 0, 2 do
+        let on = shadowMode == 2 or (shadowMode == 0 and i == 1)
+        lamps[i].light.setCastShadow(on)
+    end
+    keyLight.setCastShadow(shadowMode ~= 3)
+end
+
+-- ---------------------------------------------------------------- 조명 밖의 층: 불꽃, 조준선, 글자
+
+bloom = px.Group().setXY(0, 0)
+let guide = px.Group().setXY(0, 0)
+
+let aimDots = {}
+for _ = 0, 47 do
+    let d = px.Circle(1, '#ffffff').setAlpha(0.7)
+    guide.add(d)
+    d.hide()
+    aimDots:push(d)
+end
+let objDots = {}
+for _ = 0, 7 do
+    let d = px.Circle(1, '#ffd56a')
+    guide.add(d)
+    d.hide()
+    objDots:push(d)
+end
+let ghost = px.Circle(BALL_R, nil).setLineColor('#ffffff').setLineWidth(1).setAlpha(0.55)
+guide.add(ghost)
+ghost.hide()
+let powerBack = px.Rect(44, 5, '#00000099')
+let powerBar = px.Rect(42, 3, '#ffd56a').setGradient('#7ee081', '#ff5a3c', 0).setAnchor(0, 0.5)
+guide.add(powerBack, powerBar)
+powerBack.hide()
+powerBar.hide()
+
+func floatText(s, x, y, col)
+    let t = px.Text(s, col).setFont('galmuri', 12)
+    guide.add(t)
+    t.setXY(x, y).shift({time = 0.9, y = y - 20, alpha = 0, onEnd = func(o) o.remove() end})
+end
+
+-- ---------------------------------------------------------------- 판(랙)의 상태
+
+let bigRack = false
+let potted = 0
+let total = 15
+let shots = 0
+let broke = false
+let restT = 0          -- 모든 공이 멈춘 뒤 지난 시간
+let rackT = -1         -- 다 넣은 뒤 다시 놓기까지 남은 시간
+let sinkT = 0          -- 포켓에 빠지는 공이 사라질 때까지
+let aimAng = 0.0
+let charging = false
+let power = 0.0
+let ai = nil           -- 자동 샷의 진행: {from, to, speed, t}
+let strikeT = 0        -- 친 뒤 큐가 공에 닿은 채 머무는 시간
+
+sinkBall = func(b, x, y)
+    b.sinking = true
+    b.removeBody()
+    b.setDx(0).setDy(0).setDrot(0).setOccluder(false)
+    b.shift({time = 0.22, x = x, y = y, scale = 0.5, alpha = 0, onEnd = func(o) o.remove() end})
+    b.skin.shift({time = 0.22, x = x, y = y, scale = 0.5, alpha = 0, onEnd = func(o) o.remove() end})
+    playSnd(SND_POCKET, true)
+    sinkT = 0.35
+    if b.isCue then
+        floatText('스크래치', x - 20, y + 18, '#ff9a8a')
+    else
+        potted += 1
+        if potted <= 15 then
+            beads[15 - potted].shift({time = 0.45, x = beadScore(potted - 1)})
+            playSnd(SND_BEAD, true)
+        end
+        floatText('+{b.num}', x - 6, y + 18, '#ffe08a')
+    end
+end
+
+func freeSpot(x, y)
+    for k = 0, 12 do
+        let ty = y + (if k % 2 == 0 then 1 else -1) * ((k + 1) // 2) * 17
+        let ok = true
+        for b in balls do
+            if not b.sinking then
+                let dx = b.getX() - x
+                let dy = b.getY() - ty
+                if dx * dx + dy * dy < 17 * 17 then ok = false end
+            end
+        end
+        if ok then return ty end
+    end
+    return y
+end
+
+func findCue()
+    for b in balls do
+        if b.isCue and not b.sinking then return b end
+    end
+    return nil
+end
+
+func rack()
+    for b in balls do
+        b.skin.remove()
+        b.remove()
+    end
+    balls = {}
+    for i = 0, 14 do
+        beads[i].stopShift()
+        beads[i].setX(beadHome(i))
+    end
+    let rows = if bigRack then 10 else 5
+    let apexX = if bigRack then 408 else FOOT_X
+    let order = {1, 9, 2, 10, 8, 3, 11, 4, 12, 6, 13, 7, 14, 5, 15}
+    let k = 0
+    for r = 0, rows - 1 do
+        for j = 0, r do
+            let num = if bigRack then k + 1 else order[k]
+            makeBall(num, apexX + r * 15.2 * 0.8660254, CY + (j - r / 2) * 15.2)
+            k += 1
+        end
+    end
+    total = k
+    makeBall(0, HEAD_X, CY)
+    potted = 0
+    shots = 0
+    broke = false
+    restT = 0
+    rackT = -1
+    ai = nil
+    charging = false
+    power = 0
+    playSnd(SND_RACK, true)
+end
+
+-- ---------------------------------------------------------------- 자동 연습: 포켓으로 보낼 공을 고른다
+
+func distSegPt(x0, y0, x1, y1, qx, qy)
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let l2 = dx * dx + dy * dy
+    let t = 0
+    if l2 > 0 then t = math.clamp(((qx - x0) * dx + (qy - y0) * dy) / l2, 0, 1) end
+    let ex = x0 + dx * t - qx
+    let ey = y0 + dy * t - qy
+    return math.sqrt(ex * ex + ey * ey)
+end
+
+func pathClear(x0, y0, x1, y1, skipA, skipB)
+    for b in balls do
+        if not b.sinking and b.num ~= skipA and b.num ~= skipB then
+            if distSegPt(x0, y0, x1, y1, b.getX(), b.getY()) < CONTACT then return false end
+        end
+    end
+    return true
+end
+
+-- 선분이 상자와 만나는가(Liang-Barsky)
+func segHitsBox(x0, y0, x1, y1, box)
+    let t0 = 0
+    let t1 = 1
+    let dx = x1 - x0
+    let dy = y1 - y0
+    for e in {{-dx, x0 - box[0]}, {dx, box[2] - x0}, {-dy, y0 - box[1]}, {dy, box[3] - y0}} do
+        let p = e[0]
+        let q = e[1]
+        if p == 0 then
+            if q < 0 then return false end
+        else
+            let r = q / p
+            if p < 0 then
+                if r > t1 then return false end
+                if r > t0 then t0 = r end
+            else
+                if r < t0 then return false end
+                if r < t1 then t1 = r end
+            end
+        end
+    end
+    return true
+end
+
+func ptBoxDist(x, y, box)
+    let dx = math.max(box[0] - x, 0, x - box[2])
+    let dy = math.max(box[1] - y, 0, y - box[3])
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+-- 공의 가운데가 지나는 길이 쿠션에서 공의 판정 반지름(7.5)보다 멀리 있는가.
+-- 겹치지 않는 선분과 상자의 거리는 선분의 끝점과 상자, 상자의 꼭짓점과 선분 사이에서 가장 가깝다.
+let RAIL_BOXES = {}
+for cs in CUSHIONS do
+    RAIL_BOXES:push({cs[0] - cs[2] / 2, cs[1] - cs[3] / 2, cs[0] + cs[2] / 2, cs[1] + cs[3] / 2})
+end
+func railClear(x0, y0, x1, y1)
+    for b in RAIL_BOXES do
+        if segHitsBox(x0, y0, x1, y1, b) then return false end
+        if ptBoxDist(x0, y0, b) < 7.5 or ptBoxDist(x1, y1, b) < 7.5 then return false end
+        for c in {{b[0], b[1]}, {b[2], b[1]}, {b[0], b[3]}, {b[2], b[3]}} do
+            if distSegPt(x0, y0, x1, y1, c[0], c[1]) < 7.5 then return false end
+        end
+    end
+    return true
+end
+
+func planShot(cue)
+    let cx = cue.getX()
+    let cy = cue.getY()
+    if not broke then
+        -- 브레이크: 랙의 맨 앞 공을 거의 정면으로 세게
+        let apexX = if bigRack then 408 else FOOT_X
+        return {ang = math.atan(CY + 1.2 - cy, apexX - cx), speed = if bigRack then 1500 else 1150}
+    end
+    let best = nil
+    let bestScore = -1
+    let nearest = nil
+    let nearD = math.HUGE
+    for b in balls do
+        if not b.isCue and not b.sinking then
+            let bx = b.getX()
+            let by = b.getY()
+            let nd = dist(cx, cy, bx, by)
+            if nd < nearD then
+                nearD = nd
+                nearest = b
+            end
+            for pk in POCKETS do
+                let tx = pk[6]                  -- 포켓 입구(여기까지 오면 센서에 닿는다)
+                let ty = pk[7]
+                let d2 = math.max(1, dist(bx, by, tx, ty))
+                let vx = (tx - bx) / d2
+                let vy = (ty - by) / d2
+                let gx = bx - vx * CONTACT
+                let gy = by - vy * CONTACT
+                let d1 = dist(cx, cy, gx, gy)
+                if d1 > 1 and gx >= PX0 + 7.5 and gx <= PX1 - 7.5 and gy >= PY0 + 7.5 and gy <= PY1 - 7.5 then
+                    let cosCut = ((gx - cx) * vx + (gy - cy) * vy) / d1
+                    if cosCut > 0.3 and railClear(bx, by, tx, ty) and pathClear(cx, cy, gx, gy, 0, b.num)
+                            and pathClear(bx, by, tx, ty, b.num, 0) then
+                        let score = cosCut * cosCut / (d1 + d2 + 80)
+                        if score > bestScore then
+                            bestScore = score
+                            let sp = DAMP * (d1 + d2 / cosCut) * 1.5 + 160
+                            best = {ang = math.atan(gy - cy, gx - cx), speed = math.clamp(sp, 230, 1100)}
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if best == nil and nearest ~= nil then
+        best = {ang = math.atan(nearest.getY() - cy, nearest.getX() - cx), speed = 720}
+    end
+    if best ~= nil then
+        best.ang += (math.random() - 0.5) * 0.6
+    end
+    return best
+end
+
+-- ---------------------------------------------------------------- 조준선
+
+func hideGuide()
+    for d in aimDots do d.hide() end
+    for d in objDots do d.hide() end
+    ghost.hide()
+end
+
+func showGuide(cx, cy, ang)
+    let ux = math.cos(ang)
+    let uy = math.sin(ang)
+    let tw = math.HUGE
+    if ux > 0.0001 then tw = math.min(tw, (PX1 - BALL_R - cx) / ux) end
+    if ux < -0.0001 then tw = math.min(tw, (PX0 + BALL_R - cx) / ux) end
+    if uy > 0.0001 then tw = math.min(tw, (PY1 - BALL_R - cy) / uy) end
+    if uy < -0.0001 then tw = math.min(tw, (PY0 + BALL_R - cy) / uy) end
+    let tb = math.HUGE
+    let hitB = nil
+    for b in balls do
+        if not b.isCue and not b.sinking then
+            let bx = b.getX() - cx
+            let by = b.getY() - cy
+            let proj = bx * ux + by * uy
+            let perp2 = bx * bx + by * by - proj * proj
+            if proj > 0 and perp2 < CONTACT * CONTACT then
+                let t = proj - math.sqrt(CONTACT * CONTACT - perp2)
+                if t < tb then
+                    tb = t
+                    hitB = b
+                end
+            end
+        end
+    end
+    let tEnd = math.max(0, math.min(tw, tb))
+    for i = 0, len(aimDots) - 1 do
+        let s = 12 + i * 9
+        if s < tEnd - 5 then
+            aimDots[i].setXY(cx + ux * s, cy + uy * s).show()
+        else
+            aimDots[i].hide()
+        end
+    end
+    ghost.setXY(cx + ux * tEnd, cy + uy * tEnd).show()
+    if hitB ~= nil and tb <= tw then
+        let ox = hitB.getX() - (cx + ux * tb)
+        let oy = hitB.getY() - (cy + uy * tb)
+        let ol = math.max(0.001, math.sqrt(ox * ox + oy * oy))
+        for i = 0, len(objDots) - 1 do
+            let s = 11 + i * 8
+            objDots[i].setXY(hitB.getX() + ox / ol * s, hitB.getY() + oy / ol * s)
+                .setAlpha(1 - i / len(objDots)).show()
+        end
+    else
+        for d in objDots do d.hide() end
+    end
+end
+
+-- ---------------------------------------------------------------- 아래 도크 (ui 층, 조명 밖)
+
+px.Rect(WIDTH, HEIGHT - SCENE_H, '#120d09').setGradient('#1b140e', '#0c0806', 90)
+    .setXY(WIDTH / 2, SCENE_H + (HEIGHT - SCENE_H) / 2).setLayer('ui')
+px.Rect(WIDTH, 2, '#c08a3a').setGradient({{0, '#3a2814'}, {0.5, '#f0c070'}, {1, '#3a2814'}}, 0)
+    .setXY(WIDTH / 2, SCENE_H + 1).setLayer('ui')
+
+class Chip(px.RoundRect)
+    let lbl = nil
+    let cb = nil
+    func init(x, w, text, onClick)
+        super.init(w, 20, '#231a12')
+        self.cb = onClick
+        self.setCornerRadius(4).setLineColor('#6b5236').setLineWidth(1).setXY(x + w / 2, 437).setLayer('ui')
+        self.lbl = px.Text(text, '#c9b89a').setFont('galmuri', 12).setXY(x + w / 2, 437).setLayer('ui')
+    end
+    func setOn(on)
+        if on then
+            self.setColor('#8a5a1c').setLineColor('#f0c070')
+            self.lbl.setColor('#fff6e0')
+        else
+            self.setColor('#231a12').setLineColor('#6b5236')
+            self.lbl.setColor('#c9b89a')
+        end
+        return self
+    end
+    func setLabel(s)
+        self.lbl.setText(s)
+        return self
+    end
+    func onTap(e)
+        if self.cb ~= nil then self.cb() end
+    end
+end
+
+let viewMode = 'none'
+let quantize = 0
+let viewChips = {}
+let autoOn = true
+let chipNorm = nil
+let chipShadow = nil
+let chipRack = nil
+let chipAuto = nil
+
+func applyLighting()
+    world.setLighting({ambient = '#1d1813', debug = viewMode, quantize = quantize})
+end
+
+func setView(i)
+    let modes = {'none', 'albedo', 'normal', 'lightmap', 'shadow'}
+    viewMode = modes[i]
+    for k = 0, len(viewChips) - 1 do viewChips[k].setOn(k == i) end
+    applyLighting()
+end
+
+func toggleNormals()
+    normalOn = not normalOn
+    for rec in normRecs do applyNorm(rec) end
+    for b in balls do
+        if not b.sinking then applyBallNorm(b) end
+    end
+    chipNorm.setOn(normalOn).setLabel(if normalOn then '노멀 ON' else '노멀 OFF')
+end
+
+func cycleShadows()
+    shadowMode = (shadowMode + 1) % 4
+    applyShadows()
+    chipShadow.setOn(shadowMode ~= 3).setLabel(SHADOW_NAMES[shadowMode])
+end
+
+func toggleRack()
+    bigRack = not bigRack
+    chipRack.setOn(bigRack).setLabel(if bigRack then '55볼' else '15볼')
+    rack()
+end
+
+func toggleAuto()
+    autoOn = not autoOn
+    chipAuto.setOn(autoOn).setLabel(if autoOn then '자동 ON' else '자동 OFF')
+end
+
+func bumpLamps()
+    lampAmp = 70
+end
+
+let viewNames = {'1 최종', '2 알베도', '3 노멀', '4 라이트', '5 그림자'}
+let cx0 = 14
+for i = 0, 4 do
+    let idx = i
+    viewChips:push(Chip(cx0, 50, viewNames[i], func() setView(idx) end))
+    cx0 += 54
+end
+viewChips[0].setOn(true)
+cx0 += 8
+chipNorm = Chip(cx0, 60, '노멀 ON', func() toggleNormals() end).setOn(true)
+cx0 += 64
+chipShadow = Chip(cx0, 76, SHADOW_NAMES[0], func() cycleShadows() end).setOn(true)
+cx0 += 80
+chipRack = Chip(cx0, 44, '15볼', func() toggleRack() end)
+cx0 += 48
+chipAuto = Chip(cx0, 60, '자동 ON', func() toggleAuto() end).setOn(true)
+cx0 += 64
+Chip(cx0, 40, '램프', func() bumpLamps() end)
+cx0 += 44
+Chip(cx0, 40, '다시', func() rack() end)
+
+px.Text('누르고 떼기: 치기  T: 기울이기  Space: 자동 한 번  Q: 계조  V: 소리', '#9c8a70').setFont('galmuri', 12)
+    .setAnchor(0, 0.5).setXY(12, 464).setLayer('ui')
+let statusTxt = px.Text('', '#f0c878').setFont('galmuri', 12).setAnchor(1, 0.5).setXY(WIDTH - 12, 464).setLayer('ui')
+
+-- ---------------------------------------------------------------- 처음 판
+
+applyShadows()
+rack()
+
+-- ---------------------------------------------------------------- 매 프레임
+
+let lastMx = -1
+let lastMy = -1
+let idleT = 3.0
+let tilting = false
+let fpsClock = os.monotonic()
+let fpsCount = 0
+let fps = 0
+
+func angLerp(a, b, t)
+    let d = ((b - a + 540) % 360) - 180
+    return a + d * t
+end
+
+func placeCue(cue, ang, pull)
+    let ux = math.cos(ang)
+    let uy = math.sin(ang)
+    let d = BALL_R + 4 + pull * 42 + CUE_LEN / 2
+    cueStick.setXY(cue.getX() - ux * d, cue.getY() - uy * d).setRot(ang).show()
+    cueStick.toFront()
+end
+
+func shoot(cue, ang, speed)
+    placeCue(cue, ang, -0.1)                -- 큐 끝이 공에 닿은 자리에서 잠깐 멈췄다가 사라진다
+    hideGuide()
+    powerBack.hide()
+    powerBar.hide()
+    cue.setDx(math.cos(ang) * speed).setDy(math.sin(ang) * speed)
+    playSnd(SND_CUE, true)
+    shots += 1
+    if not broke then floatText('브레이크!', cue.getX() - 24, cue.getY() - 26, '#ffe08a') end
+    broke = true
+    strikeT = 0.12
+    restT = 0
+end
+
+func update(dt)
+    let t = px.time()
+
+    -- 1) 램프가 천천히 흔들린다(L로 세게)
+    lampAmp = math.max(3, lampAmp - lampAmp * dt * 0.4)
+    for lp in lamps do
+        lp.light.setXY(lp.bx + lampAmp * math.sin(t * 160 + lp.ph), CY + lampAmp * 0.45 * math.sin(t * 115 + lp.ph * 2))
+    end
+
+    -- 2) 기울이기: T를 누르는 동안 마우스 쪽(없으면 아래)으로 중력
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    let tiltNow = px.keyDown('t')
+    if tiltNow then
+        let gx = 0.0
+        let gy = 1.0
+        if mx >= 0 and my >= 0 then
+            let l = dist(CX, CY, mx, my)
+            if l > 4 then
+                gx = (mx - CX) / l
+                gy = (my - CY) / l
+            end
+        end
+        px.setGravity(gx * 320, gy * 320)
+    elseif tilting then
+        px.setGravity(0, 0)
+    end
+    tilting = tiltNow
+
+    -- 3) 공: 무늬를 몸에 맞추고, 아주 느린 공은 세운다
+    let moving = false
+    let alive = {}
+    for b in balls do
+        if not b.sinking then
+            let vx = b.getDx()
+            let vy = b.getDy()
+            if not tilting and vx * vx + vy * vy < 36 then
+                if vx ~= 0 or vy ~= 0 then b.setDx(0).setDy(0) end
+                vx = 0
+                vy = 0
+            end
+            if vx ~= 0 or vy ~= 0 then moving = true end
+            b.pvx = vx
+            b.pvy = vy
+            rollBall(b)
+            alive:push(b)
+        end
+    end
+    balls = alive
+    if sinkT > 0 then
+        sinkT -= dt
+        moving = true
+    end
+    if tilting then moving = true end
+
+    -- 4) 부딪힌 자리의 빛과 불꽃이 사그라든다
+    let keep = {}
+    for g in glints do
+        g.life -= dt
+        if g.life <= 0 then
+            g.light.remove()
+            g.spark.remove()
+        else
+            let u = g.life / 0.18
+            g.light.setIntensity(1.5 * g.power * u * u)
+            g.spark.setAlpha(u).setScale((0.6 + g.power) * (0.5 + u * 0.5))
+            keep:push(g)
+        end
+    end
+    glints = keep
+
+    -- 5) 마우스가 쉬는 시간(자동 연습은 마우스를 건드리지 않을 때만)
+    if mx ~= lastMx or my ~= lastMy or px.mouseDown('left') or px.mouseDown('right') then
+        idleT = 0
+    else
+        idleT += dt
+    end
+    lastMx = mx
+    lastMy = my
+
+    -- 6) 친 뒤의 큐
+    if strikeT > 0 then
+        strikeT -= dt
+        if strikeT <= 0 then
+            cueStick.hide()
+        end
+    end
+
+    -- 7) 판의 흐름
+    let cue = findCue()
+    if moving then
+        restT = 0
+        charging = false
+        power = 0
+        ai = nil
+        hideGuide()
+        powerBack.hide()
+        powerBar.hide()
+        if strikeT <= 0 then cueStick.hide() end
+    else
+        restT += dt
+        if potted >= total and rackT < 0 then
+            rackT = 1.6
+            floatText('한 판 끝! 샷 {shots}번', CX - 52, CY - 8, '#ffe08a')
+        end
+        if rackT >= 0 then
+            rackT -= dt
+            hideGuide()
+            cueStick.hide()
+            if rackT < 0 then rack() end
+        elseif cue == nil then
+            makeBall(0, HEAD_X, freeSpot(HEAD_X, CY))
+        else
+            -- 조준: 마우스가 판 위에서 움직이면 그쪽, 자동이면 AI가 돌린다
+            if ai == nil and mx >= 0 and my >= 0 and my < SCENE_H and idleT < 2.5 then
+                aimAng = math.atan(my - cue.getY(), mx - cue.getX())
+            end
+            if px.mousePressed('left') and my >= 0 and my < SCENE_H and ai == nil then
+                charging = true
+                power = 0
+            end
+            if charging then
+                if px.mouseDown('left') then power = math.min(1, power + dt * 0.95) end
+                if px.mousePressed('right') then
+                    charging = false
+                    power = 0
+                elseif px.mouseReleased('left') then
+                    charging = false
+                    if power > 0.03 then
+                        shoot(cue, aimAng, 160 + power * 1000)
+                        if autoOn then toggleAuto() end     -- 직접 치기 시작하면 자동 연습을 끈다
+                    end
+                    power = 0
+                end
+            end
+            if ai == nil and not charging and restT > 0.05 then
+                let want = px.keyPressed('space') or (autoOn and restT > 0.8 and idleT > 2.5)
+                if want then
+                    let plan = planShot(cue)
+                    if plan ~= nil then
+                        ai = {from = aimAng, to = plan.ang, speed = plan.speed, t = 0}
+                    end
+                end
+            end
+            let pull = power
+            if ai ~= nil then
+                ai.t += dt
+                let u = math.min(1, ai.t / 0.4)
+                aimAng = angLerp(ai.from, ai.to, u * u * (3 - 2 * u))
+                if ai.t > 0.4 then pull = math.min(1, (ai.t - 0.4) / 0.4) * (ai.speed - 160) / 1000 end
+                if ai.t >= 0.85 then
+                    shoot(cue, ai.to, ai.speed)
+                    ai = nil
+                end
+            end
+            if strikeT <= 0 then                -- 이 프레임에 쳤으면 shoot이 큐를 놓았다
+                placeCue(cue, aimAng, pull)
+                showGuide(cue.getX(), cue.getY(), aimAng)
+                if charging or (ai ~= nil and ai.t > 0.4) then
+                    powerBack.setXY(cue.getX(), cue.getY() + 16).show()
+                    powerBar.setXY(cue.getX() - 21, cue.getY() + 16).setScaleX(math.max(0.02, pull)).show()
+                else
+                    powerBack.hide()
+                    powerBar.hide()
+                end
+            end
+        end
+    end
+
+    -- 8) 키
+    if px.keyPressed('1') then setView(0) end
+    if px.keyPressed('2') then setView(1) end
+    if px.keyPressed('3') then setView(2) end
+    if px.keyPressed('4') then setView(3) end
+    if px.keyPressed('5') then setView(4) end
+    if px.keyPressed('n') then toggleNormals() end
+    if px.keyPressed('s') then cycleShadows() end
+    if px.keyPressed('m') then toggleRack() end
+    if px.keyPressed('a') then toggleAuto() end
+    if px.keyPressed('l') then bumpLamps() end
+    if px.keyPressed('v') then soundOn = not soundOn end
+    if px.keyPressed('r') then rack() end
+    if px.keyPressed('q') then
+        quantize = if quantize == 0 then 6 else 0
+        applyLighting()
+    end
+
+    -- 9) 상태
+    fpsCount += 1
+    let now = os.monotonic()
+    if now - fpsClock >= 0.5 then
+        fps = math.floor(fpsCount / (now - fpsClock) + 0.5)
+        fpsCount = 0
+        fpsClock = now
+    end
+    let mute = if soundOn then '' else '  소리 끔'
+    let fpsS = if fps > 0 then '  {fps}fps' else ''
+    statusTxt.setText('넣은 공 {potted}/{total}  샷 {shots}{mute}{fpsS}')
+end
+
+px.run(update)

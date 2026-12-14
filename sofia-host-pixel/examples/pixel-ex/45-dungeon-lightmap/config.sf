@@ -1,0 +1,6 @@
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 400
+const FPS = 60
+const TITLE = '45 어둠 속 등불 던전 (2D 라이트맵)'
+const BACKGROUND = '#05070e'

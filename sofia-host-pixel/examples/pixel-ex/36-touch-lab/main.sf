@@ -1,0 +1,188 @@
+-- 36-touch-lab: 객체 누르기 onTap, onTouch (규격 4.2)
+-- 조작: 마우스 왼쪽 버튼이나 손가락으로 누르고 끌기, R(카드 다시 놓기), Esc 끝내기
+-- 보여 주는 것:
+--   1. onTap 버튼: 누르는 순간 한 번. 버튼 위의 글자는 메서드가 없어 누르기를 막지 않는다
+--   2. 떼야 눌리는 버튼: onTouch의 'end'에서 e.inside를 본다(밖으로 끌어 떼면 취소)
+--   3. 그룹 버튼: 판·아이콘·글자를 묶은 Group에 onTap. 어느 것을 눌러도 그룹이 받는다
+--   4. 카드 끌기: 'begin'에 toFront, 'move'의 e.dx·e.dy로 옮기기, 휴지통 위에서 떼면 사라진다
+--   5. 슬라이더: 손잡이가 누름을 잡아, 막대 밖으로 빨리 끌어도 따라온다('cancel'도 받는다)
+--   6. 손가락 여럿: 카드와 슬라이더를 손가락마다 따로 끈다(e.id)
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const PANEL = '#1b2345'
+const EDGE = '#334073'
+const SUB = '#8a93b8'
+const WHITE = '#ffffff'
+const INK = '#141a33'
+const GOLD = '#f7d84a'
+const BLUE = '#3f6fd8'
+const GREEN = '#4aa85a'
+const RED = '#e0525a'
+const DIM = '#555c7a'
+
+func panel(x, y, w, h, title)
+    px.Rect(w, h, PANEL).setLineColor(EDGE).setAnchor(0, 0).setXY(x, y)
+    px.Text(title, GOLD).setAnchor(0, 0).setXY(x + 6, y + 5)
+end
+
+let status = px.Text('press, drag, or tap anything', SUB).setAnchor(0, 0).setXY(8, HEIGHT - 13)
+let fingers = px.Text('', SUB).setAnchor(1, 0).setXY(WIDTH - 8, HEIGHT - 13)
+
+func say(s)
+    status.setText(s)
+end
+
+-- 1. onTap 버튼 ------------------------------------------------------------------------------
+panel(8, 8, 150, 140, '1 onTap')
+let count = 0
+let countText = px.Text('0', WHITE).setScale(3).setXY(83, 62)
+
+class TapButton(px.RoundRect)
+    let step = 0
+    func init(label, step, x, y)
+        super.init(56, 24, BLUE)
+        self.step = step
+        self.setXY(x, y)
+        px.Text(label, WHITE).setXY(x, y)       -- 버튼 위의 글자: 메서드가 없어 누르기를 막지 않는다
+    end
+    func onTap(e)
+        count += self.step
+        countText.setText('{count}')
+        self.flash(WHITE, 0.12)
+        say('onTap  id {e.id}  at {e.x}, {e.y}')
+    end
+end
+
+TapButton('-1', -1, 50, 118)
+TapButton('+1', 1, 116, 118)
+
+-- 2. 떼야 눌리는 버튼 ----------------------------------------------------------------------------
+panel(165, 8, 150, 140, '2 release inside')
+let shots = 0
+let tries = 0
+let shotText = px.Text('0 of 0', WHITE).setScale(2).setXY(240, 62)
+
+class SafeButton(px.RoundRect)
+    func init(x, y)
+        super.init(116, 30, GREEN)
+        self.setXY(x, y)
+        px.Text('PRESS + RELEASE', WHITE).setXY(x, y)
+    end
+    func onTouch(e)
+        if e.phase == 'begin' then
+            self.setScale(0.92)
+        elseif e.phase == 'move' then
+            self.setColor(if e.inside then GREEN else RED)     -- 밖이면 빨갛게: 떼면 취소
+        else
+            self.setScale(1).setColor(GREEN)
+            if e.phase == 'end' then
+                tries += 1
+                if e.inside then
+                    shots += 1
+                    self.flash(WHITE, 0.12)
+                end
+                shotText.setText('{shots} of {tries}')
+            end
+        end
+        say('onTouch {e.phase}  id {e.id}  at {e.x}, {e.y}  inside {e.inside}')
+    end
+end
+
+SafeButton(240, 118)
+
+-- 3. 그룹 버튼 -------------------------------------------------------------------------------
+panel(322, 8, 150, 140, '3 Group.onTap')
+let bulb = px.Circle(22, GOLD).setXY(397, 66).setAlpha(0.15)
+
+class LampSwitch(px.Group)
+    let on = false
+    let icon = nil
+    func init(x, y)
+        super.init()
+        self.setXY(x, y)
+        let plate = px.RoundRect(120, 30, '#2a3566').setLineColor(EDGE)
+        self.icon = px.Circle(6, DIM)
+        let label = px.Text('LAMP', WHITE)
+        self.add(plate, self.icon, label)       -- (add는 그룹의 (0, 0)에 놓는다: 자리는 그다음에)
+        self.icon.setX(-38)
+        label.setX(8)
+    end
+    func onTap(e)                               -- 판, 아이콘, 글자 어느 것을 눌러도 그룹이 받는다
+        self.on = not self.on
+        self.icon.setColor(if self.on then GOLD else DIM)
+        bulb.setAlpha(if self.on then 1 else 0.15)
+        say('Group onTap  at {e.x}, {e.y}  lamp {if self.on then 'on' else 'off'}')
+    end
+end
+
+LampSwitch(397, 118)
+
+-- 4. 카드 끌기 -------------------------------------------------------------------------------
+panel(8, 155, 307, 145, '4 drag cards to the bin')
+let bin = px.Rect(64, 56, '#2a1f33').setLineColor(RED).setXY(266, 236)
+px.Text('BIN', RED).setXY(266, 236)
+
+class Card(px.Group)
+    func init(name, color, x, y)
+        super.init()
+        self.setXY(x, y)
+        let face = px.Rect(42, 56, color).setLineColor(WHITE)
+        let label = px.Text(name, INK)
+        self.add(face, label)
+    end
+    func onTouch(e)
+        if e.phase == 'begin' then
+            self.toFront().setScale(1.1)        -- 잡은 카드를 맨 위로
+        elseif e.phase == 'move' then
+            self.setXY(self.getX() + e.dx, self.getY() + e.dy)
+        else
+            self.setScale(1)
+            if e.phase == 'end' and bin.hitsPoint(e.x, e.y) then
+                self.shift({time = 0.2, scale = 0, onEnd = func(o) o.remove() end})
+            end
+        end
+        say('Card onTouch {e.phase}  id {e.id}  moved {e.dx}, {e.dy}')
+    end
+end
+
+let cards = {}
+
+func deal()
+    for c in cards do c.remove() end
+    cards = {}
+    cards:push(Card('A', '#f2c14e', 50, 236))
+    cards:push(Card('B', '#7fd6c0', 105, 236))
+    cards:push(Card('C', '#f08a9a', 160, 236))
+end
+
+deal()
+
+-- 5. 슬라이더 --------------------------------------------------------------------------------
+panel(322, 155, 150, 145, '5 slider')
+const LEFT = 344
+const RIGHT = 450
+px.Rect(RIGHT - LEFT, 4, EDGE).setXY((LEFT + RIGHT) / 2, 268)
+let dot = px.Circle(10, BLUE).setXY(397, 214)
+
+class Knob(px.Circle)
+    func onTouch(e)
+        if e.phase == 'begin' then self.setScale(1.3) end
+        if e.phase == 'begin' or e.phase == 'move' then
+            let x = math.clamp(e.x, LEFT, RIGHT)    -- 밖으로 끌어도 누름을 잡고 있다
+            self.setX(x)
+            dot.setScale(0.3 + 2 * (x - LEFT) / (RIGHT - LEFT))
+        else
+            self.setScale(1)                    -- 'end'와 'cancel'
+        end
+        say('Knob onTouch {e.phase}  id {e.id}  at {e.x}, {e.y}')
+    end
+end
+
+Knob(8, WHITE).setXY(397, 268)
+
+-- 6. 손가락 수와 R --------------------------------------------------------------------------
+px.run(func(dt)
+    fingers.setText('fingers {len(px.touches())}')
+    if px.keyPressed('r') then deal() end
+end)

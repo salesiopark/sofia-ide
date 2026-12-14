@@ -1,0 +1,149 @@
+-- 무중력 컬링장. 밀대 한 번으로 원반 무더기에 운동량을 전달한다.
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const COLS = 40
+const ROWS = 30
+const PER_NET = 40
+const TARGET = PER_NET * 3
+const LIMIT = 60
+const ICE = '#bdecec'
+const GOLD = '#ffca64'
+const COLORS = {'#5ec4ce', '#8bd6d7', '#4ba8be', '#99e3d3'}
+let pucks = {}
+let nets = {}
+let score = 0
+let timeLeft = LIMIT
+let running = true
+let dashTime = 0
+let cooldown = 0
+let faceX = 1
+let faceY = 0
+px.setGravity(0, 0)
+
+px.Text('PUCK RUSH', ICE).setAnchor(0, 0).setScale(2).setXY(12, 8)
+let hud = px.Text('', ICE).setAnchor(1, 0).setXY(WIDTH - 12, 11)
+let outcome = px.Text('', GOLD).setLayer('ui').setScale(2).setXY(WIDTH / 2, HEIGHT / 2)
+px.Text('ARROWS: SKATE    Z: DASH    X: RESTART', ICE).setAnchor(0, 1).setXY(12, HEIGHT - 6)
+let charge = px.Text('', GOLD).setAnchor(1, 1).setXY(WIDTH - 12, HEIGHT - 6)
+func updateScore()
+    hud.setText('GOALS {score}/{TARGET}    TIME {math.ceil(timeLeft)}')
+end
+
+-- 빙판 표시에는 몸을 붙이지 않는다. 골문 이외의 가장자리는 반발력이 있는 벽이다.
+px.Rect(536, 300, '#193647').setXY(280, 184)
+px.Circle(67, nil).setLineColor('#315163').setXY(280, 184)
+px.Rect(1, 300, '#315163').setXY(280, 184)
+func rail(x, y, w, h)
+    px.Rect(w, h, '#508196').setXY(x, y).setBody('static', {bounce = 0.65, friction = 0.1})
+end
+rail(280, 32, 544, 8)
+rail(280, 336, 544, 8)
+rail(10, 184, 8, 304)
+rail(550, 50, 8, 36)
+rail(550, 136, 8, 40)
+rail(550, 232, 8, 40)
+rail(550, 318, 8, 36)
+rail(560, 184, 4, 300)
+-- 각 골문은 40개가 차면 단단한 벽으로 바뀐다. 다음 무더기는 다른 높이에서 밀어야 한다.
+func openNet(net)
+    net.count = 0
+    net.label.setText('{PER_NET}')
+    net.body.setColor('#d69a43').setBody('static', {sensor = true, ignore = {'striker'}, onHit = func(me, puck, nx, ny)
+        if not running or net.count >= PER_NET or puck.getTag() ~= 'puck' then return end
+        puck.remove()
+        net.count += 1
+        score += 1
+        net.label.setText('{PER_NET - net.count}')
+        if net.count == PER_NET then
+            me.setColor('#508196').setBody('static')
+        end
+        if score == TARGET then
+            running = false
+            outcome.setText('RINK CLEARED!   X: PLAY AGAIN')
+        end
+        updateScore()
+    end})
+end
+for y in {92, 184, 276} do
+    let body = px.Rect(12, 56, GOLD).setXY(551, y)
+    let label = px.Text('', GOLD).setLayer('ui').setXY(526, y)
+    nets:push({body = body, label = label, count = 0})
+end
+let striker = px.Rect(14, 50, GOLD).setLineColor('#fff1c7').setTag('striker')
+
+func restart()
+    for p in pucks do
+        if p.getBody() ~= nil then p.remove() end
+    end
+    pucks = {}
+    for net in nets do openNet(net) end
+    for row = 0, ROWS - 1 do
+        for col = 0, COLS - 1 do
+            let x = 181 + 7 * col + (row % 2) * 3
+            let y = 82 + 7 * row
+            let puck = px.Circle(2, COLORS[(row + col // 5) % len(COLORS)]).setXY(x, y)
+            puck.setTag('puck').setBody('dynamic', {bounce = 0.64, friction = 0.1, damping = 0.42, rotate = true})
+            pucks:push(puck)
+        end
+    end
+    striker.removeBody().setXY(110, 184).setBody('kinematic')
+    timeLeft = LIMIT
+    running = true
+    score = 0
+    dashTime = 0
+    cooldown = 0
+    faceX = 1
+    faceY = 0
+    outcome.setText('')
+    charge.setText('DASH READY')
+    updateScore()
+end
+restart()
+px.run(func(dt)
+    if px.pressed('b') then
+        restart()
+        return
+    end
+    if not running then return end
+    let x = 0
+    let y = 0
+    if px.down('left') then x -= 1 end
+    if px.down('right') then x += 1 end
+    if px.down('up') then y -= 1 end
+    if px.down('down') then y += 1 end
+    if x ~= 0 and y ~= 0 then
+        x *= 0.7071
+        y *= 0.7071
+    end
+    if dashTime <= 0 and (x ~= 0 or y ~= 0) then
+        faceX = x
+        faceY = y
+    end
+    if px.pressed('a') and cooldown <= 0 then
+        dashTime = 0.22
+        cooldown = 1
+        charge.setText('RECHARGING')
+    end
+    let speed = 150
+    if dashTime > 0 then
+        speed = 440
+        x = faceX
+        y = faceY
+        dashTime -= dt
+    end
+    -- kinematic 몸의 프레임 변위가 실제 충돌 속도가 된다.
+    striker.setXY(math.max(22, math.min(536, striker.getX() + x * speed * dt)),
+        math.max(62, math.min(306, striker.getY() + y * speed * dt)))
+    if cooldown > 0 then
+        cooldown -= dt
+        if cooldown <= 0 then charge.setText('DASH READY') end
+    end
+    let lastSecond = math.ceil(timeLeft)
+    timeLeft = math.max(0, timeLeft - dt)
+    if timeLeft == 0 then
+        running = false
+        outcome.setText('TIME UP   X: TRY AGAIN')
+    end
+    if math.ceil(timeLeft) ~= lastSecond then updateScore() end
+end)

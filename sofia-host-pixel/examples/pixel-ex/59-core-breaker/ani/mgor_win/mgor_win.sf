@@ -1,0 +1,405 @@
+-- 복합개체 편집기가 만든 모듈입니다. 고치지 말고 편집기에서 다시 내보내세요.
+-- 쓰기: import ani.mgor_win.mgor_win   let h = mgor_win.spawn(x, y)   h.play('win')
+-- 부품 21개, 클립 1개, 원본 ani-mgor_win.json (60 FPS로 만들었습니다)
+import pixel as px
+
+class MgorWin(px.Group)
+    let parts = nil
+    let clock = nil
+    let clipName = nil
+    let onEvent = nil
+    let gen = 0
+    func init()
+        super.init()
+        self.parts = {=}
+        let p_root = px.Group()
+        self.add(p_root)
+        self.parts['root'] = p_root
+        let p_bg = px.Image(here('bg.png'))
+        p_root.add(p_bg)
+        self.parts['bg'] = p_bg
+        let p_lamp_glow = px.Image(here('lamp_glow.png'))
+        p_root.add(p_lamp_glow)
+        self.parts['lamp_glow'] = p_lamp_glow
+        let p_smoke_l = px.Image(here('smoke.png'))
+        p_root.add(p_smoke_l)
+        self.parts['smoke_l'] = p_smoke_l
+        let p_smoke_gun = px.Image(here('smoke.png'))
+        p_root.add(p_smoke_gun)
+        self.parts['smoke_gun'] = p_smoke_gun
+        let p_torso_piv = px.Group()
+        p_root.add(p_torso_piv)
+        self.parts['torso_piv'] = p_torso_piv
+        let p_cannon_piv = px.Group()
+        p_torso_piv.add(p_cannon_piv)
+        self.parts['cannon_piv'] = p_cannon_piv
+        let p_cannon = px.Image(here('cannon.png'))
+        p_cannon_piv.add(p_cannon)
+        self.parts['cannon'] = p_cannon
+        let p_muzzle_glow = px.Image(here('muzzle_glow.png'))
+        p_cannon_piv.add(p_muzzle_glow)
+        self.parts['muzzle_glow'] = p_muzzle_glow
+        let p_flame_glow = px.Image(here('flame_glow.png'))
+        p_torso_piv.add(p_flame_glow)
+        self.parts['flame_glow'] = p_flame_glow
+        let p_torso = px.Image(here('torso.png'))
+        p_torso_piv.add(p_torso)
+        self.parts['torso'] = p_torso
+        let p_core_glow = px.Image(here('core_glow.png'))
+        p_torso_piv.add(p_core_glow)
+        self.parts['core_glow'] = p_core_glow
+        let p_arm_up_piv = px.Group()
+        p_torso_piv.add(p_arm_up_piv)
+        self.parts['arm_up_piv'] = p_arm_up_piv
+        let p_arm_up = px.Image(here('arm_up.png'))
+        p_arm_up_piv.add(p_arm_up)
+        self.parts['arm_up'] = p_arm_up
+        let p_spark_up = px.Image(here('spark_up.png'))
+        p_arm_up_piv.add(p_spark_up)
+        self.parts['spark_up'] = p_spark_up
+        let p_head_piv = px.Group()
+        p_torso_piv.add(p_head_piv)
+        self.parts['head_piv'] = p_head_piv
+        let p_head = px.Image(here('head.png'))
+        p_head_piv.add(p_head)
+        self.parts['head'] = p_head
+        let p_eyes_glow = px.Image(here('eyes_glow.png'))
+        p_head_piv.add(p_eyes_glow)
+        self.parts['eyes_glow'] = p_eyes_glow
+        let p_arm_chest_piv = px.Group()
+        p_torso_piv.add(p_arm_chest_piv)
+        self.parts['arm_chest_piv'] = p_arm_chest_piv
+        let p_arm_chest = px.Image(here('arm_chest.png'))
+        p_arm_chest_piv.add(p_arm_chest)
+        self.parts['arm_chest'] = p_arm_chest
+        let p_jet_chest = px.Image(here('jet_chest.png'))
+        p_arm_chest_piv.add(p_jet_chest)
+        self.parts['jet_chest'] = p_jet_chest
+        self.clock = px.Group()
+        self.add(self.clock)
+        self.reset()
+    end
+
+    -- 부품 하나(이름은 편집기의 부품 이름)
+    func part(id)
+        return self.parts[id]
+    end
+
+    -- 움직임을 멈추고 모든 부품을 처음 자세로 되돌린다
+    func reset()
+        self.stop()
+        let p_root = self.parts['root']
+        p_root.setXY(0, 0)
+        p_root.setRot(0)
+        p_root.setScaleX(1)
+        p_root.setScaleY(1)
+        p_root.setAlpha(1)
+        p_root.show()
+        p_root.stopMove()
+        let p_bg = self.parts['bg']
+        p_bg.setXY(0, 0)
+        p_bg.setRot(0)
+        p_bg.setScaleX(1)
+        p_bg.setScaleY(1)
+        p_bg.setAlpha(1)
+        p_bg.show()
+        p_bg.stopMove()
+        let p_lamp_glow = self.parts['lamp_glow']
+        p_lamp_glow.setXY(280, -122)
+        p_lamp_glow.setRot(0)
+        p_lamp_glow.setScaleX(1)
+        p_lamp_glow.setScaleY(1)
+        p_lamp_glow.setAlpha(0.4)
+        p_lamp_glow.show()
+        p_lamp_glow.stopMove()
+        let p_smoke_l = self.parts['smoke_l']
+        p_smoke_l.setAnchor(0.5, 0.75)
+        p_smoke_l.setXY(-46, -134)
+        p_smoke_l.setRot(-12)
+        p_smoke_l.setScaleX(0.85)
+        p_smoke_l.setScaleY(0.85)
+        p_smoke_l.setAlpha(0.15)
+        p_smoke_l.show()
+        p_smoke_l.stopMove()
+        let p_smoke_gun = self.parts['smoke_gun']
+        p_smoke_gun.setAnchor(0.5, 0.75)
+        p_smoke_gun.setXY(54, -220)
+        p_smoke_gun.setRot(8)
+        p_smoke_gun.setScaleX(0.75)
+        p_smoke_gun.setScaleY(0.75)
+        p_smoke_gun.setAlpha(0.15)
+        p_smoke_gun.show()
+        p_smoke_gun.stopMove()
+        let p_torso_piv = self.parts['torso_piv']
+        p_torso_piv.setXY(0, 86)
+        p_torso_piv.setRot(0)
+        p_torso_piv.setScaleX(1)
+        p_torso_piv.setScaleY(1)
+        p_torso_piv.setAlpha(1)
+        p_torso_piv.show()
+        p_torso_piv.stopMove()
+        let p_cannon_piv = self.parts['cannon_piv']
+        p_cannon_piv.setXY(112, -188)
+        p_cannon_piv.setRot(0)
+        p_cannon_piv.setScaleX(1)
+        p_cannon_piv.setScaleY(1)
+        p_cannon_piv.setAlpha(1)
+        p_cannon_piv.show()
+        p_cannon_piv.stopMove()
+        let p_cannon = self.parts['cannon']
+        p_cannon.setAnchor(0.49, 0.62)
+        p_cannon.setXY(0.69, -0.82)
+        p_cannon.setRot(0)
+        p_cannon.setScaleX(1)
+        p_cannon.setScaleY(1)
+        p_cannon.setAlpha(1)
+        p_cannon.show()
+        p_cannon.stopMove()
+        let p_muzzle_glow = self.parts['muzzle_glow']
+        p_muzzle_glow.setXY(-57.5, -98.5)
+        p_muzzle_glow.setRot(0)
+        p_muzzle_glow.setScaleX(1)
+        p_muzzle_glow.setScaleY(1)
+        p_muzzle_glow.setAlpha(0.65)
+        p_muzzle_glow.show()
+        p_muzzle_glow.stopMove()
+        let p_flame_glow = self.parts['flame_glow']
+        p_flame_glow.setAnchor(0.5, 0.8)
+        p_flame_glow.setXY(80.5, -193.2)
+        p_flame_glow.setRot(14)
+        p_flame_glow.setScaleX(1)
+        p_flame_glow.setScaleY(1)
+        p_flame_glow.setAlpha(0.75)
+        p_flame_glow.show()
+        p_flame_glow.stopMove()
+        let p_torso = self.parts['torso']
+        p_torso.setAnchor(0.4, 0.91)
+        p_torso.setXY(0.8, 0.03)
+        p_torso.setRot(0)
+        p_torso.setScaleX(1)
+        p_torso.setScaleY(1)
+        p_torso.setAlpha(1)
+        p_torso.show()
+        p_torso.stopMove()
+        let p_core_glow = self.parts['core_glow']
+        p_core_glow.setXY(51.5, -118.5)
+        p_core_glow.setRot(0)
+        p_core_glow.setScaleX(1)
+        p_core_glow.setScaleY(1)
+        p_core_glow.setAlpha(0.55)
+        p_core_glow.show()
+        p_core_glow.stopMove()
+        let p_arm_up_piv = self.parts['arm_up_piv']
+        p_arm_up_piv.setXY(-112, -132)
+        p_arm_up_piv.setRot(0)
+        p_arm_up_piv.setScaleX(1)
+        p_arm_up_piv.setScaleY(1)
+        p_arm_up_piv.setAlpha(1)
+        p_arm_up_piv.show()
+        p_arm_up_piv.stopMove()
+        let p_arm_up = self.parts['arm_up']
+        p_arm_up.setAnchor(0.63, 0.83)
+        p_arm_up.setXY(0.67, 0.57)
+        p_arm_up.setRot(0)
+        p_arm_up.setScaleX(1)
+        p_arm_up.setScaleY(1)
+        p_arm_up.setAlpha(1)
+        p_arm_up.show()
+        p_arm_up.stopMove()
+        let p_spark_up = self.parts['spark_up']
+        p_spark_up.setXY(-16.5, -82.5)
+        p_spark_up.setRot(0)
+        p_spark_up.setScaleX(1)
+        p_spark_up.setScaleY(1)
+        p_spark_up.setAlpha(0.75)
+        p_spark_up.show()
+        p_spark_up.stopMove()
+        let p_head_piv = self.parts['head_piv']
+        p_head_piv.setXY(4, -152)
+        p_head_piv.setRot(0)
+        p_head_piv.setScaleX(1)
+        p_head_piv.setScaleY(1)
+        p_head_piv.setAlpha(1)
+        p_head_piv.show()
+        p_head_piv.stopMove()
+        let p_head = self.parts['head']
+        p_head.setAnchor(0.43, 0.76)
+        p_head.setXY(0.55, 0.76)
+        p_head.setRot(0)
+        p_head.setScaleX(1)
+        p_head.setScaleY(1)
+        p_head.setAlpha(1)
+        p_head.show()
+        p_head.stopMove()
+        let p_eyes_glow = self.parts['eyes_glow']
+        p_eyes_glow.setXY(-3.5, -43.5)
+        p_eyes_glow.setRot(0)
+        p_eyes_glow.setScaleX(1)
+        p_eyes_glow.setScaleY(1)
+        p_eyes_glow.setAlpha(0.65)
+        p_eyes_glow.show()
+        p_eyes_glow.stopMove()
+        let p_arm_chest_piv = self.parts['arm_chest_piv']
+        p_arm_chest_piv.setXY(152, -70)
+        p_arm_chest_piv.setRot(0)
+        p_arm_chest_piv.setScaleX(1)
+        p_arm_chest_piv.setScaleY(1)
+        p_arm_chest_piv.setAlpha(1)
+        p_arm_chest_piv.show()
+        p_arm_chest_piv.stopMove()
+        let p_arm_chest = self.parts['arm_chest']
+        p_arm_chest.setAnchor(0.69, 0.39)
+        p_arm_chest.setXY(0.64, 0.27)
+        p_arm_chest.setRot(0)
+        p_arm_chest.setScaleX(1)
+        p_arm_chest.setScaleY(1)
+        p_arm_chest.setAlpha(1)
+        p_arm_chest.show()
+        p_arm_chest.stopMove()
+        let p_jet_chest = self.parts['jet_chest']
+        p_jet_chest.setXY(-28.5, 16.5)
+        p_jet_chest.setRot(0)
+        p_jet_chest.setScaleX(1)
+        p_jet_chest.setScaleY(1)
+        p_jet_chest.setAlpha(0.75)
+        p_jet_chest.show()
+        p_jet_chest.stopMove()
+    end
+
+    -- 모든 부품의 움직임을 멈춘다(자세는 그대로)
+    func stop()
+        self.gen = self.gen + 1
+        self.clock.stopShift()
+        self.clipName = nil
+        for _, p in self.parts do
+            p.stopShift()
+        end
+    end
+
+    -- 일시 정지와 이어가기(클립, 부품의 움직임, 스프라이트)
+    func pause()
+        self.clock.pauseShift()
+        for _, p in self.parts do
+            p.pauseShift()
+        end
+    end
+
+    func resume()
+        self.clock.resumeShift()
+        for _, p in self.parts do
+            p.resumeShift()
+        end
+    end
+
+    -- 지금 돌고 있는 클립의 이름(없으면 nil)
+    func playing()
+        return self.clipName
+    end
+
+    -- 클립을 처음 자세에서 시작한다. loops: 되풀이 횟수(없으면 편집기에서 정한 대로), onEnd(h): 끝났을 때
+    func play(name, loops = nil, onEnd = nil)
+        self.reset()
+        self.clipName = name
+        if name == 'win' then
+            self.play_win(loops, onEnd)
+        else
+            self.clipName = nil
+            error('모르는 클립: {name}', 2)
+        end
+    end
+
+    func play_win(loops, onEnd)
+        let me = self
+        let gen = self.gen
+        let laps = if loops == nil then math.HUGE else loops
+        let p_lamp_glow = self.parts['lamp_glow']
+        let p_smoke_l = self.parts['smoke_l']
+        let p_smoke_gun = self.parts['smoke_gun']
+        let p_torso_piv = self.parts['torso_piv']
+        let p_cannon_piv = self.parts['cannon_piv']
+        let p_muzzle_glow = self.parts['muzzle_glow']
+        let p_flame_glow = self.parts['flame_glow']
+        let p_core_glow = self.parts['core_glow']
+        let p_arm_up_piv = self.parts['arm_up_piv']
+        let p_spark_up = self.parts['spark_up']
+        let p_head_piv = self.parts['head_piv']
+        let p_eyes_glow = self.parts['eyes_glow']
+        let p_arm_chest_piv = self.parts['arm_chest_piv']
+        let p_jet_chest = self.parts['jet_chest']
+        p_lamp_glow.setAlpha(0.25)
+        p_smoke_l.setY(-128)
+        p_smoke_l.setScaleX(0.72)
+        p_smoke_l.setScaleY(0.72)
+        p_smoke_l.setAlpha(0)
+        p_smoke_gun.setY(-222)
+        p_smoke_gun.setAlpha(0.45)
+        p_torso_piv.setY(86)
+        p_torso_piv.setScaleX(1)
+        p_torso_piv.setScaleY(1)
+        p_cannon_piv.setRot(0)
+        p_muzzle_glow.setAlpha(0.45)
+        p_flame_glow.setScaleY(0.88)
+        p_flame_glow.setAlpha(0.55)
+        p_core_glow.setAlpha(0.4)
+        p_arm_up_piv.setY(-132)
+        p_arm_up_piv.setRot(2)
+        p_spark_up.setAlpha(0.45)
+        p_head_piv.setRot(0)
+        p_head_piv.setScaleY(1)
+        p_eyes_glow.setAlpha(0.5)
+        p_arm_chest_piv.setX(152)
+        p_arm_chest_piv.setRot(0)
+        p_jet_chest.setAlpha(0.55)
+        p_lamp_glow.shift({{time = 8 / 60, alpha = 0.284}, {time = 7 / 60, alpha = 0.3594}, {time = 8 / 60, alpha = 0.4797}, {time = 7 / 60, alpha = 0.6}, {time = 8 / 60, alpha = 0.7367}, {time = 7 / 60, alpha = 0.8406}, {time = 8 / 60, alpha = 0.9236}, {time = 7 / 60, alpha = 0.95}, {time = 8 / 60, alpha = 0.916}, {time = 7 / 60, alpha = 0.8406}, {time = 8 / 60, alpha = 0.7203}, {time = 7 / 60, alpha = 0.6}, {time = 8 / 60, alpha = 0.4633}, {time = 7 / 60, alpha = 0.3594}, {time = 8 / 60, alpha = 0.2764}, {time = 7 / 60, alpha = 0.25}}, laps)
+        p_smoke_l.shift({{time = 4 / 60, y = -131.1727, scaleX = 0.7663, scaleY = 0.7636, alpha = 0.036}, {time = 0.05, y = -133.481, scaleX = 0.7999, scaleY = 0.7954, alpha = 0.1016}, {time = 4 / 60, y = -136.4638, scaleX = 0.8434, scaleY = 0.8364, alpha = 0.2221}, {time = 0.05, y = -138.6298, scaleX = 0.875, scaleY = 0.8662, alpha = 0.325}, {time = 1 / 60, y = -139.3382, scaleX = 0.8853, scaleY = 0.8759, alpha = 0.3598}, {time = 0.05, y = -141.4228, scaleX = 0.9157, scaleY = 0.9046, alpha = 0.4605}, {time = 0.05, y = -143.4464, scaleX = 0.9453, scaleY = 0.9324, alpha = 0.5484}, {time = 4 / 60, y = -146.0496, scaleX = 0.9832, scaleY = 0.9682, alpha = 0.6292}, {time = 0.05, y = -147.9308, scaleX = 1.0107, scaleY = 0.994, alpha = 0.65}, {time = 2 / 60, y = -149.151, scaleX = 1.0285, scaleY = 1.0108, alpha = 0.649}, {time = 7 / 60, y = -153.2084, scaleX = 1.0876, scaleY = 1.0666, alpha = 0.6305}, {time = 8 / 60, y = -157.4386, scaleX = 1.1493, scaleY = 1.1248, alpha = 0.5862}, {time = 1 / 60, y = -157.9369, scaleX = 1.1566, scaleY = 1.1316, alpha = 0.5793}, {time = 8 / 60, y = -161.679, scaleX = 1.2112, scaleY = 1.1831, alpha = 0.5161}, {time = 0.1, y = -164.2008, scaleX = 1.2479, scaleY = 1.2178, alpha = 0.4626}, {time = 0.05, y = -165.3702, scaleX = 1.265, scaleY = 1.2338, alpha = 0.435}, {time = 0.15, y = -168.5124, scaleX = 1.3108, scaleY = 1.277, alpha = 0.3539}, {time = 2 / 60, y = -169.1361, scaleX = 1.3199, scaleY = 1.2856, alpha = 0.337}, {time = 7 / 60, y = -171.1054, scaleX = 1.3486, scaleY = 1.3127, alpha = 0.2838}, {time = 8 / 60, y = -172.9494, scaleX = 1.3755, scaleY = 1.3381, alpha = 0.2395}, {time = 0.15, y = -174.5052, scaleX = 1.3982, scaleY = 1.3594, alpha = 0.22}, {time = 0.05, y = -174.9018, scaleX = 1.404, scaleY = 1.3649, alpha = 0.2088}, {time = 0.05, y = -175.2373, scaleX = 1.4089, scaleY = 1.3695, alpha = 0.1798}, {time = 2 / 60, y = -175.4272, scaleX = 1.4116, scaleY = 1.3721, alpha = 0.1539}, {time = 0.05, y = -175.661, scaleX = 1.4151, scaleY = 1.3753, alpha = 0.11}, {time = 0.05, y = -175.8339, scaleX = 1.4176, scaleY = 1.3777, alpha = 0.0661}, {time = 0.05, y = -175.9458, scaleX = 1.4192, scaleY = 1.3793, alpha = 0.0289}, {time = 2 / 60, y = -175.9864, scaleX = 1.4198, scaleY = 1.3798, alpha = 0.0112}, {time = 2 / 60, y = -176, scaleX = 1.42, scaleY = 1.38, alpha = 0.0013}, {time = 1 / 60, y = -128, scaleX = 0.72, scaleY = 0.72, alpha = 0}}, laps)
+        p_smoke_gun.shift({{time = 7 / 60, y = -224.8475, alpha = 0.4325}, {time = 8 / 60, y = -228.1017, alpha = 0.3775}, {time = 7 / 60, y = -230.9492, alpha = 0.309}, {time = 8 / 60, y = -234.2034, alpha = 0.2193}, {time = 7 / 60, y = -237.0508, alpha = 0.141}, {time = 7 / 60, y = -239.8983, alpha = 0.0725}, {time = 8 / 60, y = -243.1525, alpha = 0.0175}, {time = 7 / 60, y = -246, alpha = 0}, {time = 1 / 60, y = -204}, {time = 0.05, y = -205.755, alpha = 0.0231}, {time = 0.05, y = -207.42, alpha = 0.0842}, {time = 2 / 60, y = -208.48, alpha = 0.1402}, {time = 1 / 60, y = -208.995, alpha = 0.1714}, {time = 4 / 60, y = -210.955, alpha = 0.3074}, {time = 2 / 60, y = -211.875, alpha = 0.3758}, {time = 1 / 60, y = -212.32, alpha = 0.4086}, {time = 0.05, y = -213.595, alpha = 0.4958}, {time = 0.05, y = -214.78, alpha = 0.5569}, {time = 1 / 60, y = -215.155, alpha = 0.5695}, {time = 2 / 60, y = -215.875, alpha = 0.58}, {time = 4 / 60, y = -217.195, alpha = 0.5753}, {time = 1 / 60, y = -217.5, alpha = 0.5728}, {time = 4 / 60, y = -218.62, alpha = 0.5586}, {time = 4 / 60, y = -219.58, alpha = 0.5395}, {time = 5 / 60, y = -220.555, alpha = 0.5122}, {time = 2 / 60, y = -220.875, alpha = 0.5012}, {time = 2 / 60, y = -221.155, alpha = 0.4905}, {time = 4 / 60, y = -221.595, alpha = 0.4714}, {time = 2 / 60, y = -221.755, alpha = 0.4635}, {time = 0.05, y = -221.92, alpha = 0.4547}, {time = 4 / 60, y = -222, alpha = 0.45}}, laps)
+        p_torso_piv.shift({{time = 0.05, y = 85.6957, scaleX = 1.0007, scaleY = 1.0016}, {time = 0.05, y = 84.9046, scaleX = 1.0026, scaleY = 1.0058}, {time = 2 / 60, y = 84.1968, scaleX = 1.0042, scaleY = 1.0096}, {time = 0.05, y = 83, scaleX = 1.007, scaleY = 1.016}, {time = 0.05, y = 81.8032, scaleX = 1.0098, scaleY = 1.0224}, {time = 0.05, y = 80.7889, scaleX = 1.0122, scaleY = 1.0278}, {time = 2 / 60, y = 80.3043, scaleX = 1.0133, scaleY = 1.0304}, {time = 0.05, y = 80, scaleX = 1.014, scaleY = 1.032}, {time = 0.05, y = 81.6309, scaleX = 1.0138, scaleY = 1.0233}, {time = 4 / 60, y = 83.4948, scaleX = 1.0135, scaleY = 1.0134}, {time = 0.05, y = 84.6598, scaleX = 1.0133, scaleY = 1.0071}, {time = 0.05, y = 85.625, scaleX = 1.0131, scaleY = 1.002}, {time = 0.05, y = 86.3905, scaleX = 1.013, scaleY = 0.9979}, {time = 4 / 60, y = 87.1006, scaleX = 1.0128, scaleY = 0.9941}, {time = 0.05, y = 87.4001, scaleX = 1.0126, scaleY = 0.9925}, {time = 0.05, y = 87.5, scaleX = 1.0125, scaleY = 0.992}, {time = 0.05, y = 87.2604, scaleX = 1.0124, scaleY = 0.9933}, {time = 4 / 60, y = 86.3402, scaleX = 1.0123, scaleY = 0.9984}, {time = 0.05, y = 85.355, scaleX = 1.0122, scaleY = 1.0039}, {time = 0.05, y = 84.25, scaleX = 1.0121, scaleY = 1.01}, {time = 0.05, y = 83.145, scaleX = 1.0121, scaleY = 1.0161}, {time = 4 / 60, y = 81.8787, scaleX = 1.012, scaleY = 1.0231}, {time = 0.05, y = 81.2396, scaleX = 1.012, scaleY = 1.0267}, {time = 0.05, y = 81, scaleX = 1.012, scaleY = 1.028}, {time = 0.1, y = 82.2193, scaleX = 1.0114, scaleY = 1.0212}, {time = 0.1, y = 83.2684, scaleX = 1.01, scaleY = 1.0153}, {time = 5 / 60, y = 84.0128, scaleX = 1.0083, scaleY = 1.0111}, {time = 0.1, y = 84.75, scaleX = 1.006, scaleY = 1.007}, {time = 0.1, y = 85.3171, scaleX = 1.0037, scaleY = 1.0038}, {time = 0.1, y = 85.7141, scaleX = 1.0017, scaleY = 1.0016}, {time = 5 / 60, y = 85.9149, scaleX = 1.0006, scaleY = 1.0005}, {time = 0.1, y = 86, scaleX = 1, scaleY = 1}}, laps)
+        p_cannon_piv.shift({{time = 0.05, rot = 0.1254}, {time = 4 / 60, rot = 0.6066}, {time = 0.05, rot = 1.122}, {time = 0.05, rot = 1.7}, {time = 0.05, rot = 2.278}, {time = 4 / 60, rot = 2.9404}, {time = 0.05, rot = 3.2746}, {time = 0.05, rot = 3.4}, {time = 4 / 60, rot = 1.9143}, {time = 0.05, rot = 0.95}, {time = 4 / 60, rot = -0.1357}, {time = 0.05, rot = -0.8}, {time = 4 / 60, rot = -1.4857}, {time = 0.05, rot = -1.85}, {time = 4 / 60, rot = -2.1357}, {time = 0.05, rot = -2.2}, {time = 4 / 60, rot = -1.923}, {time = 0.05, rot = -1.4188}, {time = 4 / 60, rot = -0.4913}, {time = 0.05, rot = 0.3}, {time = 4 / 60, rot = 1.3423}, {time = 0.05, rot = 2.0187}, {time = 4 / 60, rot = 2.6401}, {time = 0.05, rot = 2.8}, {time = 5 / 60, rot = 2.1116}, {time = 5 / 60, rot = 1.5202}, {time = 4 / 60, rot = 1.1169}, {time = 5 / 60, rot = 0.7}, {time = 5 / 60, rot = 0.3801}, {time = 5 / 60, rot = 0.1571}, {time = 4 / 60, rot = 0.0485}, {time = 5 / 60, rot = 0}}, laps)
+        p_muzzle_glow.shift({{time = 4 / 60, alpha = 0.4758}, {time = 4 / 60, alpha = 0.543}, {time = 0.05, alpha = 0.6115}, {time = 4 / 60, alpha = 0.715}, {time = 4 / 60, alpha = 0.8185}, {time = 4 / 60, alpha = 0.9069}, {time = 0.05, alpha = 0.9542}, {time = 4 / 60, alpha = 0.98}, {time = 4 / 60, alpha = 0.9518}, {time = 4 / 60, alpha = 0.8783}, {time = 0.05, alpha = 0.8033}, {time = 4 / 60, alpha = 0.69}, {time = 4 / 60, alpha = 0.5767}, {time = 4 / 60, alpha = 0.48}, {time = 0.05, alpha = 0.4282}, {time = 4 / 60, alpha = 0.4}, {time = 4 / 60, alpha = 0.4272}, {time = 4 / 60, alpha = 0.4982}, {time = 0.05, alpha = 0.5707}, {time = 4 / 60, alpha = 0.68}, {time = 4 / 60, alpha = 0.7893}, {time = 4 / 60, alpha = 0.8828}, {time = 0.05, alpha = 0.9328}, {time = 4 / 60, alpha = 0.96}, {time = 4 / 60, alpha = 0.9352}, {time = 4 / 60, alpha = 0.8705}, {time = 0.05, alpha = 0.8046}, {time = 4 / 60, alpha = 0.705}, {time = 4 / 60, alpha = 0.6054}, {time = 4 / 60, alpha = 0.5203}, {time = 0.05, alpha = 0.4748}, {time = 4 / 60, alpha = 0.45}}, laps)
+        p_flame_glow.shift({{time = 2 / 60, scaleY = 0.8985, alpha = 0.5654}, {time = 0.05, scaleY = 0.9819, alpha = 0.6349}, {time = 2 / 60, scaleY = 1.0615, alpha = 0.7012}, {time = 2 / 60, scaleY = 1.15, alpha = 0.775}, {time = 2 / 60, scaleY = 1.2385, alpha = 0.8488}, {time = 0.05, scaleY = 1.3519, alpha = 0.9432}, {time = 2 / 60, scaleY = 1.4015, alpha = 0.9846}, {time = 2 / 60, scaleY = 1.42, alpha = 1}, {time = 0.05, scaleY = 1.2864, alpha = 0.8828}, {time = 0.05, scaleY = 1.1706, alpha = 0.7813}, {time = 0.05, scaleY = 1.0727, alpha = 0.6953}, {time = 0.05, scaleY = 0.9925, alpha = 0.625}, {time = 0.05, scaleY = 0.9302, alpha = 0.5703}, {time = 0.05, scaleY = 0.8856, alpha = 0.5313}, {time = 0.05, scaleY = 0.8589, alpha = 0.5078}, {time = 0.05, scaleY = 0.85, alpha = 0.5}, {time = 0.05, scaleY = 0.8728, alpha = 0.5215}, {time = 0.05, scaleY = 0.9328, alpha = 0.5781}, {time = 0.05, scaleY = 1.0177, alpha = 0.6582}, {time = 0.05, scaleY = 1.115, alpha = 0.75}, {time = 0.05, scaleY = 1.2123, alpha = 0.8418}, {time = 0.05, scaleY = 1.2972, alpha = 0.9219}, {time = 0.05, scaleY = 1.3572, alpha = 0.9785}, {time = 0.05, scaleY = 1.38, alpha = 1}, {time = 0.05, scaleY = 1.28, alpha = 0.9514}, {time = 4 / 60, scaleY = 1.1657, alpha = 0.8909}, {time = 0.05, scaleY = 1.0942, alpha = 0.8488}, {time = 0.05, scaleY = 1.035, alpha = 0.8094}, {time = 1 / 60, scaleY = 1.018, alpha = 0.7969}, {time = 2 / 60, scaleY = 0.988, alpha = 0.7728}, {time = 4 / 60, scaleY = 0.9445, alpha = 0.7284}, {time = 0.05, scaleY = 0.9261, alpha = 0.6983}, {time = 0.05, scaleY = 0.92, alpha = 0.671}, {time = 1 / 60, scaleY = 0.9199, alpha = 0.6625}, {time = 0.05, scaleY = 0.9178, alpha = 0.6389}, {time = 0.05, scaleY = 0.9138, alpha = 0.6181}, {time = 1 / 60, scaleY = 0.9121, alpha = 0.6117}, {time = 0.05, scaleY = 0.9063, alpha = 0.5946}, {time = 0.05, scaleY = 0.9, alpha = 0.5802}, {time = 1 / 60, scaleY = 0.8979, alpha = 0.5761}, {time = 0.05, scaleY = 0.8917, alpha = 0.5654}, {time = 0.05, scaleY = 0.8862, alpha = 0.5576}, {time = 4 / 60, scaleY = 0.8813, alpha = 0.5514}, {time = 0.05, scaleY = 0.88, alpha = 0.55}}, laps)
+        p_core_glow.shift({{time = 4 / 60, alpha = 0.4292}, {time = 4 / 60, alpha = 0.5052}, {time = 0.05, alpha = 0.5828}, {time = 4 / 60, alpha = 0.7}, {time = 4 / 60, alpha = 0.8172}, {time = 4 / 60, alpha = 0.9172}, {time = 0.05, alpha = 0.9708}, {time = 4 / 60, alpha = 1}, {time = 0.05, alpha = 0.9706}, {time = 0.05, alpha = 0.8941}, {time = 2 / 60, alpha = 0.8257}, {time = 0.05, alpha = 0.71}, {time = 0.05, alpha = 0.5943}, {time = 0.05, alpha = 0.4963}, {time = 2 / 60, alpha = 0.4494}, {time = 0.05, alpha = 0.42}, {time = 2 / 60, alpha = 0.4449}, {time = 2 / 60, alpha = 0.5106}, {time = 2 / 60, alpha = 0.6035}, {time = 2 / 60, alpha = 0.71}, {time = 2 / 60, alpha = 0.8165}, {time = 2 / 60, alpha = 0.9094}, {time = 2 / 60, alpha = 0.9751}, {time = 2 / 60, alpha = 1}, {time = 7 / 60, alpha = 0.9703}, {time = 0.1, alpha = 0.9063}, {time = 7 / 60, alpha = 0.802}, {time = 0.1, alpha = 0.7}, {time = 7 / 60, alpha = 0.5818}, {time = 0.1, alpha = 0.4938}, {time = 7 / 60, alpha = 0.4221}, {time = 0.1, alpha = 0.4}}, laps)
+        p_arm_up_piv.shift({{time = 0.05, y = -134.0813, rot = -0.9138}, {time = 2 / 60, y = -135.2813, rot = -2.5938}, {time = 0.05, y = -136.8, rot = -4.72}, {time = 2 / 60, y = -137.625, rot = -5.875}, {time = 0.05, y = -138.5813, rot = -7.2138}, {time = 2 / 60, y = -139.0313, rot = -7.8438}, {time = 0.05, y = -139.425, rot = -8.395}, {time = 2 / 60, y = -139.5, rot = -8.5}, {time = 0.05, y = -139.1497, rot = -8.0576}, {time = 4 / 60, y = -137.805, rot = -6.3589}, {time = 0.05, y = -136.365, rot = -4.5401}, {time = 0.05, y = -134.75, rot = -2.5}, {time = 0.05, y = -133.135, rot = -0.4599}, {time = 4 / 60, y = -131.2843, rot = 1.8778}, {time = 0.05, y = -130.3503, rot = 3.0576}, {time = 0.05, y = -130, rot = 3.5}, {time = 0.05, y = -131.8484, rot = 1.108}, {time = 4 / 60, y = -133.9608, rot = -1.6257}, {time = 0.05, y = -135.2811, rot = -3.3343}, {time = 0.05, y = -136.375, rot = -4.75}, {time = 0.05, y = -137.2426, rot = -5.8728}, {time = 4 / 60, y = -138.0473, rot = -6.9142}, {time = 0.05, y = -138.3868, rot = -7.3536}, {time = 0.05, y = -138.5, rot = -7.5}, {time = 4 / 60, y = -138.3721, rot = -6.9184}, {time = 2 / 60, y = -138.2207, rot = -6.2602}, {time = 1 / 60, y = -138.1256, rot = -5.8594}, {time = 4 / 60, y = -137.6324, rot = -3.9117}, {time = 1 / 60, y = -137.4844, rot = -3.3673}, {time = 2 / 60, y = -137.1637, rot = -2.25}, {time = 4 / 60, y = -136.4434, rot = -0.0612}, {time = 0.05, y = -135.8562, rot = 1.3594}, {time = 0.05, y = -135.25, rot = 2.4184}, {time = 1 / 60, y = -135.047, rot = 2.6642}, {time = 0.05, y = -134.445, rot = 3}, {time = 2 / 60, y = -134.0566, rot = 2.972}, {time = 1 / 60, y = -133.8684, rot = 2.9392}, {time = 2 / 60, y = -133.5076, rot = 2.8438}, {time = 0.05, y = -133.0156, rot = 2.648}, {time = 2 / 60, y = -132.7288, rot = 2.5}, {time = 0.05, y = -132.3744, rot = 2.2817}, {time = 1 / 60, y = -132.2793, rot = 2.216}, {time = 1 / 60, y = -132.1969, rot = 2.1563}, {time = 0.05, y = -132.0329, rot = 2.028}, {time = 2 / 60, y = -132, rot = 2}}, laps)
+        p_spark_up.shift({{time = 2 / 60, alpha = 0.4689}, {time = 0.05, alpha = 0.5537}, {time = 2 / 60, alpha = 0.6348}, {time = 2 / 60, alpha = 0.725}, {time = 2 / 60, alpha = 0.8152}, {time = 0.05, alpha = 0.9306}, {time = 2 / 60, alpha = 0.9811}, {time = 2 / 60, alpha = 1}, {time = 2 / 60, alpha = 0.9721}, {time = 2 / 60, alpha = 0.8984}, {time = 2 / 60, alpha = 0.7943}, {time = 2 / 60, alpha = 0.675}, {time = 2 / 60, alpha = 0.5557}, {time = 2 / 60, alpha = 0.4516}, {time = 2 / 60, alpha = 0.3779}, {time = 2 / 60, alpha = 0.35}, {time = 2 / 60, alpha = 0.3695}, {time = 0.05, alpha = 0.4575}, {time = 2 / 60, alpha = 0.5416}, {time = 2 / 60, alpha = 0.635}, {time = 2 / 60, alpha = 0.7284}, {time = 0.05, alpha = 0.8481}, {time = 2 / 60, alpha = 0.9005}, {time = 2 / 60, alpha = 0.92}, {time = 0.05, alpha = 0.9249}, {time = 2 / 60, alpha = 0.9325}, {time = 0.05, alpha = 0.9482}, {time = 2 / 60, alpha = 0.96}, {time = 0.05, alpha = 0.9775}, {time = 2 / 60, alpha = 0.9875}, {time = 0.05, alpha = 0.9978}, {time = 2 / 60, alpha = 1}, {time = 0.05, alpha = 0.9686}, {time = 0.05, alpha = 0.8868}, {time = 2 / 60, alpha = 0.8137}, {time = 0.05, alpha = 0.69}, {time = 0.05, alpha = 0.5663}, {time = 0.05, alpha = 0.4615}, {time = 2 / 60, alpha = 0.4114}, {time = 0.05, alpha = 0.38}, {time = 0.05, alpha = 0.3826}, {time = 4 / 60, alpha = 0.3925}, {time = 0.05, alpha = 0.4031}, {time = 0.05, alpha = 0.415}, {time = 0.05, alpha = 0.4269}, {time = 4 / 60, alpha = 0.4405}, {time = 0.05, alpha = 0.4474}, {time = 0.05, alpha = 0.45}}, laps)
+        p_head_piv.shift({{time = 0.05, rot = -0.2434, scaleY = 1.0023}, {time = 0.05, rot = -0.8763, scaleY = 1.0082}, {time = 2 / 60, rot = -1.4425, scaleY = 1.0135}, {time = 0.05, rot = -2.4, scaleY = 1.0225}, {time = 0.05, rot = -3.3575, scaleY = 1.0315}, {time = 0.05, rot = -4.1689, scaleY = 1.0391}, {time = 2 / 60, rot = -4.5566, scaleY = 1.0427}, {time = 0.05, rot = -4.8, scaleY = 1.045}, {time = 4 / 60, rot = -2.8089, scaleY = 1.0313}, {time = 4 / 60, rot = -1.1022, scaleY = 1.0196}, {time = 0.05, rot = -0.0089, scaleY = 1.0121}, {time = 4 / 60, rot = 1.2, scaleY = 1.0037}, {time = 4 / 60, rot = 2.1244, scaleY = 0.9974}, {time = 4 / 60, rot = 2.7644, scaleY = 0.993}, {time = 0.05, rot = 3.0578, scaleY = 0.991}, {time = 4 / 60, rot = 3.2, scaleY = 0.99}, {time = 0.05, rot = 2.9272, scaleY = 0.9918}, {time = 4 / 60, rot = 1.8797, scaleY = 0.9989}, {time = 0.05, rot = 0.758, scaleY = 1.0065}, {time = 0.05, rot = -0.5, scaleY = 1.015}, {time = 0.05, rot = -1.758, scaleY = 1.0235}, {time = 4 / 60, rot = -3.1996, scaleY = 1.0332}, {time = 0.05, rot = -3.9272, scaleY = 1.0382}, {time = 0.05, rot = -4.2, scaleY = 1.04}, {time = 5 / 60, rot = -3.2595, scaleY = 1.031}, {time = 0.1, rot = -2.2881, scaleY = 1.0218}, {time = 5 / 60, rot = -1.6095, scaleY = 1.0153}, {time = 5 / 60, rot = -1.05, scaleY = 1.01}, {time = 5 / 60, rot = -0.6095, scaleY = 1.0058}, {time = 0.1, rot = -0.2381, scaleY = 1.0023}, {time = 5 / 60, rot = -0.0595, scaleY = 1.0006}, {time = 5 / 60, rot = 0, scaleY = 1}}, laps)
+        p_eyes_glow.shift({{time = 0.05, alpha = 0.5254}, {time = 0.05, alpha = 0.5913}, {time = 2 / 60, alpha = 0.6503}, {time = 0.05, alpha = 0.75}, {time = 0.05, alpha = 0.8497}, {time = 0.05, alpha = 0.9343}, {time = 2 / 60, alpha = 0.9746}, {time = 0.05, alpha = 1}, {time = 4 / 60, alpha = 0.9712}, {time = 0.05, alpha = 0.9187}, {time = 4 / 60, alpha = 0.8223}, {time = 0.05, alpha = 0.74}, {time = 4 / 60, alpha = 0.6316}, {time = 0.05, alpha = 0.5613}, {time = 4 / 60, alpha = 0.4966}, {time = 0.05, alpha = 0.48}, {time = 0.05, alpha = 0.4992}, {time = 4 / 60, alpha = 0.5728}, {time = 0.05, alpha = 0.6516}, {time = 0.05, alpha = 0.74}, {time = 0.05, alpha = 0.8284}, {time = 4 / 60, alpha = 0.9297}, {time = 0.05, alpha = 0.9808}, {time = 0.05, alpha = 1}, {time = 0.1, alpha = 0.9746}, {time = 5 / 60, alpha = 0.9219}, {time = 0.1, alpha = 0.8338}, {time = 5 / 60, alpha = 0.75}, {time = 0.1, alpha = 0.6503}, {time = 5 / 60, alpha = 0.5781}, {time = 0.1, alpha = 0.5179}, {time = 5 / 60, alpha = 0.5}}, laps)
+        p_arm_chest_piv.shift({{time = 2 / 60, x = 152.1543, rot = 0.1886}, {time = 0.05, x = 152.8488, rot = 1.0374}, {time = 2 / 60, x = 153.5123, rot = 1.8484}, {time = 2 / 60, x = 154.25, rot = 2.75}, {time = 2 / 60, x = 154.9877, rot = 3.6516}, {time = 0.05, x = 155.9321, rot = 4.8059}, {time = 2 / 60, x = 156.3457, rot = 5.3114}, {time = 2 / 60, x = 156.5, rot = 5.5}, {time = 2 / 60, x = 156.2639, rot = 5.2222}, {time = 1 / 60, x = 155.9688, rot = 4.875}, {time = 2 / 60, x = 155.0243, rot = 3.7639}, {time = 1 / 60, x = 154.375, rot = 3}, {time = 2 / 60, x = 152.7222, rot = 1.0556}, {time = 1 / 60, x = 151.7188, rot = -0.125}, {time = 2 / 60, x = 149.3576, rot = -2.9028}, {time = 1 / 60, x = 148, rot = -4.5}, {time = 0.05, x = 149.875, rot = -2.2734}, {time = 0.05, x = 151.5, rot = -0.3438}, {time = 0.05, x = 152.875, rot = 1.2891}, {time = 0.05, x = 154, rot = 2.625}, {time = 0.05, x = 154.875, rot = 3.6641}, {time = 0.05, x = 155.5, rot = 4.4063}, {time = 0.05, x = 155.875, rot = 4.8516}, {time = 0.05, x = 156, rot = 5}, {time = 2 / 60, x = 155.8265, rot = 4.7959}, {time = 2 / 60, x = 155.3061, rot = 4.1837}, {time = 1 / 60, x = 154.9158, rot = 3.7245}, {time = 2 / 60, x = 153.875, rot = 2.5}, {time = 2 / 60, x = 152.4872, rot = 0.8673}, {time = 2 / 60, x = 150.7526, rot = -1.1735}, {time = 1 / 60, x = 149.7551, rot = -2.3469}, {time = 2 / 60, x = 147.5, rot = -5}, {time = 7 / 60, x = 148.63, rot = -3.7445}, {time = 0.1, x = 149.4688, rot = -2.8125}, {time = 7 / 60, x = 150.2959, rot = -1.8935}, {time = 0.1, x = 150.875, rot = -1.25}, {time = 7 / 60, x = 151.3992, rot = -0.6675}, {time = 0.1, x = 151.7188, rot = -0.3125}, {time = 7 / 60, x = 151.9401, rot = -0.0666}, {time = 0.1, x = 152, rot = 0}}, laps)
+        p_jet_chest.shift({{time = 4 / 60, alpha = 0.5719}, {time = 4 / 60, alpha = 0.6289}, {time = 0.05, alpha = 0.6871}, {time = 4 / 60, alpha = 0.775}, {time = 4 / 60, alpha = 0.8629}, {time = 4 / 60, alpha = 0.9379}, {time = 0.05, alpha = 0.9781}, {time = 4 / 60, alpha = 1}, {time = 0.05, alpha = 0.9648}, {time = 2 / 60, alpha = 0.9094}, {time = 0.05, alpha = 0.7958}, {time = 2 / 60, alpha = 0.71}, {time = 0.05, alpha = 0.5834}, {time = 2 / 60, alpha = 0.5106}, {time = 0.05, alpha = 0.4362}, {time = 2 / 60, alpha = 0.42}, {time = 2 / 60, alpha = 0.4399}, {time = 0.05, alpha = 0.5294}, {time = 2 / 60, alpha = 0.6149}, {time = 2 / 60, alpha = 0.71}, {time = 2 / 60, alpha = 0.8051}, {time = 0.05, alpha = 0.9268}, {time = 2 / 60, alpha = 0.9801}, {time = 2 / 60, alpha = 1}, {time = 4 / 60, alpha = 0.9712}, {time = 0.05, alpha = 0.9187}, {time = 4 / 60, alpha = 0.8223}, {time = 0.05, alpha = 0.74}, {time = 4 / 60, alpha = 0.6316}, {time = 0.05, alpha = 0.5613}, {time = 4 / 60, alpha = 0.4966}, {time = 0.05, alpha = 0.48}, {time = 0.05, alpha = 0.483}, {time = 0.05, alpha = 0.4909}, {time = 0.05, alpha = 0.5021}, {time = 0.05, alpha = 0.515}, {time = 0.05, alpha = 0.5279}, {time = 0.05, alpha = 0.5391}, {time = 0.05, alpha = 0.547}, {time = 0.05, alpha = 0.55}}, laps)
+        func ev0(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('roar')
+            end
+        end
+        func ev1(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if me.gen == gen and me.onEvent ~= nil then
+                me.onEvent('pound')
+            end
+        end
+        func lapEnd(o, n)
+            if me.gen ~= gen then
+                return
+            end
+            if n < laps then
+                return
+            else
+                me.clipName = nil
+                if onEnd ~= nil then
+                    onEnd(me)
+                end
+            end
+        end
+        self.clock.shift({{time = 0.3, onEnd = ev0}, {time = 50 / 60, onEnd = ev1}, {time = 52 / 60, onEnd = lapEnd}}, laps)
+    end
+end
+
+-- 만든다. 그룹이라서 setXY, setRot, shift 같은 것을 그대로 쓴다
+func spawn(x = 0, y = 0)
+    let h = MgorWin()
+    h.setXY(x, y)
+    return h
+end

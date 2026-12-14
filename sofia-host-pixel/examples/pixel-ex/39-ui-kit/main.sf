@@ -1,0 +1,152 @@
+-- 39 위젯 킷: lib/ui(이 폴더의 lib/ui/main.sf)의 위젯을 모두 써 본다
+--   메뉴(Menu와 Button), 막대(Bar), 대화 상자(Dialog), 멈춤 창(Shade와 Panel 위의 Menu), 테마 바꾸기(setTheme)
+--   키: 위·아래로 고르고 Z(A 버튼)나 Enter로 누른다. 마우스나 손가락으로 눌러도 된다.
+--   lib/ui는 폴더째 다른 프로젝트의 lib/에 복사해 쓴다(import lib.ui as ui).
+import pixel as px
+import lib.ui as ui
+
+let shapeTheme = {panelSkin = false, buttonSkin = false, focus = '#ffd84a', text = '#f4f1e8'}
+let pictureTheme = {
+    panelSkin = {path = 'frame.png', edge = 4},       -- 이 폴더의 12×12 그림: 모서리 4점은 그대로, 나머지는 늘인다
+    buttonSkin = {path = 'button.png', edge = 4},
+    focus = '#ffffff', text = '#fff4d8',
+}
+const LINES = {
+    '여기는 lib/ui의 대화 상자입니다. 글을 상자의 너비에서 미리 줄을 바꾸고 한 글자씩 써 나가므로, 쓰는 동안 낱말이 다음 줄로 튀지 않습니다.',
+    '누르거나 Z 키를 누르면 이 쪽을 다 보이고, 한 번 더 누르면 다음 쪽으로 갑니다. 상자에 들어가지 않는 긴 글은 저절로 여러 쪽으로 나뉩니다. 대화 상자가 열려 있는 동안은 메뉴가 키를 받지 않습니다.',
+    '대화가 끝나면 키는 다시 메뉴로 갑니다.',
+}
+
+let root = nil                                      -- 화면 전체: 테마를 바꾸면 다시 만든다
+let hp = nil
+let mp = nil
+let status = nil
+let dialog = nil
+let soundButton = nil
+let pictures = false                                -- 지금 그림 테마인가
+let soundOn = true
+let pause = {}                                      -- 멈춤 창이 열려 있는 동안 그 객체들
+
+func say(s)
+    status.setText(s)
+end
+
+-- 메뉴의 일 --------------------------------------------------------------------------------
+func talk()
+    say('대화 중')
+    dialog.say(LINES, func() say('대화를 닫았다') end)
+end
+
+func hit()
+    hp.setValue(hp.getValue() - 0.15)
+    hp.flash('#ffffff', 0.08, 2)                    -- 위젯도 px.Group이라 효과가 그대로 걸린다
+    say('맞았다! HP {math.round(hp.getValue() * 100)}%')
+end
+
+func magic()
+    if mp.getValue() < 0.25 then
+        say('MP가 모자란다')
+        return
+    end
+    mp.setValue(mp.getValue() - 0.25)
+    say('마법! MP {math.round(mp.getValue() * 100)}%')
+end
+
+func closePause()
+    for o in pause do o.remove() end                -- 창의 메뉴가 빠지면 키는 앞의 메뉴로 돌아간다
+    pause = {}
+end
+
+func openPause()
+    let shade = ui.Shade()                          -- 아래의 메뉴는 눌리지 않는다
+    let win = ui.Panel(200, 112)
+    let title = ui.label('멈춤', ui.theme('focus'))
+    win.add(title)
+    title.setY(-38)
+    let menu = ui.Menu({                            -- 나중에 만든 메뉴가 키를 받는다
+        ui.Button('계속하기', closePause),
+        ui.Button('모두 회복', func()
+            hp.setValue(1)
+            mp.setValue(1)
+            say('모두 회복했다')
+            closePause()
+        end),
+    })
+    win.add(menu)
+    menu.setY(12)
+    win.setXY(240, 190).setAlpha(0).shift({time = 0.15, y = 160, alpha = 1})
+    pause = {shade, win}
+end
+
+func switchTheme()
+    pictures = not pictures
+    ui.setTheme(if pictures then pictureTheme else shapeTheme)
+    build()                                         -- 테마는 만들 때 읽으므로 다시 만든다
+    say(if pictures then '그림 테마(frame.png, button.png)' else '도형 테마')
+end
+
+func toggleSound()
+    soundOn = not soundOn
+    ui.setTheme({volume = if soundOn then 0.4 else 0})
+    soundButton.setText(if soundOn then '소리 끄기' else '소리 켜기')
+end
+
+-- 화면 -------------------------------------------------------------------------------------
+func build()
+    if root ~= nil then root.remove() end
+    root = px.Group().setXY(0, 0)
+    let title = ui.label('39 위젯 킷 · lib/ui', ui.theme('focus')).setAnchor(0, 0)
+    root.add(title)
+    title.setXY(12, 5)
+
+    -- 왼쪽: 메뉴
+    let left = ui.Panel(180, 202)
+    root.add(left)
+    left.setXY(100, 126)
+    let head = ui.label('행동', ui.theme('textDim'))
+    left.add(head)
+    head.setY(-86)
+    let menu = ui.Menu({
+        ui.Button('대화 상자', talk),
+        ui.Button('맞기', hit),
+        ui.Button('마법', magic),
+        ui.Button('잠긴 문').setEnabled(false),     -- 끈 버튼: 키는 건너뛰고 눌리지 않는다
+        ui.Button('멈춤 창', openPause),
+        ui.Button(if pictures then '도형 테마로' else '그림 테마로', switchTheme),
+    })
+    left.add(menu)
+    menu.setY(12)
+
+    -- 오른쪽 위: 상태
+    let right = ui.Panel(272, 96)
+    root.add(right)
+    right.setXY(338, 74)
+    let hpName = ui.label('HP').setAnchor(0, 0.5)
+    let mpName = ui.label('MP').setAnchor(0, 0.5)
+    hp = ui.Bar(200, 10, '#e04848')
+    mp = ui.Bar(200, 10, '#4890e0')
+    status = ui.label('')
+    right.add(hpName, mpName, hp, mp, status)
+    hpName.setXY(-122, -28)
+    mpName.setXY(-122, -8)
+    hp.setXY(20, -28)
+    mp.setXY(20, -8)
+    status.setY(24)
+    say('메뉴에서 골라 보세요')
+
+    -- 오른쪽 가운데: 도움말과 따로 있는 버튼
+    let help = ui.label('키: 위·아래로 고르고 Z나 Enter로 누른다. 마우스로 누른 채 버튼 밖으로 끌어 떼면 누르지 않은 것이다.',
+                        ui.theme('textDim')).setWidth(250).setAnchor(0, 0)
+    root.add(help)
+    help.setXY(210, 132)
+    soundButton = ui.Button(if soundOn then '소리 끄기' else '소리 켜기', toggleSound)
+    root.add(soundButton)
+    soundButton.setXY(338, 206)
+
+    -- 아래: 대화 상자(처음에는 숨어 있다)
+    dialog = ui.Dialog(464, 84)
+    root.add(dialog)
+    dialog.setXY(240, 274)
+end
+
+build()

@@ -1,0 +1,215 @@
+-- 09-runner: 여우가 가을 언덕을 끝없이 달린다. 바위와 굴러오는 통나무를 뛰어넘는다. 점점 빨라진다.
+-- 조작: Z 또는 위 점프(끝난 뒤에는 다시 하기), Esc 끝내기
+-- 보여 주는 것: 속도가 다른 배경 세 겹(Group을 옮기고 되감기), 회전하는 장애물, 투명도로 바꾸는
+--              두 장면의 달리기 그림, 상속한 클래스의 update로 움직이고 빠지는 장애물
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const GROUND = HEIGHT - 48      -- 땅의 윗면 y
+const FOX_X = 90                -- 여우는 제자리에서 달리고, 세상이 왼쪽으로 지나간다
+
+-- 글자 그림 → DotMap의 행 리스트 ('.'은 투명)
+func dots(rows, colors)
+    let out = {}
+    for r in rows do
+        let row = {}
+        for i = 0, len(r) - 1 do
+            row:push(if r[i] == '.' then nil else colors[r[i]])
+        end
+        out:push(row)
+    end
+    return out
+end
+
+const FOX_A = {
+    '........o..o',
+    '........oooo',
+    'ww......ooeo',
+    'oww....ooooo',
+    '.oooooooooo.',
+    '..owwwwwwoo.',
+    '..ooooooo...',
+    '..o.o...o.o.',
+}
+const FOX_B = {
+    '........o..o',
+    '........oooo',
+    'ww......ooeo',
+    'oww....ooooo',
+    '.oooooooooo.',
+    '..owwwwwwoo.',
+    '..ooooooo...',
+    '...o.o.o.o..',
+}
+const FOX_COLORS = {o = '#e0662a', w = '#fff4e6', e = '#1b2340'}
+const ROCK = {
+    '...gggg.',
+    '..gglggg',
+    '.gglllgg',
+    'gggllggd',
+    'ggggggdd',
+    'gggggddd',
+}
+const LOG = {
+    '..bbbb..',
+    '.bllllb.',
+    'bllddllb',
+    'bldlldlb',
+    'bldlldlb',
+    'bllddllb',
+    '.bllllb.',
+    '..bbbb..',
+}
+const OBSTACLE_COLORS = {g = '#8b8f99', l = '#b9bdc6', d = '#5f636c', b = '#6b4423'}
+
+-- 게임 상태
+let speed = 3
+let distance = 0
+let best = 0
+let over = false
+let y = GROUND                  -- 여우의 발 y
+let vy = 0
+let nextAt = 60
+let obstacles = {}
+
+-- ---------------------------------------------------------------- 배경 세 겹
+
+-- 한 겹: 화면 너비의 그림 둘을 나란히 둔 그룹. 그룹을 왼쪽으로 옮기다 한 화면만큼 가면 되감는다.
+-- (add는 넣은 것을 그룹 기준 (0, 0)으로 옮기므로, 자리는 넣은 뒤에 정한다)
+func layer(make, y0)
+    let g = px.Group().setX(0).setY(0)
+    for k = 0, 1 do
+        let piece = make()
+        g.add(piece)
+        piece.setX(WIDTH / 2 + k * WIDTH).setY(y0)
+    end
+    return g
+end
+
+func mountains()                -- 먼 산: 점 그림 하나에 능선을 찍는다
+    let m = px.DotMap(WIDTH, 90)
+    for x = 0, WIDTH - 1 do
+        let h = 40 + 25 * math.sin(x * 1.5) + 12 * math.sin(x * 4.1 + 30)
+        for y0 = math.floor(90 - h), 89 do
+            m.point(x, y0, '#9bb4c8')
+        end
+    end
+    return m
+end
+
+func hills()                    -- 가까운 언덕: 큰 원 셋과 나무 몇 그루
+    let g = px.Group()
+    for k = 0, 2 do
+        let hill = px.Circle(70, '#c98a3c')
+        g.add(hill)
+        hill.setX(k * 170 - 170).setY(60)
+        let tree = px.Circle(10, '#a0461f')
+        g.add(tree)
+        tree.setX(k * 170 - 150).setY(-18)
+    end
+    return g
+end
+
+func clouds()                   -- 구름: 반투명한 원을 옆으로 늘인다
+    let g = px.Group()
+    for k = 0, 2 do
+        let c = px.Circle(14, '#ffffff').setAlpha(0.6)
+        g.add(c)
+        c.setX(k * 160 - 160).setY(k * 23 % 40).setScaleX(2.5)
+    end
+    return g
+end
+
+px.Circle(26, '#fff2b0').setX(WIDTH - 70).setY(60).setLineColor('#ffe27a').setLineWidth(4)
+let far = layer(clouds, 50)
+let mid = layer(mountains, GROUND - 45)
+let near = layer(hills, GROUND - 10)
+px.Rect(WIDTH, HEIGHT - GROUND, '#7a5230').setX(WIDTH / 2).setY((GROUND + HEIGHT) / 2)
+px.Rect(WIDTH, 4, '#a3c24a').setX(WIDTH / 2).setY(GROUND + 2)
+
+func scroll(g, s)
+    let x = g.getX() - s
+    if x <= -WIDTH then x += WIDTH end     -- 한 화면 갔으면 되감기
+    g.setX(x)
+end
+
+-- ---------------------------------------------------------------- 여우와 장애물
+
+-- 두 장면을 겹쳐 두고, 번갈아 하나만 보이게(alpha 1) 한다
+let foxA = px.DotMap(dots(FOX_A, FOX_COLORS)).setScale(3)
+let foxB = px.DotMap(dots(FOX_B, FOX_COLORS)).setScale(3).setAlpha(0)
+
+class Obstacle(px.DotMap)
+    let rolling = false
+    func init(rolling)
+        super.init(dots(if rolling then LOG else ROCK, OBSTACLE_COLORS))
+        self.rolling = rolling
+        self.setScale(3)
+        self.setX(WIDTH + 30).setY(GROUND - self.getHeight() * 3 / 2)
+    end
+    func update(dt)
+        if over then return false end
+        let extra = if self.rolling then 1.5 else 0      -- 통나무는 조금 더 빨리 굴러온다
+        self.setX(self.getX() - speed - extra)
+        if self.rolling then self.setRot(self.getRot() - (speed + extra) * 6) end
+        -- 부딪힘: 여우의 상자와 장애물의 상자가 겹치는가 (조금 너그럽게)
+        let half = self.getWidth() * 3 / 2 - 3
+        let top = GROUND - self.getHeight() * 3 + 3
+        if math.abs(self.getX() - FOX_X) < half + 14 and y > top then
+            over = true
+        end
+        return self.getX() < -40        -- 화면 왼쪽 밖: 빠진다
+    end
+end
+
+let distText = px.Text('', '#3b2a20').setX(WIDTH / 2).setY(10)
+let message = px.Text('', '#3b2a20').setX(WIDTH / 2).setY(HEIGHT / 2 - 30).setScale(2)
+
+func restart()
+    for o in obstacles do
+        o.remove()
+    end
+    obstacles = {}
+    over = false
+    speed = 3
+    distance = 0
+    y = GROUND
+    vy = 0
+    nextAt = px.frame() + 60
+    message.setText('')
+end
+
+func update(dt)
+    if over then
+        best = math.max(best, distance)
+        message.setText('OUCH! - Z')
+        if px.pressed('a') or px.pressed('up') then restart() end
+        return
+    end
+    -- 배경: 멀수록 느리게
+    scroll(far, speed * 0.2)
+    scroll(mid, speed * 0.4)
+    scroll(near, speed * 0.7)
+    -- 점프
+    if (px.pressed('a') or px.pressed('up')) and y == GROUND then vy = -8 end
+    vy += 0.5
+    y = math.min(y + vy, GROUND)
+    if y == GROUND then vy = 0 end
+    -- 달리는 그림: 땅에서는 여섯 프레임마다 장면을 바꾸고, 공중에서는 A
+    let showA = y < GROUND or px.frame() // 6 % 2 == 0
+    foxA.setX(FOX_X).setY(y - 12).setAlpha(if showA then 1 else 0)
+    foxB.setX(FOX_X).setY(y - 12).setAlpha(if showA then 0 else 1)
+    -- 장애물
+    if px.frame() >= nextAt then
+        obstacles:push(Obstacle(math.random(0, 2) == 0))
+        nextAt = px.frame() + math.random(45, 90) - math.min(30, distance // 400)
+    end
+    obstacles = obstacles:filter(func(o) return o.getX() >= -40 end)
+    distance += speed / 3
+    speed = 3 + distance / 600
+    distText.setText('DISTANCE {math.floor(distance)} M   BEST {math.floor(best)} M')
+end
+
+math.randomSeed(11)
+restart()
+px.run(update)

@@ -1,0 +1,1014 @@
+{
+ "version": 1,
+ "name": "mgor",
+ "fps": 60,
+ "parts": [
+  {
+   "id": "root",
+   "type": "group",
+   "parent": null,
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "bg",
+   "type": "image",
+   "parent": "root",
+   "x": 0,
+   "y": 0,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "bg.png"
+  },
+  {
+   "id": "lamp_glow",
+   "type": "image",
+   "parent": "root",
+   "x": -280,
+   "y": -122,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 0.35,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "lamp_glow.png"
+  },
+  {
+   "id": "smoke_l",
+   "type": "image",
+   "parent": "root",
+   "x": -64,
+   "y": -146,
+   "rot": -10,
+   "scaleX": 0.85,
+   "scaleY": 0.85,
+   "alpha": 0.1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "file": "smoke.png"
+  },
+  {
+   "id": "smoke_r",
+   "type": "image",
+   "parent": "root",
+   "x": 92,
+   "y": -126,
+   "rot": 12,
+   "scaleX": 0.85,
+   "scaleY": 0.85,
+   "alpha": 0.1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.75
+   ],
+   "file": "smoke.png"
+  },
+  {
+   "id": "torso_piv",
+   "type": "group",
+   "parent": "root",
+   "x": 0,
+   "y": 100,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "cannon_piv",
+   "type": "group",
+   "parent": "torso_piv",
+   "x": -108,
+   "y": -206,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "cannon",
+   "type": "image",
+   "parent": "cannon_piv",
+   "x": -0.46,
+   "y": -0.09,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.46,
+    0.67
+   ],
+   "file": "cannon.png"
+  },
+  {
+   "id": "crosshair",
+   "type": "image",
+   "parent": "cannon_piv",
+   "x": 115.5,
+   "y": -77.5,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 0.92,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "crosshair.png"
+  },
+  {
+   "id": "torso",
+   "type": "image",
+   "parent": "torso_piv",
+   "x": -5.5,
+   "y": 0.96,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.88
+   ],
+   "file": "torso.png"
+  },
+  {
+   "id": "core_glow",
+   "type": "image",
+   "parent": "torso_piv",
+   "x": -39.5,
+   "y": -119.5,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 0.45,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "core_glow.png"
+  },
+  {
+   "id": "head_piv",
+   "type": "group",
+   "parent": "torso_piv",
+   "x": 32,
+   "y": -142,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true
+  },
+  {
+   "id": "head",
+   "type": "image",
+   "parent": "head_piv",
+   "x": 0.64,
+   "y": 0.82,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 1,
+   "visible": true,
+   "anchor": [
+    0.48,
+    0.78
+   ],
+   "file": "head.png"
+  },
+  {
+   "id": "eyes_glow",
+   "type": "image",
+   "parent": "head_piv",
+   "x": 17.5,
+   "y": -37.5,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 0.55,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.5
+   ],
+   "file": "eyes_glow.png"
+  },
+  {
+   "id": "jet_l",
+   "type": "image",
+   "parent": "root",
+   "x": -136.5,
+   "y": 139.15,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 0.75,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.35
+   ],
+   "file": "jet_l.png"
+  },
+  {
+   "id": "jet_r",
+   "type": "image",
+   "parent": "root",
+   "x": 166.5,
+   "y": 125.15,
+   "rot": 0,
+   "scaleX": 1,
+   "scaleY": 1,
+   "alpha": 0.75,
+   "visible": true,
+   "anchor": [
+    0.5,
+    0.35
+   ],
+   "file": "jet_r.png"
+  }
+ ],
+ "clips": [
+  {
+   "name": "idle",
+   "length": 240,
+   "loop": true,
+   "markers": [
+    {
+     "f": 110,
+     "name": "breath"
+    }
+   ],
+   "tracks": [
+    {
+     "part": "torso_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": 100,
+       "ease": "inout"
+      },
+      {
+       "f": 115,
+       "v": 95.8,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 100,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "torso_piv",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 115,
+       "v": 1.018,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 1,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "torso_piv",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 115,
+       "v": 1.007,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 1,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "cannon_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "inout"
+      },
+      {
+       "f": 72,
+       "v": -2.6,
+       "ease": "inout"
+      },
+      {
+       "f": 168,
+       "v": 2.1,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "cannon_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -206,
+       "ease": "inout"
+      },
+      {
+       "f": 128,
+       "v": -208,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": -206,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "crosshair",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "inout"
+      },
+      {
+       "f": 80,
+       "v": 4.5,
+       "ease": "inout"
+      },
+      {
+       "f": 160,
+       "v": -3.5,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "crosshair",
+     "prop": "x",
+     "keys": [
+      {
+       "f": 0,
+       "v": 115.5,
+       "ease": "inout"
+      },
+      {
+       "f": 65,
+       "v": 118.7,
+       "ease": "inout"
+      },
+      {
+       "f": 155,
+       "v": 112.9,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 115.5,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "crosshair",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.88,
+       "ease": "inout"
+      },
+      {
+       "f": 40,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 95,
+       "v": 0.72,
+       "ease": "inout"
+      },
+      {
+       "f": 150,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 200,
+       "v": 0.78,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0.88,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "head_piv",
+     "prop": "rot",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "inout"
+      },
+      {
+       "f": 64,
+       "v": 2.3,
+       "ease": "inout"
+      },
+      {
+       "f": 152,
+       "v": -2,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "head_piv",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -142,
+       "ease": "inout"
+      },
+      {
+       "f": 130,
+       "v": -144.4,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": -142,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "eyes_glow",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.42,
+       "ease": "inout"
+      },
+      {
+       "f": 60,
+       "v": 0.96,
+       "ease": "inout"
+      },
+      {
+       "f": 120,
+       "v": 0.38,
+       "ease": "inout"
+      },
+      {
+       "f": 180,
+       "v": 0.98,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0.42,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "core_glow",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.3,
+       "ease": "inout"
+      },
+      {
+       "f": 115,
+       "v": 0.94,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0.3,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "smoke_l",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -142,
+       "ease": "out"
+      },
+      {
+       "f": 239,
+       "v": -184,
+       "ease": "step"
+      },
+      {
+       "f": 240,
+       "v": -142,
+       "ease": "linear"
+      }
+     ]
+    },
+    {
+     "part": "smoke_l",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.72,
+       "ease": "out"
+      },
+      {
+       "f": 239,
+       "v": 1.38,
+       "ease": "step"
+      },
+      {
+       "f": 240,
+       "v": 0.72,
+       "ease": "linear"
+      }
+     ]
+    },
+    {
+     "part": "smoke_l",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.72,
+       "ease": "out"
+      },
+      {
+       "f": 239,
+       "v": 1.35,
+       "ease": "step"
+      },
+      {
+       "f": 240,
+       "v": 0.72,
+       "ease": "linear"
+      }
+     ]
+    },
+    {
+     "part": "smoke_l",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0,
+       "ease": "inout"
+      },
+      {
+       "f": 50,
+       "v": 0.62,
+       "ease": "inout"
+      },
+      {
+       "f": 195,
+       "v": 0.22,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "smoke_r",
+     "prop": "y",
+     "keys": [
+      {
+       "f": 0,
+       "v": -144,
+       "ease": "linear"
+      },
+      {
+       "f": 119,
+       "v": -170,
+       "ease": "step"
+      },
+      {
+       "f": 120,
+       "v": -122,
+       "ease": "out"
+      },
+      {
+       "f": 240,
+       "v": -144,
+       "ease": "linear"
+      }
+     ]
+    },
+    {
+     "part": "smoke_r",
+     "prop": "scaleX",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1.05,
+       "ease": "linear"
+      },
+      {
+       "f": 119,
+       "v": 1.38,
+       "ease": "step"
+      },
+      {
+       "f": 120,
+       "v": 0.72,
+       "ease": "out"
+      },
+      {
+       "f": 240,
+       "v": 1.05,
+       "ease": "linear"
+      }
+     ]
+    },
+    {
+     "part": "smoke_r",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1.05,
+       "ease": "linear"
+      },
+      {
+       "f": 119,
+       "v": 1.35,
+       "ease": "step"
+      },
+      {
+       "f": 120,
+       "v": 0.72,
+       "ease": "out"
+      },
+      {
+       "f": 240,
+       "v": 1.05,
+       "ease": "linear"
+      }
+     ]
+    },
+    {
+     "part": "smoke_r",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.45,
+       "ease": "inout"
+      },
+      {
+       "f": 95,
+       "v": 0.14,
+       "ease": "inout"
+      },
+      {
+       "f": 119,
+       "v": 0,
+       "ease": "step"
+      },
+      {
+       "f": 120,
+       "v": 0,
+       "ease": "inout"
+      },
+      {
+       "f": 165,
+       "v": 0.62,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0.45,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "jet_l",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.92,
+       "ease": "inout"
+      },
+      {
+       "f": 20,
+       "v": 1.28,
+       "ease": "inout"
+      },
+      {
+       "f": 45,
+       "v": 0.84,
+       "ease": "inout"
+      },
+      {
+       "f": 75,
+       "v": 1.34,
+       "ease": "inout"
+      },
+      {
+       "f": 105,
+       "v": 0.9,
+       "ease": "inout"
+      },
+      {
+       "f": 135,
+       "v": 1.26,
+       "ease": "inout"
+      },
+      {
+       "f": 165,
+       "v": 0.82,
+       "ease": "inout"
+      },
+      {
+       "f": 195,
+       "v": 1.32,
+       "ease": "inout"
+      },
+      {
+       "f": 220,
+       "v": 0.88,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0.92,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "jet_l",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.65,
+       "ease": "inout"
+      },
+      {
+       "f": 20,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 45,
+       "v": 0.55,
+       "ease": "inout"
+      },
+      {
+       "f": 75,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 105,
+       "v": 0.6,
+       "ease": "inout"
+      },
+      {
+       "f": 135,
+       "v": 0.96,
+       "ease": "inout"
+      },
+      {
+       "f": 165,
+       "v": 0.52,
+       "ease": "inout"
+      },
+      {
+       "f": 195,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0.65,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "jet_r",
+     "prop": "scaleY",
+     "keys": [
+      {
+       "f": 0,
+       "v": 1.24,
+       "ease": "inout"
+      },
+      {
+       "f": 25,
+       "v": 0.84,
+       "ease": "inout"
+      },
+      {
+       "f": 55,
+       "v": 1.32,
+       "ease": "inout"
+      },
+      {
+       "f": 85,
+       "v": 0.88,
+       "ease": "inout"
+      },
+      {
+       "f": 115,
+       "v": 1.28,
+       "ease": "inout"
+      },
+      {
+       "f": 145,
+       "v": 0.84,
+       "ease": "inout"
+      },
+      {
+       "f": 175,
+       "v": 1.34,
+       "ease": "inout"
+      },
+      {
+       "f": 210,
+       "v": 0.86,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 1.24,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "jet_r",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.95,
+       "ease": "inout"
+      },
+      {
+       "f": 25,
+       "v": 0.55,
+       "ease": "inout"
+      },
+      {
+       "f": 55,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 85,
+       "v": 0.58,
+       "ease": "inout"
+      },
+      {
+       "f": 115,
+       "v": 0.98,
+       "ease": "inout"
+      },
+      {
+       "f": 145,
+       "v": 0.54,
+       "ease": "inout"
+      },
+      {
+       "f": 175,
+       "v": 1,
+       "ease": "inout"
+      },
+      {
+       "f": 210,
+       "v": 0.58,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0.95,
+       "ease": "inout"
+      }
+     ]
+    },
+    {
+     "part": "lamp_glow",
+     "prop": "alpha",
+     "keys": [
+      {
+       "f": 0,
+       "v": 0.22,
+       "ease": "inout"
+      },
+      {
+       "f": 60,
+       "v": 0.92,
+       "ease": "inout"
+      },
+      {
+       "f": 120,
+       "v": 0.2,
+       "ease": "inout"
+      },
+      {
+       "f": 180,
+       "v": 0.92,
+       "ease": "inout"
+      },
+      {
+       "f": 240,
+       "v": 0.22,
+       "ease": "inout"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

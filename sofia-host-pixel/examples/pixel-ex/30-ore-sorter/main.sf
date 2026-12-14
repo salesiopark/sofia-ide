@@ -1,0 +1,128 @@
+-- 광석 선별기. 원석은 중력, 마찰, 충돌로 이동하고 출구 센서가 분류 결과를 센다.
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const STEEL = '#456278'
+const LIGHT = '#dce9e5'
+const COLORS = {'#e59757', '#70d7cf', '#d3b0ff'}
+const TAGS = {'copper', 'ice', 'crystal'}
+const LIMIT = 48
+let active = 0
+let fed = 0
+let sorted = 0
+let misses = 0
+let feeding = true
+let spin = 82
+let tilt = 0
+px.setGravity(0, 540)
+
+func label(s, x, y, color)
+    return px.Text(s, color).setAnchor(0, 0).setXY(x, y)
+end
+
+label('ORE SORTER', 12, 8, LIGHT).setScale(2)
+let counts = px.Text('', LIGHT).setAnchor(1, 0).setXY(WIDTH - 12, 10)
+func showCounts()
+    counts.setText('SORTED {sorted}   MISSED {misses}   IN MILL {active}/{LIMIT}')
+end
+
+-- 판 가장자리와 엇갈린 핀 네 줄. 같은 자리에 투입해도 앞선 광석과의 충돌로 길이 갈린다.
+func wall(x, y, w, h)
+    return px.Rect(w, h, STEEL).setXY(x, y).setBody('static', {friction = 0.25})
+end
+wall(8, 153, 8, 264)
+wall(WIDTH - 8, 153, 8, 264)
+wall(WIDTH / 2, 23, WIDTH - 16, 4)
+for row = 0, 3 do
+    for col = 0, 7 do
+        let x = 30 + 54 * col + (row % 2) * 24
+        px.Circle(4, '#8099a3').setXY(x, 85 + 25 * row)
+            .setBody('static', {bounce = 0.36, friction = 0.18})
+    end
+end
+
+-- 각속도를 주는 kinematic 날개. 방향을 뒤집으면 닿아 있는 광석도 반대로 밀린다.
+let rotors = {}
+for i = 0, 2 do
+    let x = 80 + 160 * i
+    let blade = px.Rect(84, 8, '#497c88').setLineColor('#87c3c7').setXY(x, 210)
+        .setRot(30 + i * 50).setBody('kinematic', {friction = 0.75, bounce = 0.18})
+    rotors:push(blade)
+    px.Circle(4, LIGHT).setXY(x, 210)
+end
+func drive()
+    for i = 0, 2 do
+        rotors[i].setDrot(i == 1 and -spin or spin)
+    end
+end
+drive()
+
+-- 출구 칸막이는 실제 벽. 그 사이의 센서는 광석을 막지 않고 접촉 순간에만 집계한다.
+for x in {160, 320} do wall(x, 264, 6, 48) end
+func makeBin(i, name)
+    let x = 80 + i * 160
+    let strip = px.Rect(152, 8, COLORS[i]).setXY(x, 277)
+    strip.setBody('static', {sensor = true, onHit = func(me, ore, nx, ny)
+        if ore.getBody() ~= 'dynamic' then return end
+        if ore.getTag() == TAGS[i] then
+            sorted += 1
+            me.flash(LIGHT, 0.12)
+        else
+            misses += 1
+            me.flash('#db5259', 0.12)
+        end
+        ore.remove()
+        active -= 1
+        showCounts()
+    end})
+    px.Text(name, COLORS[i]).setXY(x, 289)
+end
+makeBin(0, 'COPPER')
+makeBin(1, 'ICE')
+makeBin(2, 'CRYSTAL')
+
+func release()
+    if active >= LIMIT then return end
+    let kind = fed % 3
+    -- 서로 다른 투입구와 초기 회전. 투입 후에는 직접 좌표를 갱신하지 않는다.
+    let x = 60 + ((fed * 97) % 361)
+    let ore
+    if kind == 0 then
+        ore = px.Circle(5, COLORS[kind])
+    elseif kind == 1 then
+        ore = px.Rect(10, 10, COLORS[kind])
+    else
+        ore = px.Rect(7, 14, COLORS[kind])
+    end
+    ore.setXY(x, 36).setRot(fed * 29 % 360).setTag(TAGS[kind])
+        .setBody('dynamic', {rotate = true, friction = 0.38, bounce = 0.22})
+        .setDrot((fed % 5 - 2) * 32)
+    active += 1
+    fed += 1
+    showCounts()
+end
+
+let feedLabel = label('AUTO', 108, 11, COLORS[1])
+label('LEFT/RIGHT TILT   Z REVERSE   X BURST   C AUTO ON/OFF', 12, HEIGHT - 13, LIGHT)
+release()
+px.Timer(0.14, func(n) if feeding then release() end end, px.INF)
+px.run(func(dt)
+    let dir = 0
+    if px.down('left') then dir -= 1 end
+    if px.down('right') then dir += 1 end
+    if dir ~= tilt then
+        tilt = dir
+        px.setGravity(tilt * 300, 540)
+    end
+    if px.pressed('a') then
+        spin = -spin
+        drive()
+    end
+    if px.pressed('b') then
+        for _ = 1, 8 do release() end
+    end
+    if px.pressed('x') then
+        feeding = not feeding
+        feedLabel.setText(feeding and 'AUTO' or 'HOLD')
+    end
+end)

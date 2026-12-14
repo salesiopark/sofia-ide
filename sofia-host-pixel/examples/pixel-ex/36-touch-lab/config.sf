@@ -1,0 +1,6 @@
+-- 36-touch-lab: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '36 객체 누르기 (onTap, onTouch)'
+const BACKGROUND = '#141a33'

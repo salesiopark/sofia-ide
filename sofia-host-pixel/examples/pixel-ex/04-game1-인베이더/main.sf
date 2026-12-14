@@ -1,0 +1,656 @@
+-- 04-game1: pixel 모듈(디스플레이 객체)로 만든 인베이더 게임
+-- 조작: 왼쪽·오른쪽(화살표/A·D) 이동, Z 쏘기/시작/다시 하기, Esc 끝내기
+import pixel as px
+import config (WIDTH, HEIGHT)
+import sprites
+
+const PLAYER_W = 13
+const PLAYER_H = 8
+const PLAYER_Y = HEIGHT - 14
+const GROUND_Y = HEIGHT - 7
+
+const INV_COLS = 11
+const INV_ROWS = 5
+const INV_W = 11
+const INV_H = 8
+const INV_DX = 16
+const INV_DY = 12
+const ROW_KIND = {0, 1, 1, 2, 2}
+const ROW_SCORE = {30, 20, 20, 10, 10}
+
+const BUNKER_COUNT = 4
+const BUNKER_W = 18
+const BUNKER_H = 12
+const BUNKER_Y = HEIGHT - 31
+
+const UFO_W = 16
+const UFO_H = 7
+const UFO_Y = 18
+const UFO_SCORES = {50, 100, 150, 300}
+
+-- 레이어 (그리는 순서: 배경 -> 게임 -> HUD -> 타이틀/결과)
+let bgLayer = px.Group().setX(0).setY(0)
+let gameLayer = px.Group().setX(0).setY(0)
+let hudLayer = px.Group().setX(0).setY(0)
+let uiLayer = px.Group().setX(0).setY(0)
+
+-- 배경 별 (고정 배치)
+let starSky = px.DotMap(WIDTH, HEIGHT)
+for i = 0, 39 do
+    let sx = (i * 53 + 17) % WIDTH
+    let sy = 12 + (i * 37 + 9) % (GROUND_Y - 15)
+    starSky.point(sx, sy, if i % 3 == 0 then '#4b4f58' else '#1b2340')
+end
+bgLayer.add(starSky)
+starSky.setX(WIDTH / 2).setY(HEIGHT / 2)
+
+-- HUD 객체
+let hudScore = px.Text('', '#ffffff')
+let hudWave = px.Text('', '#4fb3f0')
+let hudHi = px.Text('', '#f7d84a')
+let topLine = px.Rect(WIDTH, 1, '#1b2340')
+let groundLine = px.Rect(WIDTH, 1, '#7fd650')
+hudLayer.add(hudScore, hudWave, hudHi, topLine, groundLine)
+hudScore.setY(5)
+hudWave.setX(WIDTH / 2).setY(5)
+hudHi.setY(5)
+topLine.setX(WIDTH / 2).setY(10)
+groundLine.setX(WIDTH / 2).setY(GROUND_Y)
+
+let lifeLayer = px.Group().setX(0).setY(0)
+hudLayer.add(lifeLayer)
+hudLayer.setAlpha(0)
+
+-- 방어막: px.DotMap을 직접 소유하고 맞은 자리의 픽셀을 투명(nil)으로 깎는다
+class Bunker
+    let x = 0               -- 왼쪽 위 X
+    let y = 0               -- 왼쪽 위 Y
+    let img = nil
+
+    func init(bx, by)
+        self.x = bx
+        self.y = by
+        self.img = sprites.makeBunker()
+        gameLayer.add(self.img)
+        self.img.setX(bx + BUNKER_W / 2).setY(by + BUNKER_H / 2)
+    end
+
+    func hitAndCarve(rx, ry, rw, rh, radius)
+        let lx0 = math.floor(rx - self.x)
+        let ly0 = math.floor(ry - self.y)
+        let hitX = -1
+        let hitY = -1
+        for dy = 0, rh - 1 do
+            for dx = 0, rw - 1 do
+                if self.img.getPoint(lx0 + dx, ly0 + dy) ~= nil then
+                    hitX = lx0 + dx
+                    hitY = ly0 + dy
+                    break
+                end
+            end
+            if hitX >= 0 then break end
+        end
+        if hitX < 0 then return false end
+        for cy = -radius, radius do
+            for cx = -radius, radius do
+                if cx * cx + cy * cy <= radius * radius + 1 then
+                    self.img.point(hitX + cx, hitY + cy, nil)
+                end
+            end
+        end
+        return true
+    end
+
+    func eraseRect(rx, ry, rw, rh)
+        let lx0 = math.floor(rx - self.x)
+        let ly0 = math.floor(ry - self.y)
+        for dy = 0, rh - 1 do
+            for dx = 0, rw - 1 do
+                self.img.point(lx0 + dx, ly0 + dy, nil)
+            end
+        end
+    end
+end
+
+-- 게임 상태
+let state = 'title'             -- title, play, hit, waveClear, over
+let score = 0
+let hiScore = 0
+let lives = 3
+let wave = 1
+let stateTimer = 0
+
+let playerObj = nil
+let playerBoomObj = nil
+let playerX = WIDTH / 2
+let shootCool = 0
+let playerShots = {}
+let enemyShots = {}
+let invaders = {}
+let bunkers = {}
+let effects = {}
+let popups = {}
+
+let marchDir = 1
+let marchTimer = 0
+let animFrame = 0
+let enemyFireTimer = 40
+let ufo = nil
+let ufoTimer = 420
+
+let titleSprites = {}
+let blinkText = nil
+
+func overlap(ax, ay, aw, ah, bx, by, bw, bh)
+    return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+end
+
+func refreshHud()
+    hudScore.setText('SCORE %05d':format(score))
+    hudScore.setX(4 + hudScore.getWidth() / 2)
+    hudWave.setText('WAVE {wave}')
+    hudHi.setText('HI %05d':format(hiScore))
+    hudHi.setX(WIDTH - 4 - hudHi.getWidth() / 2)
+end
+
+func syncLives()
+    lifeLayer.clear()
+    for i = 0, lives - 1 do
+        let ic = sprites.makeLifeIcon()
+        lifeLayer.add(ic)
+        ic.setX(9 + i * 12).setY(GROUND_Y + 4)
+    end
+end
+
+func addScore(pts)
+    score += pts
+    if score > hiScore then hiScore = score end
+    refreshHud()
+end
+
+func addCenterText(s, y, color)
+    let t = px.Text(s, color)
+    uiLayer.add(t)
+    t.setX(WIDTH / 2).setY(y)
+    return t
+end
+
+func showTitle()
+    gameLayer.clear()
+    uiLayer.clear()
+    hudLayer.setAlpha(0)
+    titleSprites = {}
+
+    addCenterText('SPACE INVADERS', 34, '#7fd650')
+    addCenterText('SOFIA PIXEL EDITION', 44, '#4fb3f0')
+
+    let iconX = 80
+    let textX = 96
+    let u = sprites.makeUfo()
+    uiLayer.add(u)
+    u.setX(iconX).setY(69)
+    let t0 = px.Text('= ? MYSTERY', '#e53b3b')
+    uiLayer.add(t0)
+    t0.setX(textX + t0.getWidth() / 2).setY(69)
+
+    let labels = {'= 30 PTS', '= 20 PTS', '= 10 PTS'}
+    let cols = {'#f7d84a', '#4fb3f0', '#8064d8'}
+    for k = 0, 2 do
+        let sp = sprites.makeInvader(k)
+        uiLayer.add(sp.g)
+        sp.g.setX(iconX).setY(86 + k * 14)
+        titleSprites:push(sp)
+        let t = px.Text(labels[k], cols[k])
+        uiLayer.add(t)
+        t.setX(textX + t.getWidth() / 2).setY(86 + k * 14)
+    end
+
+    blinkText = addCenterText('PRESS Z TO START', 142, '#ffffff')
+    addCenterText('LEFT/RIGHT: MOVE   Z: FIRE', 162, '#a8adb6')
+    state = 'title'
+end
+
+func spawnPlayer()
+    if playerObj ~= nil then playerObj.remove() end
+    playerX = WIDTH / 2
+    playerObj = sprites.makePlayer()
+    gameLayer.add(playerObj)
+    playerObj.setX(playerX).setY(PLAYER_Y)
+end
+
+func setupWave(w)
+    gameLayer.clear()
+    uiLayer.clear()
+    blinkText = nil
+    playerObj = nil
+    playerBoomObj = nil
+    ufo = nil
+    playerShots = {}
+    enemyShots = {}
+    invaders = {}
+    bunkers = {}
+    effects = {}
+    popups = {}
+
+    let gap = (WIDTH - BUNKER_COUNT * BUNKER_W) // (BUNKER_COUNT + 1)
+    for i = 0, BUNKER_COUNT - 1 do
+        bunkers:push(Bunker(gap + i * (BUNKER_W + gap), BUNKER_Y - BUNKER_H / 2))
+    end
+
+    let startX = (WIDTH - (INV_COLS - 1) * INV_DX - INV_W) // 2
+    let startY = math.min(26 + (w - 1) * 6, 56)
+    for row = 0, INV_ROWS - 1 do
+        for col = 0, INV_COLS - 1 do
+            let ix = startX + col * INV_DX
+            let iy = startY + row * INV_DY
+            let sp = sprites.makeInvader(ROW_KIND[row])
+            gameLayer.add(sp.g)
+            sp.g.setX(ix + INV_W / 2).setY(iy + INV_H / 2)
+            invaders:push({
+                x = ix, y = iy, col = col,
+                pts = ROW_SCORE[row], alive = true, sp = sp,
+            })
+        end
+    end
+
+    spawnPlayer()
+    ufoTimer = math.random(360, 600)
+    marchDir = 1
+    marchTimer = 24
+    animFrame = 0
+    enemyFireTimer = 45
+    refreshHud()
+    syncLives()
+end
+
+func startGame()
+    score = 0
+    lives = 3
+    wave = 1
+    shootCool = 0
+    hudLayer.setAlpha(1)
+    setupWave(wave)
+    state = 'play'
+end
+
+func showGameOver()
+    uiLayer.clear()
+    let box = px.Rect(148, 44, '#1b2340').setLineColor('#e53b3b')
+    uiLayer.add(box)
+    box.setX(WIDTH / 2).setY(92)
+    addCenterText('GAME OVER', 82, '#e53b3b')
+    blinkText = addCenterText('PRESS Z TO RESTART', 100, '#ffffff')
+    state = 'over'
+end
+
+func countAlive()
+    let n = 0
+    for inv in invaders do
+        if inv.alive then n += 1 end
+    end
+    return n
+end
+
+func marchDelay(alive)
+    let base = math.max(4, 28 - (wave - 1) * 2)
+    let ratio = alive / (INV_COLS * INV_ROWS)
+    return math.max(3, math.floor(3 + (base - 3) * ratio))
+end
+
+func spawnBoom(cx, cy, dur)
+    let obj = sprites.makeEnemyBoom()
+    gameLayer.add(obj)
+    obj.setX(cx).setY(cy)
+    effects:push({obj = obj, timer = dur})
+end
+
+func spawnPopup(cx, cy, txt)
+    let t = px.Text(txt, '#f7d84a')
+    gameLayer.add(t)
+    t.setX(cx).setY(cy)
+    popups:push({obj = t, timer = 40})
+end
+
+func fireEnemyBullet()
+    let bottom = {=}
+    for inv in invaders do
+        if inv.alive then
+            let key = toStr(inv.col)
+            let cur = bottom:get(key)
+            if cur == nil or inv.y > cur.y then
+                bottom[key] = inv
+            end
+        end
+    end
+    let shooters = {}
+    for _, inv in bottom do
+        shooters:push(inv)
+    end
+    if len(shooters) == 0 then return end
+    let shooter = shooters:pick()
+    let speed = math.min(2.6, 1.5 + (wave - 1) * 0.15)
+    let sx = shooter.x + INV_W / 2
+    let sy = shooter.y + INV_H + 3
+    let obj = sprites.makeEnemyShot()
+    gameLayer.add(obj)
+    obj.setX(sx).setY(sy)
+    enemyShots:push({x = sx, y = sy, vy = speed, obj = obj})
+end
+
+func triggerPlayerHit()
+    lives -= 1
+    syncLives()
+    for s in playerShots do s.obj.remove() end
+    playerShots = {}
+    for es in enemyShots do es.obj.remove() end
+    enemyShots = {}
+    if playerObj ~= nil then
+        playerObj.remove()
+        playerObj = nil
+    end
+    playerBoomObj = sprites.makePlayerBoom()
+    gameLayer.add(playerBoomObj)
+    playerBoomObj.setX(playerX).setY(PLAYER_Y)
+    state = 'hit'
+    stateTimer = 48
+end
+
+func updatePlay()
+    -- 플레이어 이동
+    if px.down('left') then playerX -= 2.2 end
+    if px.down('right') then playerX += 2.2 end
+    playerX = math.clamp(playerX, PLAYER_W / 2 + 4, WIDTH - PLAYER_W / 2 - 4)
+    if playerObj ~= nil then playerObj.setX(playerX) end
+
+    -- 플레이어 사격
+    if shootCool > 0 then shootCool -= 1 end
+    if (px.pressed('a') or px.down('a')) and shootCool == 0 and len(playerShots) < 1 then
+        let obj = sprites.makePlayerShot()
+        gameLayer.add(obj)
+        let sy = PLAYER_Y - 6
+        obj.setX(playerX).setY(sy)
+        playerShots:push({x = playerX, y = sy, obj = obj})
+        shootCool = 10
+    end
+
+    -- UFO 등장·이동
+    if ufo == nil then
+        ufoTimer -= 1
+        if ufoTimer <= 0 then
+            let fromLeft = math.random(0, 1) == 0
+            let ux = if fromLeft then -UFO_W / 2 else WIDTH + UFO_W / 2
+            let obj = sprites.makeUfo()
+            gameLayer.add(obj)
+            obj.setX(ux).setY(UFO_Y)
+            ufo = {x = ux, vx = if fromLeft then 1.2 else -1.2, pts = UFO_SCORES:pick(), obj = obj}
+        end
+    else
+        ufo.x += ufo.vx
+        ufo.obj.setX(ufo.x)
+        if ufo.x < -UFO_W or ufo.x > WIDTH + UFO_W then
+            ufo.obj.remove()
+            ufo = nil
+            ufoTimer = math.random(420, 720)
+        end
+    end
+
+    -- 플레이어 총알 이동·충돌
+    let nextPShots = {}
+    for s in playerShots do
+        s.y -= 3.8
+        s.obj.setY(s.y)
+        let hit = s.y < 12
+
+        if not hit then
+            for b in bunkers do
+                if b.hitAndCarve(s.x - 1, s.y - 2, 2, 5, 2) then
+                    hit = true
+                    break
+                end
+            end
+        end
+
+        if not hit and ufo ~= nil then
+            if overlap(s.x - 1, s.y - 2, 2, 5, ufo.x - UFO_W / 2, UFO_Y - UFO_H / 2, UFO_W, UFO_H) then
+                addScore(ufo.pts)
+                spawnBoom(ufo.x, UFO_Y, 18)
+                spawnPopup(ufo.x, UFO_Y, '+{ufo.pts}')
+                ufo.obj.remove()
+                ufo = nil
+                ufoTimer = math.random(420, 720)
+                hit = true
+            end
+        end
+
+        if not hit then
+            for inv in invaders do
+                if inv.alive and overlap(s.x - 1, s.y - 2, 2, 5, inv.x, inv.y, INV_W, INV_H) then
+                    inv.alive = false
+                    inv.sp.g.remove()
+                    addScore(inv.pts)
+                    spawnBoom(inv.x + INV_W / 2, inv.y + INV_H / 2, 10)
+                    hit = true
+                    break
+                end
+            end
+        end
+
+        if hit then
+            s.obj.remove()
+        else
+            nextPShots:push(s)
+        end
+    end
+    playerShots = nextPShots
+
+    -- 모든 인베이더 처치 시 다음 웨이브
+    let alive = countAlive()
+    if alive == 0 then
+        for s in playerShots do s.obj.remove() end
+        playerShots = {}
+        for es in enemyShots do es.obj.remove() end
+        enemyShots = {}
+        uiLayer.clear()
+        addCenterText('WAVE {wave} CLEAR!', 92, '#7fd650')
+        state = 'waveClear'
+        stateTimer = 75
+        return
+    end
+
+    -- 인베이더 행진
+    marchTimer -= 1
+    if marchTimer <= 0 then
+        let stepX = if alive <= 5 then 5 else 4
+        let edge = false
+        for inv in invaders do
+            if inv.alive then
+                let nx = inv.x + marchDir * stepX
+                if nx < 5 or nx + INV_W > WIDTH - 5 then
+                    edge = true
+                    break
+                end
+            end
+        end
+        animFrame = 1 - animFrame
+        if edge then
+            marchDir = -marchDir
+            for inv in invaders do
+                if inv.alive then
+                    inv.y += 7
+                    inv.sp.g.setY(inv.y + INV_H / 2)
+                    inv.sp.f0.setAlpha(if animFrame == 0 then 1 else 0)
+                    inv.sp.f1.setAlpha(if animFrame == 1 then 1 else 0)
+                end
+            end
+        else
+            for inv in invaders do
+                if inv.alive then
+                    inv.x += marchDir * stepX
+                    inv.sp.g.setX(inv.x + INV_W / 2)
+                    inv.sp.f0.setAlpha(if animFrame == 0 then 1 else 0)
+                    inv.sp.f1.setAlpha(if animFrame == 1 then 1 else 0)
+                end
+            end
+        end
+        marchTimer = marchDelay(alive)
+
+        for inv in invaders do
+            if inv.alive then
+                for b in bunkers do
+                    if overlap(inv.x, inv.y, INV_W, INV_H, b.x, b.y, BUNKER_W, BUNKER_H) then
+                        b.eraseRect(inv.x, inv.y, INV_W, INV_H)
+                    end
+                end
+                if inv.y + INV_H >= PLAYER_Y - PLAYER_H / 2 then
+                    lives = 0
+                    syncLives()
+                    if playerObj ~= nil then
+                        playerObj.remove()
+                        playerObj = nil
+                    end
+                    showGameOver()
+                    return
+                end
+            end
+        end
+    end
+
+    -- 적 총알 발사
+    enemyFireTimer -= 1
+    let maxEnemyShots = math.min(5, 2 + wave // 2)
+    if enemyFireTimer <= 0 then
+        if len(enemyShots) < maxEnemyShots then fireEnemyBullet() end
+        let lo = math.max(14, 34 - wave * 3)
+        let hi = math.max(24, 62 - wave * 4)
+        enemyFireTimer = math.random(lo, hi)
+    end
+
+    -- 적 총알 이동·충돌
+    let nextEShots = {}
+    let playerHit = false
+    let boltFlip = if (px.frame() // 6) % 2 == 0 then 1 else -1
+    for es in enemyShots do
+        es.y += es.vy
+        es.obj.setY(es.y).setScaleX(boltFlip)
+        let hit = es.y + 3 >= GROUND_Y
+
+        if not hit then
+            for b in bunkers do
+                if b.hitAndCarve(es.x - 1, es.y - 3, 3, 6, 2) then
+                    hit = true
+                    break
+                end
+            end
+        end
+
+        if not hit then
+            for i = len(playerShots) - 1, 0, -1 do
+                let ps = playerShots[i]
+                if overlap(es.x - 1, es.y - 3, 3, 6, ps.x - 1, ps.y - 2, 2, 5) then
+                    ps.obj.remove()
+                    playerShots:remove(i)
+                    spawnBoom(es.x, es.y, 8)
+                    hit = true
+                    break
+                end
+            end
+        end
+
+        if not hit and overlap(es.x - 1, es.y - 3, 3, 6, playerX - PLAYER_W / 2 + 1, PLAYER_Y - PLAYER_H / 2 + 1, PLAYER_W - 2, PLAYER_H - 1) then
+            hit = true
+            playerHit = true
+        end
+
+        if hit then
+            es.obj.remove()
+        else
+            nextEShots:push(es)
+        end
+    end
+    enemyShots = nextEShots
+    if playerHit then triggerPlayerHit() end
+end
+
+func updateEffects()
+    let nextEff = {}
+    for ef in effects do
+        ef.timer -= 1
+        ef.obj.setRot(ef.timer * 30)
+        if ef.timer > 0 then
+            nextEff:push(ef)
+        else
+            ef.obj.remove()
+        end
+    end
+    effects = nextEff
+
+    let nextPop = {}
+    for p in popups do
+        p.timer -= 1
+        p.obj.setY(p.obj.getY() - 0.25)
+        if p.timer > 0 then
+            nextPop:push(p)
+        else
+            p.obj.remove()
+        end
+    end
+    popups = nextPop
+end
+
+func update(dt)
+    updateEffects()
+    let blinkOn = (px.frame() // 25) % 2 == 0
+    if blinkText ~= nil then blinkText.setAlpha(if blinkOn then 1 else 0) end
+
+    if state == 'title' then
+        let tf = (px.frame() // 20) % 2
+        for sp in titleSprites do
+            sp.f0.setAlpha(if tf == 0 then 1 else 0)
+            sp.f1.setAlpha(if tf == 1 then 1 else 0)
+        end
+        if px.pressed('a') or px.pressed('start') then startGame() end
+        return
+    end
+
+    if state == 'play' then
+        updatePlay()
+        return
+    end
+
+    if state == 'hit' then
+        stateTimer -= 1
+        if playerBoomObj ~= nil then
+            playerBoomObj.setScaleX(if (stateTimer // 6) % 2 == 0 then 1 else -1)
+        end
+        if stateTimer <= 0 then
+            if playerBoomObj ~= nil then
+                playerBoomObj.remove()
+                playerBoomObj = nil
+            end
+            if lives <= 0 then
+                showGameOver()
+            else
+                spawnPlayer()
+                state = 'play'
+            end
+        end
+        return
+    end
+
+    if state == 'waveClear' then
+        stateTimer -= 1
+        if stateTimer <= 0 then
+            wave += 1
+            setupWave(wave)
+            state = 'play'
+        end
+        return
+    end
+
+    if state == 'over' then
+        if px.pressed('a') or px.pressed('start') then startGame() end
+    end
+end
+
+showTitle()
+px.run(update)

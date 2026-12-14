@@ -1,0 +1,184 @@
+-- =========================================================================
+-- 59-core-breaker 게임 밸런스 및 연출 제어 상수 모음
+-- 이 파일의 숫자만 수정하면 게임의 난이도·속도·연출 타이밍을 바로 바꿀 수 있습니다.
+-- (참고: SofiaScript에서 'const'는 예약어이므로 파일명을 consts.sf로 사용합니다.)
+-- =========================================================================
+
+-- -------------------------------------------------------------------------
+-- 1. 건물 내구도 · 스테이지 · 승리 연출 타이밍
+-- -------------------------------------------------------------------------
+-- 스테이지별 철거 제한 시간 (초, 초과 시 게임 오버). 1~12 스테이지 순서로 한 줄에 한 구역씩 설정한다.
+const STAGE_TIME_LIMITS = {
+    65, 68, 72,
+    74, 76, 80,
+    80, 84, 88,
+    90, 94, 105,
+}
+
+-- 건물 강도 (0.0 ~ 1.0): 0에 가까울수록 쉽게 무너지고, 1에 가까울수록 매우 단단함 (기본 0.5 = 2.0배)
+const BUILDING_STRENGTH = 0.7
+
+-- 건물 강도(BUILDING_STRENGTH)가 0.0일 때 적용되는 최소 내구도 배율
+const BUILDING_HP_MULT_MIN = 0.4
+
+-- 건물 강도(BUILDING_STRENGTH)가 1.0일 때 적용되는 최대 내구도 배율
+const BUILDING_HP_MULT_MAX = 3.6
+
+-- 건물 실드 발전기가 주변 블록을 보호하는 반경 (px)
+const SHIELD_RADIUS = 84
+
+-- 건물이 완전히 무너지고 잔해가 가라앉은 뒤 승리 포즈가 나오기까지의 최소 지연 시간 (초)
+const WIN_POSE_DELAY_MIN = 3.0
+
+-- 잔해가 계속 튀더라도 승리 포즈로 전환되는 최대 대기 시간 (초)
+const WIN_POSE_DELAY_MAX = 2.2
+
+-- 승리 포즈 애니메이션과 DESTROYED 문구가 화면에 유지되는 시간 (초)
+const WIN_POSE_DURATION = 4.0
+
+-- -------------------------------------------------------------------------
+-- 2. 월드 · 물리 · 좌우 카메라 스크롤
+-- -------------------------------------------------------------------------
+const GRAVITY = 700--560                  -- 물리 세계 중력 가속도 (px/s²)
+const WORLD_W = 1280                 -- 좌우 스크롤이 가능한 전장 전체 가로 폭 (px)
+const GROUND = 430                   -- 지면(도로) 기준 Y 좌표 (px, 아래 지하 24px에 건물 붕괴율 바 그래프 표시)
+const TOP_H = 26                     -- 상단 상태(HUD) 바 높이 (px)
+const BOT_H = 26                     -- 하단 조작 안내 바 높이 (px)
+const BASE_PLAYER_X = 410            -- 스테이지 시작 시 고릴라 기본 배치 X 좌표 (px)
+const MAX_SHELLS = 24                -- 화면에 동시에 유지할 수 있는 최대 발사체 수
+
+const CAM_BLD_PAD = 18               -- 좌우 스크롤 시 건물 전체가 화면 밖으로 나가지 않도록 유지하는 최소 여백 (px)
+const CAM_FOLLOW_SPEED = 6.5         -- 카메라가 고릴라 위치를 따라가는 속도 (클수록 즉각 추적)
+const CAM_LOOK_AHEAD = 36            -- 고릴라가 바라보는 방향으로 카메라가 미리 앞서가는 거리 (px)
+const SCENE_TRANS_TIME = 0.35        -- 씬 전환 효과(fade / slide) 기본 지속 시간 (초)
+
+-- -------------------------------------------------------------------------
+-- 3. 메카고릴라 기체 · 체력 · 이동
+-- -------------------------------------------------------------------------
+const PL_SCALE = 1.5                 -- 메카고릴라 외형 및 공격 판정 크기 배율
+const PL_HALF_H = 29                 -- 메카고릴라 몸통 물리 충돌체의 절반 높이 (px)
+
+const PL_BASE_HP = 100               -- 고릴라 기본 최대 체력
+const PL_BASE_SHIELD = 30            -- 고릴라 기본 최대 실드량
+const PL_SHIELD_REGEN = 9            -- 초당 실드 자동 회복량
+const PL_SHIELD_DELAY = 4.5          -- 피격 후 실드 회복이 다시 시작되기까지의 대기 시간 (초)
+const PL_INVULN_TIME = 0.55          -- 피격 후 연속 피해를 막아주는 무적 시간 (초)
+
+const PL_BAR_OFFSET_Y = -70          -- 고릴라 머리 위 체력 게이지 세로 오프셋 (px, 음수가 위쪽)
+const PL_BAR_W = 30                  -- 고릴라 머리 위 체력 게이지 내부 가로 폭 (px)
+const PL_BAR_HP_H = 3                -- 고릴라 체력 바 높이 (px)
+const PL_BAR_SH_H = 2                -- 고릴라 실드 바 높이 (px)
+const PL_BAR_IDLE_ALPHA = 0.10       -- 고릴라 머리 위 체력 게이지의 평소 희미한 투명도 (0.0 ~ 1.0)
+const PL_BAR_HOLD_TIME = 1.4         -- 피격 후 체력 게이지가 선명하게 유지되는 시간 (초)
+const PL_BAR_FADE_TIME = 1.2         -- 피격 유지 시간 종료 후 다시 희미해지기까지의 페이드 시간 (초)
+
+const PL_MOVE_SPEED = 185            -- 좌우 기본 이동 속도 (px/s)
+const PL_WALK_STRIDE = 48            -- 한쪽 주먹이 다시 땅을 짚을 때까지의 이동 거리 (PL_SCALE 적용 전)
+const PL_CLIMB_SPEED = 165           -- 건물 옆면에 매달려 위아래로 오르내리는 속도 (px/s)
+const PL_JUMP_VY = -360              -- 1단 점프 및 벽 점프 수직 초기 속도 (px/s, 음수가 위쪽)
+const PL_DOUBLE_JUMP_VY = -310       -- 공중 2단 점프 수직 초기 속도 (px/s, 음수가 위쪽)
+const PL_DASH_SPEED = 365            -- 대시 수평 돌진 속도 (px/s)
+const PL_DASH_TIME = 0.20            -- 대시 지속 시간 (초)
+const PL_DASH_COOLDOWN = 1.05        -- 대시 기본 재사용 대기 시간 (초)
+
+const OVERDRIVE_DURATION = 6.0       -- 오버드라이브(고철 100% 충전) 지속 시간 (초)
+const OVERDRIVE_ATK_MULT = 1.35      -- 오버드라이브 발동 중 공격력 증가 배율
+
+-- -------------------------------------------------------------------------
+-- 4. 전투 · 근접 펀치 · 공중 급강하(↓+Z) · 기본 로켓
+-- -------------------------------------------------------------------------
+const PUNCH_DAMAGE = 220             -- 양팔 풀스윙 펀치 기본 피해량
+const PUNCH_PUSH = 165               -- 펀치 타격 시 블록을 밀어내는 힘
+const PUNCH_WINDUP = 0.08            -- 펀치 준비(팔을 뒤로 당기는) 구간 시간 (초)
+const PUNCH_CONTACT = 0.22           -- 펀치 풀스윙 타격 판정이 끝나는 시점 (초)
+const PUNCH_RELEASE = 0.27           -- 펀치 타격 직후 여운을 유지하는 시점 (초)
+const PUNCH_RECOVER = 0.40           -- 펀치 전체 동작을 회수 완료하는 시간 (초)
+
+const SLAM_SPEED = 740               -- 점프 중 ↓+Z 급강하 하강 돌진 속도 (px/s)
+const SLAM_BASE_DAMAGE = 280         -- 급강하 착지 충격파 기본 피해량
+const SLAM_DIRECT_RADIUS = 115       -- 급강하 직접 충돌 파쇄 기본 반경 (px)
+const SLAM_QUAKE_RADIUS = 235        -- 지면 착지 시 바닥을 타고 퍼지는 지진파 반경 (px)
+const SLAM_COOLDOWN = 0.42           -- 급강하 재사용 대기 시간 (초)
+
+const ROCKET_BASE_DAMAGE = 220       -- 어깨 로켓 기본 피해량 (레벨당 ROCKET_LV_DAMAGE 추가)
+const ROCKET_LV_DAMAGE = 55          -- 어깨 로켓 레벨업당 추가 피해량
+const ROCKET_BASE_SPEED = 460        -- 어깨 로켓 기본 비행 속도 (px/s)
+
+-- 도탄 폭탄 (Z키)
+const BOMB_FUSE_TIME = 0.25          -- 건물에 처음 닿은 뒤 폭발까지의 시간 (초)
+const BOMB_WAVE_TIME = 0.22          -- 충격파 원이 퍼지며 사라지는 시간 (초)
+const BOMB_FLIGHT_TIME = 2.6         -- 건물에 닿지 않은 도탄의 최대 비행 시간 (초)
+const BOMB_COOLDOWN = 1.45           -- 기본 발사 간격 (초)
+const BOMB_LV_COOLDOWN = 0.16        -- 레벨당 발사 간격 단축 (초)
+const BOMB_REBOUND_SPEED = 44        -- 건물에 닿은 뒤 폭발 전까지 최대 이동 속도 (px/s)
+const BOMB_HIT_MULT = 1.65           -- 직접 충돌 피해 배율 (블록과의 상대 속도 기준)
+const BOMB_BASE_DAMAGE = 125         -- 기본 폭발 피해량
+const BOMB_LV_DAMAGE = 32            -- 레벨당 추가 폭발 피해량
+const BOMB_PUSH = 180                -- 충격파가 주변 블록을 밀어내는 힘
+const BOMB_RADIUS = 36               -- 일반형 폭발 반경 (px, 8 초과)
+const BOMB_EVO_RADIUS = 46           -- 진화형 폭발 반경 (px, 8 초과)
+
+-- 궤도 철구: 일반형 반지름과 각속도는 기본값 + 현재 레벨 × 레벨당 증가량
+const ORBIT_RADIUS = 52              -- 기본 공전 반지름 (px)
+const ORBIT_LV_RADIUS = 4            -- 레벨당 반지름 증가량 (px)
+const ORBIT_EVO_RADIUS = 64          -- 진화형 공전 반지름 (px)
+const ORBIT_CENTER_Y = -4            -- 고릴라 몸통에서 궤도 중심까지 세로 거리 (px)
+const ORBIT_SPEED = 250              -- 기본 공전 각속도 (도/초, 양수는 시계 방향)
+const ORBIT_LV_SPEED = 45            -- 레벨당 각속도 증가량 (도/초)
+const ORBIT_EVO_SPEED = 440          -- 진화형 공전 각속도 (도/초)
+const ORBIT_BASE_COUNT = 1           -- 레벨과 추가 발사체 수를 더하기 전 개수
+const ORBIT_EVO_EXTRA = 1            -- 진화 시 추가 개수
+const ORBIT_MAX_COUNT = 6            -- 최대 철구 수
+
+const ORBIT_SCALE = 1.0              -- 일반형 이미지 배율
+const ORBIT_EVO_SCALE = 1.25         -- 진화형 이미지 배율
+const ORBIT_TAIL_TIME = 0.22         -- 일반형 잔광 지속 시간 (초)
+const ORBIT_EVO_TAIL_TIME = 0.17     -- 진화형 잔광 지속 시간 (초)
+
+const ORBIT_BULLET_RADIUS = 14       -- 적탄 차단 반경 (px)
+const ORBIT_HIT_RADIUS = 22          -- 건물 타격 반경 (px)
+const ORBIT_HIT_FRAMES = 3           -- 건물 타격 판정 주기 (프레임, 1 이상)
+const ORBIT_DAMAGE = 42              -- 건물 기본 피해량
+const ORBIT_LV_DAMAGE = 18           -- 레벨당 추가 피해량
+const ORBIT_EVO_DAMAGE = 40          -- 진화형 추가 피해량
+const ORBIT_PUSH_X = 110             -- 블록을 수평으로 밀어내는 힘
+const ORBIT_PUSH_Y = -95             -- 블록을 위로 밀어내는 힘
+const ORBIT_BREAK_VX = 90            -- 파쇄 시 파편에 더할 가로 속도 (px/s)
+const ORBIT_BREAK_VY = -60           -- 파쇄 시 파편에 더할 세로 속도 (px/s)
+
+-- -------------------------------------------------------------------------
+-- 5. 업그레이드 슬롯머신
+-- -------------------------------------------------------------------------
+const SLOT_REEL1_STOP = 0.95         -- 1번 릴이 멈추는 시간 (초)
+const SLOT_REEL2_STOP = 1.55         -- 2번 릴이 멈추는 시간 (초)
+const SLOT_REEL3_STOP = 2.35         -- 3번 릴이 최종 정지하는 시간 (초)
+const SLOT_INPUT_GUARD = 0.28        -- 슬롯머신 전환/결과 표시 직후 오입력 방지 시간 (초)
+const SLOT_HEAL_EVERY_STAGES = 3     -- 몇 개의 건물을 철거할 때마다 구역 보급 체력을 회복할지
+const SLOT_HEAL_AMOUNT = 25          -- 구역 보급 시 회복되는 체력량
+
+-- -------------------------------------------------------------------------
+-- 6. 적 요격 드론 (건물 옥상 대기 및 출격)
+-- -------------------------------------------------------------------------
+const DRONE_SPRITE_SCALE = 1.0       -- 적 드론 스프라이트 크기 배율 (1.0 = 64x48px)
+const DRONE_LAUNCH_DELAY = 1.6       -- 스테이지 시작 후 첫 드론이 옥상에서 출격하기까지의 대기 시간 (초)
+const DRONE_LAUNCH_INTERVAL = 1.2    -- 드론이 여러 기일 때 옥상에서 순차 출격하는 간격 (초)
+const DRONE_SPOOL_TIME = 0.65        -- 출격 직전 옥상에서 로터 시동·예열하는 시간 (초)
+const DRONE_LAUNCH_RISE_TIME = 0.85  -- 옥상에서 상공 전투 고도까지 상승하는 출격 시간 (초)
+const DRONE_LAUNCH_HEIGHT = 78       -- 출격 시 옥상 위로 먼저 치솟는 상승 높이 (px)
+const DRONE_MOVE_SPEED_X = 96        -- 공중 전투 시 적 드론 좌우 추적 속도 (px/s)
+const DRONE_MOVE_SPEED_Y = 80        -- 공중 전투 시 적 드론 상하 고도 조정 속도 (px/s)
+const DRONE_FIRE_CD_MIN = 2.2        -- 적 드론 사격 최소 대기 시간 (초)
+const DRONE_FIRE_CD_MAX = 3.4        -- 적 드론 사격 최대 대기 시간 (초)
+
+-- 7. 고정 지뢰와 수직 레이저
+const MINE_OFFSET = 30               -- 건물 왼쪽 외벽에서 지뢰 중심까지의 거리 (px)
+const MINE_SCALE = 1.0               -- mine.png (32×16) 표시 배율
+const MINE_LIGHT_RADIUS = 74         -- 지뢰 주변을 비추는 광원 반경 (px)
+const MINE_BLINK_TIME = 1.1          -- 표시등이 한 번 반짝이는 주기 (초)
+const MINE_LASER_DAMAGE = 18         -- 레이저 한 발당 최대 한 번 받는 피해량 (0이면 피해 없음)
+const MINE_LASER_HIT_WIDTH = 10      -- 빛줄기 기본 피격 판정 너비 (px, 후광 제외)
+const MINE_LASER_HEIGHT = 340        -- 위로 뻗는 빛줄기 길이 (px)
+const MINE_LASER_CHARGE = 0.18       -- 발사 직전 빛이 모이는 시간 (초)
+const MINE_LASER_TIME = 0.58         -- 레이저가 솟아 사라지기까지의 시간 (초)
+const MINE_LASER_WAIT_MIN = 1.2      -- 다음 발사까지 최소 휴지 시간 (초)
+const MINE_LASER_WAIT_MAX = 2.8      -- 다음 발사까지 최대 휴지 시간 (초)

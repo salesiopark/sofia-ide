@@ -1,0 +1,831 @@
+-- 06-game3: 고전 아케이드 문 패트롤 (Moon Patrol, pixel 디스플레이 객체)
+-- 조작: 왼쪽/오른쪽(A/D) 감속·가속, 위(W) 또는 X 점프, Z 동시 사격(전방+대공), Esc 끝내기
+import pixel as px
+import config (WIDTH, HEIGHT)
+import sprites
+
+const GROUND_Y = 144
+const BUGGY_W = 24
+const BUGGY_H = 14
+const COURSE_LEN = 2600
+const CHECKPOINTS = {0, 650, 1300, 1950, 2600}
+const CP_NAMES = {'A', 'B', 'C', 'D', 'E'}
+
+const GRAVITY = 0.24
+const JUMP_VY = -4.7
+
+const FAR_STEP = 16
+const FAR_H = {26, 36, 48, 34, 24, 42, 54, 40, 28, 32, 46, 52, 38, 22, 34, 44, 30, 24, 40, 32}
+const FAR_W = len(FAR_H) * FAR_STEP
+
+const NEAR_STEP = 12
+const NEAR_H = {14, 18, 22, 20, 15, 12, 16, 24, 26, 20, 14, 18, 22, 16, 12, 15, 20, 24, 18, 13, 16, 21, 17, 14}
+const NEAR_W = len(NEAR_H) * NEAR_STEP
+
+-- 레이어 구성 (그리는 순서: 별 -> 원경 산맥 -> 중경 구릉 -> 지면 -> 월드 -> 전경 -> HUD -> UI)
+let starLayer = px.Group().setX(0).setY(0)
+let farLayer = px.Group().setX(0).setY(0)
+let nearLayer = px.Group().setX(0).setY(0)
+let roadLayer = px.Group().setX(0).setY(0)
+let worldLayer = px.Group().setX(0).setY(0)
+let actorLayer = px.Group().setX(0).setY(0)
+let hudLayer = px.Group().setX(0).setY(0)
+let uiLayer = px.Group().setX(0).setY(0)
+
+-- 시차 배경 DotMap 생성 도우미
+func buildStarTile()
+    let dm = px.DotMap(WIDTH, 76)
+    for i = 0, 44 do
+        let sx = (i * 67 + 13) % WIDTH
+        let sy = (i * 29 + 7) % 72
+        let col = if i % 4 == 0 then '#ffffff' elseif i % 2 == 0 then '#a8adb6' else '#4b4f58'
+        dm.point(sx, sy, col)
+    end
+    return dm
+end
+
+func buildMountainTile(heights, step, totalW, maxH, fillCol, ridgeCol)
+    let dm = px.DotMap(totalW, maxH)
+    let n = len(heights)
+    for i = 0, n - 1 do
+        let h0 = heights[i]
+        let h1 = heights[(i + 1) % n]
+        for dx = 0, step - 1 do
+            let x = i * step + dx
+            let h = math.floor(h0 + (h1 - h0) * dx / step)
+            let topY = maxH - h
+            for y = topY, maxH - 1 do
+                dm.point(x, y, if y == topY then ridgeCol else fillCol)
+            end
+        end
+    end
+    return dm
+end
+
+func buildRoadTile()
+    let h = HEIGHT - GROUND_Y
+    let dm = px.DotMap(WIDTH, h)
+    for y = 0, h - 1 do
+        let col = if y == 0 then '#f7d84a' elseif y < 3 then '#f28c28' else '#8a5530'
+        for x = 0, WIDTH - 1 do
+            dm.point(x, y, col)
+        end
+    end
+    for i = 0, WIDTH // 32 - 1 do
+        let gx = i * 32
+        for dx = 0, 5 do
+            dm.point(gx + 4 + dx, 7, '#f28c28')
+            dm.point(gx + 4 + dx, 8, '#f28c28')
+        end
+        for dx = 0, 7 do
+            dm.point(gx + 18 + dx, 13, '#1b2340')
+            dm.point(gx + 18 + dx, 14, '#1b2340')
+        end
+        for dx = 0, 4 do
+            dm.point(gx + 10 + dx, 21, '#1b2340')
+            dm.point(gx + 10 + dx, 22, '#1b2340')
+        end
+    end
+    return dm
+end
+
+-- 2장씩 이어 붙여 무한 스크롤
+let starA = buildStarTile()
+let starB = buildStarTile()
+starLayer.add(starA, starB)
+starA.setX(WIDTH / 2).setY(54)
+starB.setX(WIDTH + WIDTH / 2).setY(54)
+
+let farA = buildMountainTile(FAR_H, FAR_STEP, FAR_W, 56, '#1b2340', '#8064d8')
+let farB = buildMountainTile(FAR_H, FAR_STEP, FAR_W, 56, '#1b2340', '#8064d8')
+farLayer.add(farA, farB)
+farA.setX(FAR_W / 2).setY(GROUND_Y - 12 - 28)
+farB.setX(FAR_W + FAR_W / 2).setY(GROUND_Y - 12 - 28)
+
+let nearA = buildMountainTile(NEAR_H, NEAR_STEP, NEAR_W, 28, '#1e6b3a', '#7fd650')
+let nearB = buildMountainTile(NEAR_H, NEAR_STEP, NEAR_W, 28, '#1e6b3a', '#7fd650')
+nearLayer.add(nearA, nearB)
+nearA.setX(NEAR_W / 2).setY(GROUND_Y - 14)
+nearB.setX(NEAR_W + NEAR_W / 2).setY(GROUND_Y - 14)
+
+let roadH = HEIGHT - GROUND_Y
+let roadA = buildRoadTile()
+let roadB = buildRoadTile()
+roadLayer.add(roadA, roadB)
+roadA.setX(WIDTH / 2).setY(GROUND_Y + roadH / 2)
+roadB.setX(WIDTH + WIDTH / 2).setY(GROUND_Y + roadH / 2)
+
+-- 버기 객체 (차체 + 독립 서스펜션 바퀴 3개)
+let buggyBody = sprites.makeBuggy()
+let wheel0 = sprites.makeWheel()
+let wheel1 = sprites.makeWheel()
+let wheel2 = sprites.makeWheel()
+actorLayer.add(buggyBody, wheel0, wheel1, wheel2)
+
+-- HUD 객체
+let hudBg = px.Rect(WIDTH, 15, '#000000')
+let hudLine = px.Rect(WIDTH, 1, '#4b4f58')
+let hudScore = px.Text('', '#ffffff')
+let hudHi = px.Text('', '#f7d84a')
+let barBg = px.Rect(112, 1, '#4b4f58')
+let barDot = px.Rect(3, 4, '#f07ab4')
+let cpTexts = {}
+let cpTicks = {}
+hudLayer.add(hudBg, hudLine, hudScore, hudHi, barBg, barDot)
+hudBg.setX(WIDTH / 2).setY(7)
+hudLine.setX(WIDTH / 2).setY(15)
+hudScore.setY(4)
+hudHi.setY(11)
+barBg.setX(168).setY(11)
+barDot.setX(112).setY(11)
+
+for i = 0, len(CP_NAMES) - 1 do
+    let mx = 112 + (112 * i) // (len(CP_NAMES) - 1)
+    let ct = px.Text(CP_NAMES[i], '#a8adb6')
+    let tk = px.Rect(1, 5, '#4b4f58')
+    hudLayer.add(ct, tk)
+    ct.setX(mx).setY(4)
+    tk.setX(mx).setY(11)
+    cpTexts:push(ct)
+    cpTicks:push(tk)
+end
+barDot.toFront()
+
+let lifeLayer = px.Group().setX(0).setY(0)
+let bannerObj = px.Text('', '#7fd650')
+hudLayer.add(lifeLayer, bannerObj)
+bannerObj.setX(WIDTH / 2).setY(24).setAlpha(0)
+hudLayer.setAlpha(0)
+
+-- 게임 상태
+let state = 'title'             -- title, play, hit, clear, over
+let score = 0
+let hiScore = 0
+let lives = 3
+let dist = 0
+let speed = 1.6
+let cpIndex = 0
+let courseTime = 0
+let stateTimer = 0
+let bannerTimer = 0
+let blinkText = nil
+
+let buggyX = 64
+let buggyY = GROUND_Y
+let buggyVy = 0
+let onGround = true
+let jumpBuf = 0
+let fireCool = 0
+let wheelSpin = 0
+
+let craters = {}
+let obstacles = {}
+let ufos = {}
+let fShots = {}
+let uShots = {}
+let bombs = {}
+let booms = {}
+let popups = {}
+
+let nextObstacleX = 240
+let ufoSpawnTimer = 140
+
+func overlap(ax, ay, aw, ah, bx, by, bw, bh)
+    return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+end
+
+func refreshHud()
+    hudScore.setText('SCORE %06d':format(score))
+    hudScore.setX(4 + hudScore.getWidth() / 2)
+    hudHi.setText('HI %06d':format(hiScore))
+    hudHi.setX(4 + hudHi.getWidth() / 2)
+    for i = 0, len(CP_NAMES) - 1 do
+        cpTexts[i].setColor(if i <= cpIndex then '#7fd650' else '#a8adb6')
+        cpTicks[i].setColor(if i <= cpIndex then '#7fd650' else '#4b4f58')
+    end
+    let prog = math.clamp(dist / COURSE_LEN, 0, 1)
+    barDot.setX(112 + prog * 112)
+end
+
+func syncLives()
+    lifeLayer.clear()
+    for i = 0, lives - 1 do
+        let ic = sprites.makeLifeIcon()
+        lifeLayer.add(ic)
+        ic.setX(244 + i * 15).setY(7)
+    end
+end
+
+func addScore(pts)
+    score += pts
+    if score > hiScore then hiScore = score end
+    refreshHud()
+end
+
+func setBanner(txt, dur)
+    bannerObj.setText(txt).setAlpha(1)
+    bannerTimer = dur
+end
+
+func addPopup(sx, sy, txt)
+    let t = px.Text(txt, '#f7d84a')
+    actorLayer.add(t)
+    t.setX(sx).setY(sy)
+    popups:push({obj = t, timer = 32})
+end
+
+func addBoom(sx, sy, dur)
+    let obj = sprites.makeBoom()
+    actorLayer.add(obj)
+    obj.setX(sx).setY(sy)
+    booms:push({obj = obj, timer = dur})
+end
+
+func addCenterUi(s, y, color)
+    let t = px.Text(s, color)
+    uiLayer.add(t)
+    t.setX(WIDTH / 2).setY(y)
+    return t
+end
+
+func setBuggyVisible(vis)
+    let a = if vis then 1 else 0
+    buggyBody.setAlpha(a)
+    wheel0.setAlpha(a)
+    wheel1.setAlpha(a)
+    wheel2.setAlpha(a)
+end
+
+func syncBuggyVisual()
+    let drop = if onGround then 0 else 2
+    let bump0 = if onGround and (math.floor(dist) % 6 < 3) then 1 else 0
+    let bump1 = if onGround and ((math.floor(dist) + 2) % 6 < 3) then 1 else 0
+    let bump2 = if onGround and ((math.floor(dist) + 4) % 6 < 3) then 1 else 0
+    let rot = (math.floor(wheelSpin) % 4) * 90
+
+    buggyBody.setX(buggyX + 12).setY(buggyY - 9)
+    wheel0.setX(buggyX + 4).setY(buggyY - 3 + drop - bump0).setRot(rot)
+    wheel1.setX(buggyX + 11).setY(buggyY - 3 + drop - bump1).setRot(rot)
+    wheel2.setX(buggyX + 18).setY(buggyY - 3 + drop - bump2).setRot(rot)
+end
+
+func syncParallax()
+    starLayer.setX(-(dist * 0.08 % WIDTH))
+    farLayer.setX(-(dist * 0.20 % FAR_W))
+    nearLayer.setX(-(dist * 0.48 % NEAR_W))
+    roadLayer.setX(-(dist % WIDTH))
+    worldLayer.setX(-dist)
+end
+
+func addCrater(wx, cw)
+    let g = px.Group()
+    let pit = px.Rect(cw, roadH, '#000000')
+    let deep = px.Rect(cw - 4, roadH - 18, '#1b2340')
+    g.add(pit, deep)
+    pit.setX(0).setY(0)
+    deep.setX(0).setY(9)
+    worldLayer.add(g)
+    g.setX(wx + cw / 2).setY(GROUND_Y + roadH / 2)
+    craters:push({x = wx, w = cw, obj = g})
+end
+
+func buildCheckpoints()
+    for i = 1, len(CHECKPOINTS) - 1 do
+        let wx = CHECKPOINTS[i]
+        let pole = px.Rect(1, 18, '#a8adb6')
+        let sign = px.Rect(11, 8, '#e53b3b')
+        let lbl = px.Text(CP_NAMES[i], '#ffffff')
+        worldLayer.add(pole, sign, lbl)
+        pole.setX(wx).setY(GROUND_Y - 9)
+        sign.setX(wx).setY(GROUND_Y - 20)
+        lbl.setX(wx).setY(GROUND_Y - 20)
+    end
+end
+
+func spawnNextObstacle()
+    if nextObstacleX >= COURSE_LEN - 80 then return end
+    let sector = math.min(3, math.floor(nextObstacleX / 650))
+    let roll = math.random(1, 10)
+    if roll <= 4 then
+        let cw = if sector >= 2 and math.random(1, 3) == 1 then 30 else 20
+        addCrater(nextObstacleX, cw)
+    elseif roll <= 7 then
+        let obj = sprites.makeSmallRock()
+        worldLayer.add(obj)
+        obj.setX(nextObstacleX + 5).setY(GROUND_Y - 4)
+        obstacles:push({kind = 'small', x = nextObstacleX, w = 10, h = 9, hp = 1, pts = 100, obj = obj})
+    elseif roll <= 9 then
+        let obj = sprites.makeBigRock()
+        worldLayer.add(obj)
+        obj.setX(nextObstacleX + 7).setY(GROUND_Y - 6)
+        obstacles:push({kind = 'big', x = nextObstacleX, w = 14, h = 12, hp = 2, pts = 200, obj = obj})
+    else
+        if sector >= 1 then
+            let sp = sprites.makeMine()
+            worldLayer.add(sp.g)
+            sp.g.setX(nextObstacleX + 4).setY(GROUND_Y - 2)
+            obstacles:push({kind = 'mine', x = nextObstacleX, w = 8, h = 5, hp = 1, pts = 150, obj = sp.g, sp = sp})
+        else
+            let obj = sprites.makeSmallRock()
+            worldLayer.add(obj)
+            obj.setX(nextObstacleX + 5).setY(GROUND_Y - 4)
+            obstacles:push({kind = 'small', x = nextObstacleX, w = 10, h = 9, hp = 1, pts = 100, obj = obj})
+        end
+    end
+    let minGap = math.max(92, 145 - sector * 16)
+    let maxGap = math.max(135, 210 - sector * 18)
+    nextObstacleX += math.random(minGap, maxGap)
+end
+
+func spawnUfoWave()
+    let sector = math.min(3, cpIndex)
+    let count = if sector >= 2 and math.random(1, 2) == 1 then 2 else 1
+    for i = 0, count - 1 do
+        let fromRight = math.random(0, 1) == 0
+        let kind = if sector >= 1 and math.random(1, 3) == 1 then 1 else 0
+        let ux = if fromRight then WIDTH + 16 + i * 28 else -20 - i * 28
+        let uy = 32 + math.random(0, 26)
+        let obj = sprites.makeUfo(kind)
+        actorLayer.add(obj)
+        obj.setX(ux).setY(uy)
+        ufos:push({
+            kind = kind, x = ux, y = uy, baseY = uy,
+            vx = if fromRight then -1.4 - sector * 0.15 else 1.4 + sector * 0.15,
+            phase = math.random(0, 360),
+            bombCool = math.random(35, 80),
+            pts = if kind == 1 then 300 else 200,
+            obj = obj,
+        })
+    end
+end
+
+func clearDynamicActors()
+    for u in ufos do u.obj.remove() end
+    ufos = {}
+    for fs in fShots do fs.obj.remove() end
+    fShots = {}
+    for us in uShots do us.obj.remove() end
+    uShots = {}
+    for bm in bombs do bm.obj.remove() end
+    bombs = {}
+    for bm in booms do bm.obj.remove() end
+    booms = {}
+    for pop in popups do pop.obj.remove() end
+    popups = {}
+end
+
+func showTitle()
+    worldLayer.clear()
+    clearDynamicActors()
+    uiLayer.clear()
+    hudLayer.setAlpha(0)
+    dist = 0
+    buggyX = 64
+    buggyY = GROUND_Y
+    onGround = true
+    setBuggyVisible(true)
+    syncBuggyVisual()
+    syncParallax()
+
+    let box = px.Rect(172, 42, '#1b2340').setLineColor('#f07ab4')
+    uiLayer.add(box)
+    box.setX(WIDTH / 2).setY(43)
+    addCenterUi('MOON PATROL', 34, '#f7d84a')
+    addCenterUi('SOFIA PIXEL EDITION', 48, '#4fb3f0')
+    blinkText = addCenterUi('PRESS Z TO START', 80, '#ffffff')
+
+    let bar = px.Rect(256, 13, '#1b2340')
+    uiLayer.add(bar)
+    bar.setX(WIDTH / 2).setY(162)
+    addCenterUi('LEFT/RIGHT: SPEED  UP/X: JUMP  Z: FIRE', 162, '#ffffff')
+    state = 'title'
+end
+
+func resetAtCheckpoint()
+    worldLayer.clear()
+    clearDynamicActors()
+    uiLayer.clear()
+    blinkText = nil
+    craters = {}
+    obstacles = {}
+    dist = CHECKPOINTS[cpIndex]
+    buggyX = 64
+    buggyY = GROUND_Y
+    buggyVy = 0
+    onGround = true
+    jumpBuf = 0
+    fireCool = 0
+    speed = 1.6
+    ufoSpawnTimer = 110
+    nextObstacleX = dist + 230
+    buildCheckpoints()
+    setBuggyVisible(true)
+    syncBuggyVisual()
+    syncParallax()
+    refreshHud()
+    syncLives()
+    setBanner('POINT {CP_NAMES[cpIndex]}', 60)
+end
+
+func startGame()
+    score = 0
+    lives = 3
+    cpIndex = 0
+    courseTime = 0
+    hudLayer.setAlpha(1)
+    resetAtCheckpoint()
+    state = 'play'
+end
+
+func showEndBanner(cleared, bonusText)
+    uiLayer.clear()
+    let box = px.Rect(164, 52, '#1b2340').setLineColor(if cleared then '#7fd650' else '#e53b3b')
+    uiLayer.add(box)
+    box.setX(WIDTH / 2).setY(78)
+    if cleared then
+        addCenterUi('COURSE A-E CLEAR!', 62, '#7fd650')
+        addCenterUi(bonusText, 74, '#f7d84a')
+        addCenterUi('SCORE %06d':format(score), 84, '#ffffff')
+        blinkText = addCenterUi('PRESS Z TO PLAY AGAIN', 95, '#ffffff')
+    else
+        addCenterUi('GAME OVER', 68, '#e53b3b')
+        addCenterUi('SCORE %06d':format(score), 80, '#ffffff')
+        blinkText = addCenterUi('PRESS Z TO RETRY', 93, '#ffffff')
+    end
+end
+
+func triggerHit()
+    lives -= 1
+    syncLives()
+    setBuggyVisible(false)
+    addBoom(buggyX + 12, buggyY - 8, 42)
+    for fs in fShots do fs.obj.remove() end
+    fShots = {}
+    for us in uShots do us.obj.remove() end
+    uShots = {}
+    for bm in bombs do bm.obj.remove() end
+    bombs = {}
+    state = 'hit'
+    stateTimer = 54
+end
+
+func overCrater(wx0, wx1)
+    for cr in craters do
+        if wx0 >= cr.x + 2 and wx1 <= cr.x + cr.w - 2 then return true end
+    end
+    return false
+end
+
+func updatePlay()
+    courseTime += 1
+
+    let targetSpeed = 1.65 + cpIndex * 0.12
+    if px.down('right') then
+        targetSpeed += 0.95
+        buggyX = math.min(116, buggyX + 0.85)
+    elseif px.down('left') then
+        targetSpeed -= 0.70
+        buggyX = math.max(36, buggyX - 0.85)
+    else
+        if buggyX > 65 then buggyX -= 0.35
+        elseif buggyX < 63 then buggyX += 0.35 end
+    end
+    speed += (targetSpeed - speed) * 0.12
+    dist += speed
+    wheelSpin += speed * 0.25
+
+    -- 체크포인트 통과 확인
+    if cpIndex + 1 < len(CHECKPOINTS) and dist >= CHECKPOINTS[cpIndex + 1] then
+        cpIndex += 1
+        if cpIndex == len(CHECKPOINTS) - 1 then
+            let secs = math.floor(courseTime / 60)
+            let bonus = math.max(500, (120 - secs) * 50)
+            addScore(bonus)
+            clearDynamicActors()
+            bannerObj.setAlpha(0)
+            state = 'clear'
+            showEndBanner(true, 'BONUS +{bonus}')
+            return
+        else
+            addScore(500)
+            setBanner('POINT {CP_NAMES[cpIndex]}  +500', 80)
+        end
+    end
+
+    -- 점프 (위 키 또는 X 버튼)
+    if px.pressed('up') or px.pressed('b') then
+        jumpBuf = 6
+    elseif jumpBuf > 0 then
+        jumpBuf -= 1
+    end
+    if onGround and jumpBuf > 0 then
+        buggyVy = JUMP_VY
+        onGround = false
+        jumpBuf = 0
+    end
+
+    -- 수직 물리 & 크레이터 추락
+    if not onGround then
+        buggyVy += GRAVITY
+        buggyY += buggyVy
+        let wl = dist + buggyX + 4
+        let wr = dist + buggyX + BUGGY_W - 4
+        if buggyY >= GROUND_Y then
+            if overCrater(wl, wr) then
+                if buggyY > GROUND_Y + 12 then
+                    triggerHit()
+                    return
+                end
+            else
+                buggyY = GROUND_Y
+                buggyVy = 0
+                onGround = true
+            end
+        end
+    else
+        let wl = dist + buggyX + 5
+        let wr = dist + buggyX + BUGGY_W - 5
+        if overCrater(wl, wr) then
+            onGround = false
+            buggyVy = 0.6
+        end
+    end
+
+    -- 동시 사격 (Z: 전방 + 대공)
+    if fireCool > 0 then fireCool -= 1 end
+    if (px.pressed('a') or px.down('a')) and fireCool == 0 then
+        if len(fShots) < 2 then
+            let r = px.Rect(7, 2, '#f7d84a')
+            actorLayer.add(r)
+            let fx = buggyX + BUGGY_W + 3
+            let fy = buggyY - 8
+            r.setX(fx).setY(fy)
+            fShots:push({x = fx, y = fy, left = 115, obj = r})
+        end
+        if len(uShots) < 2 then
+            let r = px.Rect(2, 6, '#4fb3f0')
+            actorLayer.add(r)
+            let ux = buggyX + 9
+            let uy = buggyY - 14
+            r.setX(ux).setY(uy)
+            uShots:push({x = ux, y = uy, obj = r})
+        end
+        fireCool = 12
+    end
+
+    -- 앞쪽 장애물 생성
+    while nextObstacleX < dist + WIDTH + 80 and nextObstacleX < COURSE_LEN - 80 do
+        spawnNextObstacle()
+    end
+
+    -- 지나간 크레이터 정리
+    let nextCraters = {}
+    for cr in craters do
+        if cr.x + cr.w > dist - 40 then
+            nextCraters:push(cr)
+        else
+            cr.obj.remove()
+        end
+    end
+    craters = nextCraters
+
+    -- 전방 총알 이동 & 바위/지뢰 파괴
+    let nextF = {}
+    for fs in fShots do
+        fs.x += 5.2
+        fs.left -= 5.2
+        fs.obj.setX(fs.x)
+        let hit = fs.left <= 0 or fs.x > WIDTH + 8
+        if not hit then
+            for i = len(obstacles) - 1, 0, -1 do
+                let ob = obstacles[i]
+                let ox = ob.x - dist
+                let oy = GROUND_Y - ob.h
+                if overlap(fs.x - 3, fs.y - 1, 7, 3, ox, oy, ob.w, ob.h) then
+                    hit = true
+                    ob.hp -= 1
+                    if ob.hp <= 0 then
+                        addScore(ob.pts)
+                        addBoom(ox + ob.w / 2, oy + ob.h / 2, 14)
+                        addPopup(ox + 4, oy - 6, '{ob.pts}')
+                        ob.obj.remove()
+                        obstacles:remove(i)
+                    else
+                        addBoom(ox + ob.w / 2, oy + ob.h / 2, 6)
+                    end
+                    break
+                end
+            end
+        end
+        if hit then
+            fs.obj.remove()
+        else
+            nextF:push(fs)
+        end
+    end
+    fShots = nextF
+
+    -- 대공 총알 이동 & UFO/폭탄 격추
+    let nextU = {}
+    for us in uShots do
+        us.y -= 4.6
+        us.obj.setY(us.y)
+        let hit = us.y < 16
+        if not hit then
+            for i = len(ufos) - 1, 0, -1 do
+                let u = ufos[i]
+                if overlap(us.x - 1, us.y - 3, 2, 6, u.x - 7, u.y - 4, 14, 8) then
+                    hit = true
+                    addScore(u.pts)
+                    addBoom(u.x, u.y, 16)
+                    addPopup(u.x, u.y - 6, '{u.pts}')
+                    u.obj.remove()
+                    ufos:remove(i)
+                    break
+                end
+            end
+        end
+        if not hit then
+            for i = len(bombs) - 1, 0, -1 do
+                let bm = bombs[i]
+                let bsx = bm.x - dist
+                if overlap(us.x - 2, us.y - 3, 4, 6, bsx - 2, bm.y - 3, 4, 6) then
+                    hit = true
+                    addScore(100)
+                    addBoom(bsx, bm.y, 10)
+                    bm.obj.remove()
+                    bombs:remove(i)
+                    break
+                end
+            end
+        end
+        if hit then
+            us.obj.remove()
+        else
+            nextU:push(us)
+        end
+    end
+    uShots = nextU
+
+    -- 지상 장애물 점멸·정리 및 버기 충돌
+    let mineF = (px.frame() // 10) % 2
+    let nextObs = {}
+    let crashed = false
+    for ob in obstacles do
+        let ox = ob.x - dist
+        let oy = GROUND_Y - ob.h
+        if ox + ob.w > -30 then
+            if ob:has('sp') then
+                ob.sp.f0.setAlpha(if mineF == 0 then 1 else 0)
+                ob.sp.f1.setAlpha(if mineF == 1 then 1 else 0)
+            end
+            if overlap(buggyX + 3, buggyY - BUGGY_H + 3, BUGGY_W - 6, BUGGY_H - 4, ox + 1, oy + 1, ob.w - 2, ob.h - 1) then
+                crashed = true
+            end
+            nextObs:push(ob)
+        else
+            ob.obj.remove()
+        end
+    end
+    obstacles = nextObs
+    if crashed then
+        triggerHit()
+        return
+    end
+
+    -- UFO 등장·이동·폭격
+    ufoSpawnTimer -= 1
+    if ufoSpawnTimer <= 0 and len(ufos) < 2 and dist < COURSE_LEN - 180 then
+        spawnUfoWave()
+        ufoSpawnTimer = math.max(95, 195 - cpIndex * 22) + math.random(0, 60)
+    end
+    let nextUfos = {}
+    for u in ufos do
+        u.x += u.vx
+        u.phase += 4
+        u.y = u.baseY + math.sin(u.phase) * 9
+        u.obj.setX(u.x).setY(u.y)
+        u.bombCool -= 1
+        if u.bombCool <= 0 and u.x > 24 and u.x < WIDTH - 24 then
+            let bObj = sprites.makeBomb()
+            worldLayer.add(bObj)
+            let bwx = dist + u.x
+            let by = u.y + 6
+            bObj.setX(bwx).setY(by)
+            bombs:push({x = bwx, y = by, vy = 1.9 + cpIndex * 0.15, makesCrater = u.kind == 1, obj = bObj})
+            u.bombCool = math.random(55, 105)
+        end
+        if u.x > -40 and u.x < WIDTH + 40 then
+            nextUfos:push(u)
+        else
+            u.obj.remove()
+        end
+    end
+    ufos = nextUfos
+
+    -- 적 폭탄 이동 & 크레이터 생성
+    let nextBombs = {}
+    for bm in bombs do
+        bm.y += bm.vy
+        bm.obj.setY(bm.y)
+        let bsx = bm.x - dist
+        let gone = false
+        if overlap(buggyX + 2, buggyY - BUGGY_H + 2, BUGGY_W - 4, BUGGY_H - 3, bsx - 2, bm.y - 3, 4, 6) then
+            crashed = true
+            gone = true
+        elseif bm.y + 3 >= GROUND_Y then
+            gone = true
+            addBoom(bsx, GROUND_Y - 6, 12)
+            if bm.makesCrater and bsx > buggyX + BUGGY_W + 14 and bsx < WIDTH - 10 then
+                addCrater(bm.x - 9, 18)
+            end
+        end
+        if gone or bsx <= -20 then
+            bm.obj.remove()
+        else
+            nextBombs:push(bm)
+        end
+    end
+    bombs = nextBombs
+    if crashed then
+        triggerHit()
+        return
+    end
+
+    syncBuggyVisual()
+    syncParallax()
+    refreshHud()
+end
+
+func updateEffects()
+    if bannerTimer > 0 then
+        bannerTimer -= 1
+        if bannerTimer == 0 then bannerObj.setAlpha(0) end
+    end
+
+    let nextB = {}
+    for bm in booms do
+        bm.timer -= 1
+        bm.obj.setRot(bm.timer * 30)
+        if bm.timer > 0 then
+            nextB:push(bm)
+        else
+            bm.obj.remove()
+        end
+    end
+    booms = nextB
+
+    let nextP = {}
+    for pop in popups do
+        pop.timer -= 1
+        pop.obj.setY(pop.obj.getY() - 0.35)
+        if pop.timer > 0 then
+            nextP:push(pop)
+        else
+            pop.obj.remove()
+        end
+    end
+    popups = nextP
+end
+
+func update(dt)
+    updateEffects()
+    if blinkText ~= nil then
+        blinkText.setAlpha(if (px.frame() // 25) % 2 == 0 then 1 else 0)
+    end
+
+    if state == 'title' then
+        dist += 0.8
+        wheelSpin += 0.2
+        syncBuggyVisual()
+        syncParallax()
+        if px.pressed('a') or px.pressed('start') then startGame() end
+        return
+    end
+
+    if state == 'play' then
+        updatePlay()
+        return
+    end
+
+    if state == 'hit' then
+        stateTimer -= 1
+        if stateTimer <= 0 then
+            if lives <= 0 then
+                state = 'over'
+                showEndBanner(false, '')
+            else
+                resetAtCheckpoint()
+                state = 'play'
+            end
+        end
+        return
+    end
+
+    if state == 'clear' or state == 'over' then
+        if px.pressed('a') or px.pressed('start') then startGame() end
+    end
+end
+
+showTitle()
+px.run(update)

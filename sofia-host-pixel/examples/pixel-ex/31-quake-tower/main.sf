@@ -1,0 +1,444 @@
+-- 31-quake-tower: 흔들리는 받침 위에 여러 모양의 덩어리를 쌓아 금색 목표선까지 올린다 (물리 엔진을 많이 쓰는 예제, 규격 5.5)
+-- 조작: 왼쪽·오른쪽(갈고리 옮기기), 위·X(45도 돌리기), Z·아래(떨어뜨리기), 클릭(덩어리 굳히기), R(다시), Esc(끝내기)
+-- 목표선에 닿은 덩어리가 2.5초 동안 멈춰 서 있으면 다음 판이다. 덩어리가 바다에 빠지면 목숨이 준다.
+-- 물리가 하는 일:
+--   1. dynamic 덩어리 여섯 종류(rotate = true): 상자, 벽돌, 널빤지(gravityScale 0.5: 천천히 내려온다),
+--      얼음(friction 0.03: 미끄럽다), 고무공(bounce 0.45: 구른다), 모루(gravityScale 2.2: 빨리 떨어진다)
+--   2. kinematic 받침: 2판부터 지진이 shift로 받침을 좌우로(4판부터는 기울기까지) 흔들고, 쌓인 탑이 마찰로 함께 흔들린다
+--   3. 바람: 3판부터 px.setGravity의 가로 성분을 잠깐 키워 탑 전체를 민다(잠든 덩어리도 깨어난다)
+--   4. 센서: 목표선(onHit·onLeave로 닿아 있는 덩어리 목록을 둔다), 바다(빠진 덩어리를 지운다)
+--   5. setBody 바꾸기: 클릭한 덩어리를 그 자리에 굳힌다(dynamic → static, 판마다 몇 번만). 굳힌 것은 목표로 치지 않는다
+--   6. ignore: 물보라 방울은 dynamic이지만 덩어리·받침·센서·다른 방울을 모두 무시하고 떨어지기만 한다
+--   7. onHit의 법선: 모루가 무엇 위에 내려앉으면(법선이 위쪽) 화면이 쿵 흔들린다
+--   8. 그룹 세계: 몸은 모두 그룹 world 안에 있다. 목표선이 높아지면 그룹을 내려 카메라처럼 올려다본다(물리는 그대로)
+--   백틱(`)으로 상태 표시를 켜면 몸의 테두리와 몸·세계 수가 보인다
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const WHITE = '#ffffff'
+const SUB = '#8a93b8'
+const GOLD = '#f7d84a'
+const RED = '#ff6060'
+const G = 600                       -- 중력(점/초²)
+const BASEX = 240
+const BASETOP = 273                 -- 받침 윗면(세계 좌표)
+const SEATOP = 292                  -- 바닷물 윗면
+const HELDY = 62                    -- 갈고리에 매달린 덩어리(화면 좌표)
+const GUST = 2.2                    -- 바람 한 번의 길이(초)
+const HOLD = 2.5                    -- 목표선에서 버틸 시간(초)
+
+math.randomSeed(31)                 -- 덩어리 차례를 매번 같게(지우면 판마다 다르다)
+px.setGravity(0, G)
+
+let KIND = {
+    crate = {w = 22, h = 22, color = '#c98a4b', line = '#7a4e22', friction = 0.7, bounce = 0, gscale = 1},
+    brick = {w = 36, h = 14, color = '#b4553f', line = '#6e2c20', friction = 0.8, bounce = 0, gscale = 1},
+    plank = {w = 70, h = 8, color = '#e2c27a', line = '#8a6a2a', friction = 0.6, bounce = 0, gscale = 0.5},
+    ice = {w = 26, h = 20, color = '#a8e8ff', line = '#5aa8d0', friction = 0.03, bounce = 0, gscale = 1},
+    ball = {w = 19, h = 19, color = '#f07ab4', line = '#a03a70', friction = 0.9, bounce = 0.45, gscale = 1},
+    anvil = {w = 28, h = 14, color = '#4a5066', line = '#9aa3c0', friction = 0.9, bounce = 0, gscale = 2.2},
+}
+let NAMES = {'crate', 'brick', 'plank', 'ice', 'ball', 'anvil'}
+let SPRAY = {'base', 'sea', 'goal', 'drop'}          -- 물보라 방울이 무시하는 이름표(덩어리 이름도 더한다)
+for n in NAMES do
+    SPRAY:push(n)
+end
+
+-- 판의 상태
+let level = 1
+let goalH = 90                      -- 목표선의 높이(받침 윗면에서)
+let lives = 5
+let glue = 2
+let best = 0
+let hold = 0
+let over = false
+let time = 0
+let blocks = {}                     -- 떨어뜨린 덩어리(살아 있는 것)
+let atGoal = {}                     -- 목표선 센서에 닿아 있는 덩어리 (onHit에서 넣고 onLeave에서 뺀다)
+let lastDrop = nil
+let dropTime = -10
+let quakeIn = 5
+let windIn = 8
+let gust = 0
+let gustDir = 1
+let camY = 0
+
+-- 하늘(bg 층: 카메라와 상관없이 천천히 흐르는 구름)
+let clouds = {}
+for k = 0, 5 do
+    let c = px.Circle(10 + k % 3 * 5, '#232c52').setXY(30 + k * 85, 30 + (k * 53) % 150).setLayer('bg')
+    c.setDx(5 + k % 3 * 3)
+    clouds:push(c)
+end
+
+func isBlock(o)
+    let t = o.getTag()
+    return t ~= nil and KIND:has(t)
+end
+
+-- 세계: 몸은 모두 이 그룹 안에 있다. 그룹의 (0, 0)이 화면의 (0, 0)에서 시작한다
+let world = px.Group()
+world.setXY(0, 0)
+func put(o, x, y)
+    world.add(o)                    -- (Group.add는 그룹의 (0, 0)에 놓는다: 그 뒤에 자리를 준다)
+    return o.setXY(x, y)
+end
+
+-- 받침(kinematic)과 기둥(몸 없음)
+put(px.Rect(30, 80, '#323a5a'), BASEX, BASETOP + 50)
+let base = put(px.Rect(170, 14, '#6b7394').setLineColor('#a8b0d0'), BASEX, BASETOP + 7).setTag('base')
+base.setBody('kinematic', {friction = 0.9})
+
+-- 목표선: 넓고 얇은 static 센서와 그 그림
+let goalLine = put(px.Rect(WIDTH, 2, GOLD).setAlpha(0.7), BASEX, BASETOP - goalH)
+let goalText = put(px.Text('GOAL', GOLD).setAnchor(0, 1), 8, BASETOP - goalH - 3)
+let goal = put(px.Rect(1400, 4, nil), BASEX, BASETOP - goalH).setTag('goal')
+goal.setBody('static', {sensor = true, onHit = func(me, o, nx, ny)
+    if isBlock(o) then
+        atGoal:push(o)
+    end
+end, onLeave = func(me, o)
+    let i = atGoal:indexOf(o)
+    if i ~= nil then
+        atGoal:remove(i)
+    end
+end})
+
+-- 가장 높이 쌓은 자리
+let bestLine = put(px.Rect(60, 1, WHITE).setAlpha(0.4), BASEX + 150, BASETOP)
+let bestText = put(px.Text('', SUB).setAnchor(0, 1), BASEX + 122, BASETOP - 2)
+
+-- 바다: 센서. 빠진 덩어리를 지우고 물보라를 튀긴다
+func splash(x, color)
+    for k = 0, 7 do
+        let d = put(px.Circle(2, k % 2 == 0 and '#cfeaff' or color), x + (k - 3.5) * 3, SEATOP - 3).setTag('drop')
+        d.setBody('dynamic', {ignore = SPRAY})
+        d.setDx((k - 3.5) * 30).setDy(-170 - (k % 3) * 60)
+        d.removeAfter(0.9)
+    end
+end
+
+let hud = px.Text('', WHITE).setAnchor(0, 0).setXY(64, 8).setLayer('ui')
+let overTexts = {}
+
+func lose()
+    over = true
+    overTexts:push(px.Text('THE TOWER IS LOST', RED).setScale(2).setXY(WIDTH / 2, 130).setLayer('ui'))
+    overTexts:push(px.Text('LEVEL {level}   BEST {best}   R: AGAIN', WHITE).setXY(WIDTH / 2, 158).setLayer('ui'))
+end
+
+func sink(o)
+    if not isBlock(o) or o.getBody() ~= 'dynamic' then
+        return
+    end
+    splash(o.getX(), KIND[o.getTag()].color)
+    o.remove()
+    if not over then
+        lives -= 1
+        hud.flash(RED, 0.15, 2)
+        if lives <= 0 then
+            lose()
+        end
+    end
+end
+
+let sea = put(px.Rect(1400, 120, '#1d4f8a').setAlpha(0.85), BASEX, SEATOP + 60).setTag('sea')
+sea.setBody('static', {sensor = true, onHit = func(me, o, nx, ny)
+    sink(o)
+end})
+let foam = put(px.Rect(1400, 3, '#7fc4f0'), BASEX, SEATOP)
+foam.wave({time = 1.3, y = 2}, px.INF)
+
+-- 갈고리와 매달린 덩어리(ui 층: 화면에 붙어 있다)
+let hookX = WIDTH / 2
+let cable = px.Rect(2, HELDY - 22, '#9aa3c0').setAnchor(0.5, 0).setXY(hookX, 0).setLayer('ui')
+let claw = px.Rect(28, 5, '#c8cfe8').setXY(hookX, HELDY - 20).setLayer('ui')
+let guide = px.Rect(1, HEIGHT, WHITE).setAnchor(0.5, 0).setXY(hookX, HELDY).setAlpha(0.12).setLayer('ui')
+let held = nil
+let heldName = ''
+let heldRot = 0
+let wait = 0
+
+func makeShape(name)
+    let k = KIND[name]
+    if name == 'ball' then
+        return px.Circle(9, k.color).setLineColor(k.line)
+    end
+    return px.Rect(k.w, k.h, k.color).setLineColor(k.line)
+end
+
+func pickName()
+    let r = math.random(1, 100)
+    if level == 1 then
+        return r <= 40 and 'crate' or r <= 75 and 'brick' or 'plank'
+    end
+    return r <= 25 and 'crate' or r <= 45 and 'brick' or r <= 60 and 'plank' or r <= 75 and 'ice'
+        or r <= 87 and 'anvil' or 'ball'
+end
+
+let nextName = pickName()
+let nextIcon = nil
+px.Text('NEXT', SUB).setAnchor(0, 0).setXY(8, 8).setLayer('ui')
+
+func newHeld()
+    heldName = nextName
+    nextName = pickName()
+    heldRot = 0
+    held = makeShape(heldName).setXY(hookX, HELDY).setLayer('ui')
+    if nextIcon ~= nil then
+        nextIcon.remove()
+    end
+    nextIcon = makeShape(nextName).setXY(24, 34).setScale(0.6).setLayer('ui')
+end
+
+func thud(me, o, nx, ny)
+    if ny < -0.6 then                       -- 법선이 위쪽: 무엇 위에 내려앉았다
+        world.wave({time = 0.05, y = 3}, 3)
+    end
+end
+
+func drop()
+    let k = KIND[heldName]
+    let b = put(makeShape(heldName), hookX - world.getX(), HELDY - world.getY()).setRot(heldRot).setTag(heldName)
+    let opts = {rotate = true, friction = k.friction, bounce = k.bounce, gravityScale = k.gscale}
+    if heldName == 'anvil' then
+        opts.onHit = thud
+    end
+    b.setBody('dynamic', opts)
+    b.setDy(40)
+    blocks:push(b)
+    lastDrop = b
+    dropTime = time
+    held.remove()
+    held = nil
+    wait = 0.45
+    sea.toFront()                           -- 빠지는 덩어리가 물 뒤로 보이게
+    foam.toFront()
+end
+
+-- 판의 글자
+func banner(s, color, y)
+    px.Text(s, color).setScale(2).setXY(WIDTH / 2, y).setLayer('ui')
+        .shift({time = 1.6, y = y - 30, alpha = 0, onEnd = func(o) o.remove() end})
+end
+
+let holdBar = px.Rect(100, 5, GOLD).setAnchor(0, 0.5).setXY(WIDTH - 112, 12).setScaleX(0).setLayer('ui')
+px.Rect(100, 5, nil).setLineColor(SUB).setAnchor(0, 0.5).setXY(WIDTH - 112, 12).setLayer('ui')
+px.Text('HOLD', SUB).setAnchor(1, 0.5).setXY(WIDTH - 116, 12).setLayer('ui')
+px.Text('<- -> MOVE   UP TURN   Z DROP   CLICK GLUE   R RESTART', SUB).setAnchor(0.5, 1).setXY(WIDTH / 2, HEIGHT - 3)
+    .setLayer('ui')
+
+func moveGoal()
+    let y = BASETOP - goalH
+    goal.setY(y)                            -- (static 센서를 옮긴다: 겹침은 다음 걸음에 다시 센다)
+    goalLine.setY(y)
+    goalText.setY(y - 3)
+end
+
+func levelUp()
+    level += 1
+    hold = 0
+    goalH += 45
+    glue += 1
+    atGoal = {}                             -- 옮긴 선에 닿은 것은 onHit이 다시 넣는다
+    moveGoal()
+    goalLine.flash(WHITE, 0.2, 3)
+    banner('LEVEL {level}', GOLD, 110)
+    if level == 2 then
+        banner('QUAKES BEGIN', RED, 140)
+    elseif level == 3 then
+        banner('WIND BEGINS', '#bfe6ff', 140)
+    end
+    quakeIn = 4
+    windIn = 7
+end
+
+-- 지진: 받침을 좌우로(4판부터는 기울기까지) 흔든다. 끝나면 정확히 제자리다
+func quake()
+    let a = 3 + level * 1.5
+    let tilt = level >= 4 and math.min(level - 2, 5) or 0
+    base.shift({{time = 0.06, x = BASEX + a, rot = tilt}, {time = 0.12, x = BASEX - a, rot = -tilt},
+        {time = 0.06, x = BASEX, rot = 0}}, 6 + level * 2)
+    world.wave({time = 0.12, x = 2}, 8)
+    banner('QUAKE!', RED, 110)
+end
+
+func restart()
+    for b in blocks do
+        b.remove()
+    end
+    for t in overTexts do
+        t.remove()
+    end
+    blocks = {}
+    atGoal = {}
+    overTexts = {}
+    level = 1
+    goalH = 90
+    lives = 5
+    glue = 2
+    best = 0
+    hold = 0
+    gust = 0
+    over = false
+    lastDrop = nil
+    bestLine.setY(BASETOP)
+    bestText.setText('')
+    px.setGravity(0, G)
+    base.stopShift()
+    base.setXY(BASEX, BASETOP + 7).setRot(0)
+    moveGoal()
+end
+
+func topOf(b)
+    -- 덩어리의 맨 위(세계 좌표): 돌아간 상자의 반높이
+    let k = KIND[b.getTag()]
+    if b.getTag() == 'ball' then
+        return b.getY() - k.w / 2
+    end
+    let r = b.getRot()
+    return b.getY() - math.abs(k.w / 2 * math.sin(r)) - math.abs(k.h / 2 * math.cos(r))
+end
+
+func settled(b)
+    if b.getBody() ~= 'dynamic' then
+        return true
+    end
+    if isSame(b, lastDrop) and time - dropTime < 1 then
+        return false
+    end
+    return math.abs(b.getDx()) < 12 and math.abs(b.getDy()) < 12
+end
+
+func update(dt)
+    time += dt
+    for c in clouds do
+        if c.getX() > WIDTH + 30 then
+            c.setX(-30)
+        end
+    end
+    if px.keyPressed('r') or px.pressed('start') then
+        restart()
+    end
+
+    -- 갈고리
+    let speed = 0
+    if px.down('left') then
+        speed -= 170
+    end
+    if px.down('right') then
+        speed += 170
+    end
+    hookX = math.clamp(hookX + speed * dt, 30, WIDTH - 30)
+    cable.setX(hookX)
+    claw.setX(hookX)
+    guide.setX(hookX)
+    if held == nil and not over then
+        wait -= dt
+        if wait <= 0 then
+            newHeld()
+        end
+    end
+    if held ~= nil then
+        held.setX(hookX)
+        if px.pressed('up') or px.pressed('b') then
+            heldRot = (heldRot + 45) % 360
+            held.setRot(heldRot)
+        end
+        if (px.pressed('a') or px.pressed('down')) and not over then
+            drop()
+        end
+    end
+
+    -- 굳히기: 클릭한 덩어리를 그 자리의 static 몸으로 바꾼다 (hitsPoint는 화면 좌표로 본다)
+    if px.mousePressed('left') and glue > 0 and not over then
+        for b in blocks do
+            if b.getBody() == 'dynamic' and b.hitsPoint(px.mouseX(), px.mouseY()) then
+                let k = KIND[b.getTag()]
+                b.setBody('static', {friction = k.friction, bounce = k.bounce})
+                b.setLineColor(GOLD).flash(GOLD, 0.15, 2)
+                glue -= 1
+                break
+            end
+        end
+    end
+
+    -- 지운 덩어리를 목록에서 뺀다
+    let alive = {}
+    for b in blocks do
+        if b.getBody() ~= nil then
+            alive:push(b)
+        end
+    end
+    blocks = alive
+
+    -- 높이와 목표
+    let top = BASETOP
+    for b in blocks do
+        if settled(b) then
+            let t = topOf(b)
+            if t < top and t > BASETOP - 600 then
+                top = t
+            end
+        end
+    end
+    let height = math.floor(BASETOP - top)
+    if height > best then
+        best = height
+        bestLine.setY(BASETOP - best)
+        bestText.setText('BEST {best}').setY(BASETOP - best - 2)
+    end
+    let holding = false
+    for o in atGoal do
+        if o.getBody() == 'dynamic' and settled(o) then
+            holding = true
+        end
+    end
+    if holding and not over then
+        hold += dt
+    else
+        hold = math.max(0, hold - 2 * dt)   -- (떨어뜨린 덩어리에 잠깐 흔들려도 처음부터는 아니다)
+    end
+    holdBar.setScaleX(math.min(hold / HOLD, 1))
+    if hold >= HOLD then
+        levelUp()
+    end
+
+    -- 지진과 바람
+    if level >= 2 and not over then
+        quakeIn -= dt
+        if quakeIn <= 0 then
+            quake()
+            quakeIn = math.max(6, 15 - level)
+        end
+    end
+    if level >= 3 and not over then
+        windIn -= dt
+        if windIn <= 0 then
+            gust = GUST
+            gustDir = math.random(0, 1) * 2 - 1
+            windIn = math.max(7, 16 - level)
+            banner(gustDir > 0 and 'WIND >>>' or '<<< WIND', '#bfe6ff', 140)
+        end
+    end
+    if gust > 0 then
+        gust -= dt
+        if gust <= 0 then
+            px.setGravity(0, G)
+        else
+            let power = 70 + 20 * math.min(level - 3, 6)
+            px.setGravity(gustDir * power * math.sin(180 * (1 - gust / GUST)), G)
+            px.Rect(math.random(8, 22), 1, WHITE).setAlpha(0.35)
+                .setXY(gustDir > 0 and -12 or WIDTH + 12, math.random(20, HEIGHT - 40))
+                .setDx(gustDir * 420).setLayer('ui').removeAfter(1.4)
+        end
+    end
+
+    -- 카메라: 목표선이 화면 위에서 70점 아래에, 탑의 꼭대기가 갈고리 밑에 오도록 그룹을 내린다
+    let target = math.max(0, 70 - (BASETOP - goalH), 120 - top)
+    camY += (target - camY) * math.min(1, dt * 2)
+    world.setY(camY)
+
+    hud.setText('LV {level}  HEIGHT {height}/{goalH}  LIVES {lives}  GLUE {glue}  BLOCKS {len(blocks)}')
+end
+px.run(update)

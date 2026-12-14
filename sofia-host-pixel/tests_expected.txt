@@ -1,0 +1,85 @@
+Circle and Rect: fill, line, line only, line width, sizes 0	0 160x160 ca4d5339 | 3845864447 4294967295 2 40 20 15 / nil 2882400255 7 1
+turning, scaling, flipping, alpha	0 160x160 ce9a69d8 | 0.25 1 0 120 90 / 720.5 10
+DotMap: rows, size, point, clear, getPoint	0 160x160 0cc9441f | 3 3 4278190335 nil 65535 nil / nil 4278190335 16711935 / nil / 255 3845864447 4294967295 / nil
+Text: lines, wrapping, setText, color, other letters	0 160x160 fa91fb2e | 20 12 4294967295 / 64 18 / 40 18 / 0 6 / SCORE 10 32 6 1337192703 / 172 6
+Group: add, places, nesting, turning, alpha, order, clear, remove	0 160x160 cad7929f | 100 100 / 0 0 2 true nil / true / 0 0 / 0 / 2 3 0
+update methods: order, true removes, made and removed during the phase	4 160x160 7d86bc1e | 1run 1a 1b 1c 1g 2run 2b 2c 2g 2n 3run 3c 3g 3n 4run
+the default screen, 640 x 480, black	0 640x480 b575841e | 640 480
+the largest screen, 800 x 800	0 800x800 580d9346 | 800 800
+frames, buttons, pressed and released	6 160x160 eeaa7278 | 1+left 2+a 3-left 4-a 5+a 6-a 6 1
+keys, mouse and touch from --keys, --mouse, --touch (a finger is the mouse when no button is down)	8 160x160 14ea8141 | top -1,-1 false false 0 | 1 +space @100,50 | 2 +shift +mleft shift @100,50 t1:begin:10,20 | 3 -space -shift +mright right @100,50 t1:move:11,20 t2:begin:30,40 | 4 +f12 +0 -mleft -mright +mmiddle w2 @100,50 t1:end:11,20 t2:move:31,40 | 5 -f12 -0 -mmiddle w-1.5 @-3,400 t2:end:31,40 | 6 +mleft @200,100 t3:begin:200,100 | 7 -mleft @200,100 t3:end:200,100 | 8 @200,100
+pixel.Display: the parent of every kind; hide and show	0 160x160 4ba48b87 | true true true true true true class false / true true / 0.5 / 0.5 / 0.5 / 1 / 0.25 / 0.25 / 1 1 / false main.sf:32: argument 1 of Circle.setAlpha must be from 0 to 1 (got 2)
+getGlobalXY and globalToLocal: groups, turning, scaling	0 160x160 c35cba1e | 80,110 69.804,115.66 80,70 80,110 / 5,3 20,0 / nil 80,80 / false main.sf:16: Rect.getGlobalXY takes no arguments, or x and y / 70,120
+pixel.Timer: timing by frames, count, math.HUGE, true ends, pause, resume, remove, made late	95 160x160 8741db6c | b1@1 b2@2 c1@2 c2@3 c3@5 c4@6 d1@6 e1@7 g1@9 d2@12 f1@15 f2@18 g2@18 f3@21 g3@27 a1@30 h1@43 a2@60 a3@90 / true true true 1.5833333333333
+addTimer and removeAfter: a timer of an object ends with it	40 160x160 ca25dfd6 | true / box1@3 box2@6 in1@6 blink1@6 box3@9 box4@12 in2@12 blink2@12 blink3@18 blink4@24 / true true 0 1
+timers alone keep the frames going; a paused one does not	18 160x160 fe9f6cea | 
+timer and drawing edges: 1/60 s, resume order, a turned circle, huge scales, the right edge	20 160x160 699608a1 | nil true / main.sf:18: stack overflow; check for recursion that never stops / tick1@1 tick2@2 late@15 early@15
+pixel.Sound: lengths, isPlaying by the frames, loop, stop, volume, 16 at once	45 160x160 930c4ed6 | a16.wav 0.5 / b8.wav 0.25 / c24.wav 1 / d32.wav 0.1 / e32.wav 0.2 / x16.wav 0.3 / tone.mp3 0.5486 / true true 1 0.25 / true false 0 true / 14:true 15:false a:false stop:false two:false cap:false,true,true false
+changes a second (setDx ...), 60 fps	240 160x160 f8ac0cb3 | 60 30 90 -0.75 -2 1 0 / 80 50 45 0.25 1 -1 2 180 60 70 10 / made:10 a:50 made:40 0 1
+changes a second (setDx ...), 30 fps: the same as at 60	120 160x160 f8ac0cb3 | 60 30 90 -0.75 -2 1 0 / 80 50 45 0.25 1 -1 2 180 60 70 10 / made:10 a:50 made:40 0 1
+shift: steps, loops, onEnd(o, n), true stops, replaced, stopped, removed, paused, 60 fps	120 160x160 dc7e802e | true / true / new@0.1 d1@0.1 a mid 50,30@0.2 d2@0.2 e@0.2 d3@0.3 c 50 0 0 60 p 100 q 20,50@0.5 a1:110,60,90@0.5 b1@0.5 bg 30 p 130 q 0 0 w 40@1 b2@1 h@1.167 b3@1.5 bg 30 w 40 h 100@2
+shift at 30 fps: the same as at 60	60 160x160 dc7e802e | true / true / new@0.1 d1@0.1 a mid 50,30@0.2 d2@0.2 e@0.2 d3@0.3 c 50 0 0 60 p 100 q 20,50@0.5 a1:110,60,90@0.5 b1@0.5 bg 30 p 130 q 0 0 w 40@1 b2@1 h@1.167 b3@1.5 bg 30 w 40 h 100@2
+setXY, setScale, and shift with scale (both ways)	60 160x160 4e385ff8 | 4 4 / 40 30 3 3 3 2 4
+a shift alone keeps the frames going; a paused one does not	30 160x160 2f6b0f80 | 
+removeWhenOut: out of the screen (its box, the anchor, turned), a margin, groups, nothing drawn, hidden, asked again, removed	40 160x160 a1c6107f | true / true / a=16 b=36 c=22 d0=14 d=22 empty-in=39 empty-out=1 far=39 g2=1 g2k=1 g=29 gl=29 gr=14 hid=1 twice=1 / 0
+removeWhenOut of a group: out when its last child is (children gone out on two sides), a group in it, turned, a child its clip hides does not count	130 160x160 930c4ed6 | 44 2 / g1=87 g2=126 g3=36 g4=16
+removeWhenOut in scenes: a clip, the ui layer, a transition does not count, a hidden scene waits	70 160x160 23b9ae3c | ck=18 clip=18 keep=69 nk=29 noclip=29 slow=42 ui=19
+movement alone keeps the frames going	30 160x160 1d658cf2 | 
+effects: wave over the values (getX stays, getGlobalXY moves), its rounds, onEnd after the shift's, flash (a group's first, alpha kept), blink, both, stopped, shown on the frame it is called	30 320x200 110653bb | true / true true true / 1:e 130 2:e 120 2:e end 6:d1 12:b 26,50 at 26,40 c scale 1 12:d2 15:a 20 at 40 15:s at 200 18:d3 24:b end 32,50 24:c shift 24:c wave 30:a at 60 kid at 220 lamp 1 gw 200
+a flash alone keeps the frames going, to its end	16 160x160 b3b63e12 | 
+a blink alone keeps the frames going, to its end	10 160x160 b3b63e12 | 
+a wave alone keeps the frames going, to its end	30 160x160 b3b63e12 | 
+the status layer (--overlay)	3 160x160 d87684a7 | 
+import pixel without as	0 160x160 a1af30ee | 160
+anchors: every kind, turned, scaled, flipped, in a turned group, a wave, a circle about a far point, values, getGlobalXY, kept on a wrong argument	60 160x160 21a6d6d1 | 0 0 0.5 1 0 / 10,10 20,15 0,0 60,25 / 83.5,15 20,150 8 / false main.sf:41: argument 2 of Rect.setAnchor must not be nan or math.HUGE (got inf) / 0.5 0.5 -1.5
+example 01-hello	240 480x320 109e3ee6 | 
+example 02-breakout	240 480x320 7b03a767 | 
+example 03-dotmap	240 480x320 ea98e8c6 | 
+example 04-image	240 480x320 5e30f424 | 
+example 07-shooter	240 480x320 ec538d7e | 
+example 08-platformer	240 480x320 3fd2392d | 
+example 09-runner	240 480x320 7bc57473 | 
+example 13-fireflies	240 480x320 a8726e29 | 
+scenes: made by goto, the hooks, the last goto of a frame, the scene shown, a goto during a transition or from a hook, a hidden scene waits, a scene's code makes objects in it	20 160x160 0b3a1776 | 1:B.init 1:B.bs 1:B.as1 3:A.init 3:A.bs 3:B.bh 5:slide -64.666666666667,40 6:B.ah 6:A.as 6:B.bs 6:A.bh 9:A.ah 9:B.as2 10:A.bs 10:B.bh 10:B.ah 10:A.as 14:ticks 9 x 50
+scene transitions: fade, slideLeft, slideRight, rotateLeft, rotateRight (each frame)	42 160x160 4836786a | frame 1 crc32 901738c6 / frame 2 crc32 901738c6 / frame 3 crc32 0ffdb09a / frame 4 crc32 f531b4b2 / frame 5 crc32 5b632a3d / frame 6 crc32 0472db4e / frame 7 crc32 27c76aa0 / frame 8 crc32 4836786a / frame 9 crc32 4836786a / frame 10 crc32 ba939ac0 / frame 11 crc32 2c049eb0 / frame 12 crc32 4b2cbdd2 / frame 13 crc32 4a168153 / frame 14 crc32 6909dffa / frame 15 crc32 20baf25e / frame 16 crc32 901738c6 / frame 17 crc32 901738c6 / frame 18 crc32 901738c6 / frame 19 crc32 20baf25e / frame 20 crc32 6909dffa / frame 21 crc32 4a168153 / frame 22 crc32 4b2cbdd2 / frame 23 crc32 2c049eb0 / frame 24 crc32 4836786a / frame 25 crc32 4836786a / frame 26 crc32 4836786a / frame 27 crc32 b11edc83 / frame 28 crc32 2fda6020 / frame 29 crc32 d71f403c / frame 30 crc32 a7a2f60a / frame 31 crc32 912c32f6 / frame 32 crc32 901738c6 / frame 33 crc32 901738c6 / frame 34 crc32 901738c6 / frame 35 crc32 912c32f6 / frame 36 crc32 a7a2f60a / frame 37 crc32 d71f403c / frame 38 crc32 2fda6020 / frame 39 crc32 b11edc83 / frame 40 crc32 4836786a / frame 41 crc32 4836786a / frame 42 crc32 4836786a
+layers: bg under the scenes, ui over them, both always shown and still in a transition; setLayer, getLayer, an object made by a ui timer, scene keeps its scene, update skipped once in a hidden scene	18 320x200 3c849470 | 0:sky bg child bg / 0:removed true nil / 0:top level scene / 1:A star ui keep scene / 2:B top scene / 4:slide hud 160,196 box 146.66666666667,100 sky 160 / 4:made in ui timer: ui / 8:late / 9:moved scene / 12:keep scene ticks 10 hud 11 / 15:hud after goto A: scene calls 14 / 18:hud calls 14
+example 16-scenes	240 480x320 80ee4750 | 
+example 18-effects	40 480x320 bbfd077b | 
+shapes: a Shape of points, Polygon, Star, Heart, RoundRect, Arrow, lines, turned and scaled, a class of the program (setPoints), getPoints, sizes, isObj	0 320x200 2a2c666a | true true false true true / {{0, -16}, {14, 12}, {-14, 12}} 28 28 {{0, -16}, {16, 0}, {0, 16}, {-16, 0}} / {{0, -10}, {10, 0}, {0, 10}, {-10, 0}} / 7 0.4 20 8 40 26 / 20 6 20 20 40 / 38 11 1.2 10 4259334143 nil 1
+a shape alone: its line width, points and color changed on later frames	30 160x160 bc232b79 | 
+shapes at the edges: a corner on a center, width 0, failed setters, far points, thick lines, crossing and flat outlines	0 240x160 9c0e34b2 | 0 6 false 12 23 false 3 16 / 20 12 20 0 0
+example 22-shapes	90 480x320 b7aaa7b7 | 
+sprites: frames by the frame clock (time 0.1, frames 4 1 7 2), a play at the top level and in update, the end with a shift, a wave and a timer	12 160x160 dfbf2543 | 1:4true/0false 2:1true/4true 3:7true/4true 4:7true/1true 5:2true/7true 6:2false/7true 6:shift 6:wave 6:end-a-2-false 6:timer 7:2false/2true 8:2false/2false 8:end-b 9:2false/2false 10:2false/2false 11:2false/2false 12:2false/2false
+sprites at 30 fps: the same frames at the same times	12 160x160 dfbf2543 | 1:1true/0false 2:7true/4true 3:2false/1true 3:shift 3:wave 3:end-a-2-false 3:timer 4:2false/7true 5:2false/2false 5:end-b 6:2false/2false 7:2false/2false 8:2false/2false 9:2false/2false 10:2false/2false 11:2false/2false 12:2false/2false
+sprites: the counts of sheets, the sheet's frames twice, a repeated frame, one frame, faster than the frames, pause and resume, stop, setFrame, a wrong play, a copied seq	13 160x160 588dd723 | 8 16 8 6 16 1 true / 0 false 16 8 true false / false / 1:1+3+6+3+1+1+0+ 2:2+3+6+4-2+2+0+ 3:4+3+6-4-4+4+1+ 4:5+5+6-4-5+5+1+ 5:6+5+6-4-6-7-1+ 6:0+5+6-4-6-7-0+ 7:1+5+6-4-6-7-0+ 8:2+5+6-4-6-7-0+ 9:4+5+6-4-6-7-1+ 10:5+3+6-4-6-7-1+ 11:6+3+6-4-6-7-1+ 12:7-3+6-4-6-7-0+ 13:7-3+6-4-6-7-0+
+sprites: onEnd cancelled by stop, setFrame, a new play and a group's remove in update; a play and a remove in onEnd	8 160x160 e9fe6970 | 3:7127false 3:e5-false-7 3:e5-true-3 3:e6-5-16-false 6:e3-new 6:e5-again
+sprites: a hidden scene's wait, a hidden Sprite goes on	12 160x160 bb93da99 | 2:1 3:2 4:2,1 5:2,2 6:2,4 7:2,5 8:2,6 9:2,0 10:4,0 11:5,0 12:6,0
+sprites with a tiny or a huge time, for ever or for 2^53 rounds: no hang, no end for ever	3 160x160 7926dcf9 | 1:1true,7false,0true,3 2:2true,7false,0true,2 3:3true,7false,0true,1
+sprites at 1 fps with a time of 3 / 2^55 or 5 / 2^55: the exact frame and end (no digits lost)	2 160x160 ffabc745 | 1:2,true 2:1,false
+a picture is read again once nothing holds it: after the last remove, after a sheet that failed; not while an Image holds it	0 160x160 09bc4de7 | 72 false 72 64
+a PNG of 2048 points a side, its last points through an ImageRegion	0 160x160 73b28d37 | 2048 2048 8 8
+an onEnd's new object goes to its Sprite's layer or scene; ImageRegion is an Image, Sprite is not; a removed Sprite: play checks, starts nothing, init again keeps it off; getFrame before super.init	10 160x160 aa9f3c2e | true true true false true false false true 0 0 false / scene ui
+a Sprite's one round alone keeps the frames going, to its end; its sheet in no variable	15 160x160 2cb2d179 | 
+a paused Sprite alone does not keep the frames going	3 160x160 9afef353 | 
+sprites on the status layer: one picture for a sheet, its sprites, an Image and an ImageRegion of it	3 160x160 4be8de67 | 
+Group clips: a list scrolling in a window, a turning porthole, a clip in a flipped clip, a wave, a bar filled by its clip	30 160x160 e905d0c1 | 
+example 24-sprites	100 480x320 6fac9625 | 
+fonts: galmuri, basic at 12, Galmuri11.ttf at 16 and 12, a wrapped paragraph spaced 2, lines spaced -2, turned at 24, symbols and a missing glyph, a text set again	1 240x160 dbb4e696 | 120 62 53 14
+example 38-text-lab	200 480x320 1a208210 | 
+lib/ui: a menu, a held button, a bar's trail, a dialog typing, a skinned panel and button	30 240x160 3f63b7b9 | 
+example 39-ui-kit	240 480x320 f02e631a | 
+IDE dot export: DotMap	1 160x160 74f899f6 | 16 16
+IDE dot export: Sprite sheet	1 160x160 4af6e052 | 4 8 8
+physics: a pile of turning boxes and balls, a turning oneWay kinematic platform, a sensor	150 240x240 4f20493b | 
+physics: the body outlines on the status layer (--overlay)	150 240x240 994981a7 | 
+example 29-physics	240 480x320 c5ce1e54 | 
+example 31-quake-tower	700 480x320 5bb08712 | 
+stage 3 lights, normal maps, soft/hard shadows, specular and emissive	1 160x160 69dfb3c4 | 
+stage 3 occludersFromGrid, normalFromHeight, normalFromBevel and quantize	1 160x160 ed237e1b | 
+stage 3 debug normal view	1 160x160 51f7084a | 
+stage 3 debug shadow view	1 160x160 d17b0626 | 
+stage 3 pixel.goto dual-lit scene transition	10 160x160 218d21dd | 
+stage 3 hard shadow of a wide wall right by the light reaches the light's edge	1 160x160 300a1a05 | 
+stage 3 a light on an occluder's edge or vertex casts its shadow	1 160x160 51365a6f | 
+stage 3 tint-0 occluder, light in an add group with alpha, lights under a clip to nothing	1 160x160 f4608ce4 | 
+hit polygon: the outlines on the status layer (--overlay): a hexagon body, a triangle, a flipped one in a turned group	60 240x240 138449d2 | false false false

@@ -1,0 +1,428 @@
+-- 42-lantern-river: 색조(tint)와 그라데이션(gradient)을 한껏 쓴 등불 강
+-- 조작: 클릭 또는 Z(등불 띄우기), X(땅의 색조 끄기·켜기), V(조명 끄기·켜기), C(시간 6배 빠르게), 1~4(새벽·낮·저녁·밤으로),
+--       Esc 끝내기
+-- 보여 주는 것:
+--   1. 하늘·물·산·해·집은 setGradient(c1, c2, angle). 시간의 네 팔레트를 px.mix로 섞어 프레임마다 다시 건다
+--   2. 땅 그룹의 setTint(지금의 빛): 그룹의 색조가 안의 산·나무·집에 모두 곱해진다(X로 꺼 보면 차이가 보인다)
+--   3. 등불: 몸통은 그라데이션. 나이에 따라 px.gradient로 만든 색조 사다리를 내려가 따뜻해지다 투명해지고,
+--      px.tint로 불꽃의 깜빡임을 곱한다. 등불 그룹의 색조(빛을 조금만 받는다)와 또 곱해진다(누적)
+--   4. 별과 창문: 흰 점에 알파가 든 색조(px.rgba)를 걸어 밤에만 보인다. 물결과 햇살 길은 px.tint로 만든 반투명 색
+--   5. 아래 막대: 지금 하늘을 px.gradient로 32칸 나눈 띠와, 등불 색 × 빛 = px.tint(등불 색, 빛)
+--   6. 조명(V로 끄고 켠다):
+--      - 해와 달이 광원: 산·집·나무의 그라데이션 각도가 해(달)에서 그것 쪽(math.atan, 도)이라 해 쪽 면이 밝다
+--      - 등불이 점 광원: 가까운 등불들의 방향을 거리로 무게 지어 더한 쪽에서 따뜻한 빛이 든다(밤일수록 세다).
+--        등불이 많이 뜨면 땅 전체의 색조도 따뜻해진다
+--      - 해가 낮을 때: 해에서 퍼지는 빛줄기(꼭짓점에 기준점을 둔 쐐기를 돌린 것), 수평선의 노을빛, 능선의 테두리 빛
+--      - 등불과 창문의 빛이 물에 길게 비치고, 등불 둘레의 빛무리는 불꽃과 함께 일렁인다
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const HORIZON = 196                             -- 물과 하늘의 경계
+const DAY = 48                                  -- 하루(네 팔레트를 한 바퀴)가 48초
+
+-- 시간의 네 팔레트: 새벽, 낮, 저녁, 밤 -----------------------------------------------------
+const NAMES = {'새벽', '낮', '저녁', '밤'}
+const SKY_TOP = {'#3b3f8f', '#2f7fe0', '#40235f', '#04061a'}
+const SKY_LOW = {'#ffb38a', '#bfe6ff', '#ff7a3d', '#1b2050'}
+const LIGHT = {'#ffd2c2', '#ffffff', '#ffa47a', '#4a58a8'}       -- 땅에 거는 색조(빛)
+const WATER_TOP = {'#7a68a8', '#4aa8ec', '#8a3a50', '#101a44'}
+const WATER_LOW = {'#1c2050', '#0e3a72', '#24102e', '#02040e'}
+const SUN_A = {'#fff0b0', '#ffffff', '#ffd060', '#f4f4ff'}       -- 해(밤에는 달)의 위와 아래
+const SUN_B = {'#ff7a50', '#ffe070', '#ff3a20', '#8a98d8'}
+const STARS = {0.3, 0, 0.2, 1}                                    -- 별과 창문이 보이는 정도
+const WHITE = '#ffffff'
+
+-- 지금의 색(blend가 프레임마다 정한다)
+let clock = 3.4                                 -- 0~4: 팔레트 자리. 정수 부분이 지금, 그다음이 다음 팔레트
+let skyTop = SKY_TOP[0]
+let skyLow = SKY_LOW[0]
+let light = LIGHT[0]
+let waterTop = WATER_TOP[0]
+let waterLow = WATER_LOW[0]
+let sunA = SUN_A[0]
+let sunB = SUN_B[0]
+let night = 0
+let speed = 1
+let tintOn = true
+let lightOn = true                              -- 6의 조명
+let t = 0                                       -- 흐른 시간(초)
+
+func smooth(f)
+    return f * f * (3 - 2 * f)
+end
+
+func blend()
+    let i = math.floor(clock) % 4
+    let j = (i + 1) % 4
+    let f = smooth(clock - math.floor(clock))
+    skyTop = px.mix(SKY_TOP[i], SKY_TOP[j], f)
+    skyLow = px.mix(SKY_LOW[i], SKY_LOW[j], f)
+    light = px.mix(LIGHT[i], LIGHT[j], f)
+    waterTop = px.mix(WATER_TOP[i], WATER_TOP[j], f)
+    waterLow = px.mix(WATER_LOW[i], WATER_LOW[j], f)
+    sunA = px.mix(SUN_A[i], SUN_A[j], f)
+    sunB = px.mix(SUN_B[i], SUN_B[j], f)
+    night = STARS[i] + (STARS[j] - STARS[i]) * f
+end
+
+-- 알파 a(0~1)만 남긴 흰색: 색조로 걸면 투명도만 바꾼다
+func fade(a)
+    return px.rgba(255, 255, 255, math.round(math.clamp(a, 0, 1) * 255))
+end
+
+func dist(x1, y1, x2, y2)
+    return math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
+end
+
+-- 그룹에 넣고 그 기준으로 놓는다(add는 그룹의 (0, 0)으로 옮긴다)
+func put(g, o, x, y)
+    g.add(o)
+    o.setXY(x, y)
+    return o
+end
+
+-- 1. 하늘 ----------------------------------------------------------------------------------
+let sky = px.Rect(WIDTH, HORIZON, WHITE).setAnchor(0, 0).setXY(0, 0)
+
+let stars = {}
+for k = 0, 69 do
+    let s = if k % 9 == 0 then px.Star(3, WHITE).setGradient(WHITE, '#a8c0ff', 90) else px.Rect(1, 1, WHITE)
+    s.setXY(math.random(4, WIDTH - 5), math.random(4, HORIZON - 50))
+    stars:push({obj = s, phase = math.random() * 360, rate = 60 + math.random() * 170})   -- (도, 도/초)
+end
+
+-- 수평선의 노을빛: 해 아래에 넓게, 아래가 짙은 반투명 그라데이션
+let dusk = px.RoundRect(320, 80).setAnchor(0.5, 1).setGradient(px.rgba(255, 255, 255, 0), px.rgba(255, 255, 255, 170), 90)
+
+-- 빛줄기: 꼭짓점(기준점 (0.5, 0))이 해에 오는 긴 쐐기 아홉. 그룹째 해를 따라가고, 쐐기마다 조금씩 흔들린다
+let rays = px.Group()
+let rayList = {}
+for k = 0, 8 do
+    let r = px.Shape({{0, 0}, {-8 - k % 3 * 4, 260}, {8 + k % 3 * 4, 260}}, WHITE)
+    r.setAnchor(0.5, 0).setGradient(px.rgba(255, 255, 255, 190), px.rgba(255, 255, 255, 0), 90)
+    rays.add(r)
+    rayList:push({obj = r, base = 180 - 80 + k * 20, phase = k * 47})
+end
+
+let glow = px.Circle(24, WHITE)                 -- 해 둘레의 빛: 그라데이션에 반투명 색조
+let sun = px.Circle(12, WHITE)
+
+-- 2. 땅: 산 셋, 나무, 집. 그룹 하나에 빛을 색조로 건다 ----------------------------------------------
+let land = px.Group().setXY(0, 0)
+
+-- 빛을 받는 땅의 것: {obj, cx, cy, lit(밝은 쪽 색), dark(그늘 색), haze(하늘색을 섞는 몫), near(등불 빛을 받는가)}
+let solids = {}
+func solid(o, lit, dark, haze, near)
+    solids:push({obj = o, cx = o.getX(), cy = o.getY(), lit = lit, dark = dark, haze = haze, near = near})
+    return o
+end
+
+-- 꼭짓점으로 만든 능선: 상자의 가운데가 (x, y)라서 그 자리에 놓으면 꼭짓점의 화면 좌표 그대로다.
+-- 양 끝을 화면 밖으로 조금 내어 테두리 선(능선의 빛)이 화면 가장자리에 보이지 않게 했다(아랫변은 물에 덮인다)
+let ridges = {}
+func ridge(top, amp, seed, c1, c2, haze, rim)
+    let pts = {{-3, HORIZON + 1}}
+    let high = HORIZON
+    for k = 0, 32 do
+        let y = top + amp * (0.5 + 0.5 * math.sin(k * 41 + seed)) * (0.55 + 0.45 * math.sin(k * 17 + seed * 3))
+        pts:push({k * WIDTH / 32, y})
+        high = math.min(high, y)
+    end
+    pts:push({WIDTH + 3, HORIZON + 1})
+    let o = put(land, px.Shape(pts).setGradient(c1, c2, 90).setLineWidth(1), WIDTH / 2, (high + HORIZON + 1) / 2)
+    ridges:push({obj = o, rim = rim})
+    return solid(o, c1, c2, haze, false)
+end
+
+ridge(112, 40, 75, '#8a7ab8', '#5a5a90', 0.45, 0.5)            -- 먼 산: 색을 하늘 쪽으로 섞는다(안개)
+ridge(138, 34, 235, '#4a7a6a', '#24403a', 0, 0.75)
+ridge(166, 22, 126, '#3a6a3a', '#183018', 0, 1)
+
+let winGlow = px.Group().setXY(0, 0)           -- 창문 둘레에 번진 빛
+let windows = px.Group().setXY(0, 0)           -- 창문의 불빛은 땅의 빛을 받지 않는다
+let houseXs = {}
+for k = 0, 4 do
+    let x = 300 + k * 30
+    let y = HORIZON - 8 - (k % 2) * 4
+    solid(put(land, px.Rect(18, 12, WHITE), x, y), '#f4e2c0', '#8a6a50', 0, true)
+    solid(put(land, px.Polygon(12, 3, WHITE).setScaleY(0.6), x, y - 9), '#e05a48', '#5a1414', 0, true)
+    put(winGlow, px.Circle(10, '#ffb050'), x, y + 2)
+    put(windows, px.Rect(6, 5, '#ffd060').setGradient('#fff2a0', '#ff9a30', 90), x, y + 2)
+    houseXs:push(x)
+end
+for k = 0, 6 do
+    let x = 40 + k * 34 + (k % 3) * 5
+    let tree = put(land, px.Polygon(10 + k % 3 * 2, 3, WHITE), x, HORIZON - 10)
+    solid(tree.setScaleX(0.7), '#8ad87a', '#1a4a24', 0, true)
+    put(land, px.Rect(2, 5, '#5a3a20'), x, HORIZON - 2)
+end
+
+-- 3. 물: 바탕, 물결, 햇살 길, 등불의 그림자 -----------------------------------------------------------
+let sea = px.Rect(WIDTH, HEIGHT - HORIZON, WHITE).setAnchor(0, 0).setXY(0, HORIZON)
+let water = px.Group().setXY(0, 0)
+
+let ripples = {}
+for k = 0, 39 do
+    let r = put(water, px.Rect(math.random(6, 26), 1, WHITE), math.random(0, WIDTH), HORIZON + 4 + k * 2.2)
+    ripples:push({obj = r, v = (math.random() - 0.5) * 24, phase = math.random() * 360})
+end
+
+let glints = {}
+for k = 0, 9 do
+    glints:push(put(water, px.Rect(20 - k, 2, WHITE), 0, HORIZON + 5 + k * 9))
+end
+
+-- 창문의 불빛이 물에 비친 것: 위가 짙고 아래로 사라지는 세로 줄
+let winStreaks = {}
+for x in houseXs do
+    let r = put(water, px.Rect(4, 30).setAnchor(0.5, 0).setGradient(px.rgba(255, 190, 90, 170), px.rgba(255, 190, 90, 0), 90), x, HORIZON + 2)
+    winStreaks:push(r)
+end
+
+let mirrors = px.Group().setXY(0, 0)            -- 등불이 물에 비친 것
+
+-- 4. 등불 ----------------------------------------------------------------------------------
+let lanterns = px.Group().setXY(0, 0)
+
+-- 등불 색: 빨강 → 주황 → 노랑 → 분홍을 px.gradient로 잇는다
+let HUES = {}
+for c in px.gradient('#ff3b4e', '#ffa02e', 6) do HUES:push(c) end
+for c in px.gradient('#ffd040', '#ff6ad0', 6) do HUES:push(c) end
+
+-- 나이에 따른 색조: 처음 70%는 흰색(그대로)에서 따뜻하게, 나머지 30%는 투명하게
+let RAMP = {}
+for c in px.gradient(WHITE, '#ffe0b0', 70) do RAMP:push(c) end
+for c in px.gradient('#ffe0b0', px.rgba(255, 140, 80, 0), 30) do RAMP:push(c) end
+
+let lastHue = HUES[0]
+let alive = {}                                  -- 떠 있는 등불(점 광원)
+
+class Lantern(px.Group)
+    let age = 0
+    let life = 10
+    let vx = 0
+    let seed = 0
+    let mirror = nil
+    let streak = nil
+    let halo = nil
+    let hue = WHITE
+    let dead = false
+    func init(x, y)
+        super.init()
+        let hue = HUES:pick()
+        let dark = px.mix(hue, '#2a0800', 0.55)
+        self.hue = hue
+        lanterns.add(self)
+        self.setXY(x, y)
+        self.halo = px.Group()                  -- 빛무리: 반투명한 원 다섯이 겹쳐 가운데로 갈수록 짙다
+        for r in {24, 19, 15, 11, 7} do
+            self.halo.add(px.Circle(r, hue))
+        end
+        put(self, self.halo, 0, 1)
+        put(self, px.RoundRect(12, 15).setGradient(px.mix(hue, '#fff4d0', 0.55), dark, 90).setLineColor(dark), 0, 0)
+        put(self, px.Rect(8, 2, '#3a1a10'), 0, -9)
+        put(self, px.Circle(2).setGradient(WHITE, '#ffc040', 90), 0, 3)
+        self.mirror = put(mirrors, px.RoundRect(10, 6).setGradient(dark, hue, 90), x, HORIZON + 8)
+        self.streak = put(mirrors, px.Rect(3, 40).setAnchor(0.5, 0).setGradient(px.tint(hue, fade(0.6)), px.tint(hue, fade(0)), 90), x, HORIZON + 2)
+        alive:push(self)
+        self.vx = (math.random() - 0.5) * 14
+        self.life = 9 + math.random() * 5
+        self.seed = math.random() * 360
+        lastHue = hue
+    end
+    func update(dt)
+        self.age += dt
+        let x = self.getX() + (self.vx + math.sin(self.age * 100 + self.seed) * 6) * dt
+        let y = self.getY() - (14 + self.age * 1.5) * dt
+        self.setXY(x, y).setRot(math.sin(self.age * 115 + self.seed) * 8)
+        -- 나이의 색조 × 불꽃의 깜빡임
+        let k = math.min(len(RAMP) - 1, math.floor(self.age / self.life * len(RAMP)))
+        let flick = math.sin(self.age * 970 + self.seed * 5)
+        let flicker = px.mix(WHITE, '#ffb070', 0.5 + 0.5 * flick)
+        self.setTint(px.tint(RAMP[k], flicker))
+        -- 빛무리: 밤일수록 짙고, 불꽃과 함께 일렁인다
+        let on = if lightOn then 1 else 0
+        self.halo.setScale(1 + 0.07 * flick).setTint(fade(on * (0.02 + 0.07 * night) * (0.85 + 0.15 * flick)))
+        -- 물에 비친 빛줄기: 등불 바로 아래(물 위에 떠 있으면 그 밑)에서 아래로. 밤일수록 길고, 높이 뜰수록 흐리다
+        let top = math.max(HORIZON + 2, y + 8)
+        let far = math.clamp(1 - (HORIZON - y) / 240, 0, 1)
+        let wob = math.sin(t * 300 + self.seed) * 1.5
+        self.streak.setXY(x + wob, top).setScaleY(0.4 + 0.9 * night)
+        self.streak.setTint(px.tint(RAMP[k], fade(on * far * (0.25 + 0.75 * night) * (0.8 + 0.2 * flick))))
+        -- 그림자: 수평선에서 멀어질수록 아래로 내려가고 흐려진다
+        let h = HORIZON - y
+        if h > 0 then
+            self.mirror.setXY(x, HORIZON + 4 + h * 0.4).setTint(px.tint(RAMP[k], fade(0.45 - h / 500)))
+        else
+            self.mirror.setTint(fade(0))
+        end
+        if self.age >= self.life or y < -20 then
+            self.mirror.remove()
+            self.streak.remove()
+            self.dead = true
+            return true
+        end
+    end
+end
+
+-- 5. 글자와 아래 막대 ------------------------------------------------------------------------------
+let title = px.Text('등불 강', WHITE).setFont('galmuri').setFontSize(24).setAnchor(0, 0).setXY(8, 22)
+let timeText = px.Text('', WHITE).setFont('galmuri').setAnchor(0, 0).setXY(8, 6)
+let help = px.Text('클릭·Z 등불  X 색조  V 조명  C 빠르게  1~4 시간', WHITE).setFont('galmuri').setAnchor(1, 0).setXY(WIDTH - 6, 6)
+help.setTint(fade(0.75))
+
+let bar = px.Group().setXY(0, 0)
+put(bar, px.Rect(WIDTH, 34).setGradient(px.rgba(6, 8, 24, 60), px.rgba(6, 8, 24, 235), 90).setAnchor(0, 0), 0, HEIGHT - 34)
+put(bar, px.Text('px.gradient', '#c8d0f0').setAnchor(0, 0.5), 8, HEIGHT - 17)
+let strip = {}
+for k = 0, 31 do
+    strip:push(put(bar, px.Rect(5, 12, WHITE), 60 + k * 5, HEIGHT - 17))
+end
+put(bar, px.Text('px.tint', '#c8d0f0').setAnchor(0, 0.5), 238, HEIGHT - 17)
+let swHue = put(bar, px.RoundRect(16, 12, WHITE), 290, HEIGHT - 17)
+put(bar, px.Text('x', WHITE).setAnchor(0.5, 0.5), 306, HEIGHT - 17)
+let swLight = put(bar, px.RoundRect(16, 12, WHITE).setLineColor('#6a7090'), 322, HEIGHT - 17)
+put(bar, px.Text('=', WHITE).setAnchor(0.5, 0.5), 338, HEIGHT - 17)
+let swOut = put(bar, px.RoundRect(16, 12, WHITE), 354, HEIGHT - 17)
+let tintText = put(bar, px.Text('', '#c8d0f0').setFont('galmuri').setAnchor(0, 0.5), 372, HEIGHT - 17)
+
+func showTime()
+    let hours = (6 + clock * 6) % 24
+    let h = math.floor(hours)
+    let m = math.floor((hours - h) * 60)
+    let hm = '%02d:%02d':format(h, m)
+    let fast = if speed > 1 then '  x6' else ''
+    timeText.setText('{NAMES[math.floor(clock) % 4]} {hm}{fast}')
+    let a = if tintOn then '색조 켬' else '색조 끔'
+    let b = if lightOn then '조명 켬' else '조명 끔'
+    tintText.setText('{a} · {b}')
+end
+
+-- 6. 프레임마다 ------------------------------------------------------------------------------------
+func paint()
+    blend()
+    sky.setGradient(skyTop, skyLow, 90)
+    sea.setGradient(waterTop, waterLow, 90)
+    -- 떠 있는 등불만 남긴다
+    let keep = {}
+    for l in alive do
+        if not l.dead then
+            keep:push(l)
+        end
+    end
+    alive = keep
+    -- 등불이 많이 뜨면 밤의 땅이 따뜻해진다
+    let warmAll = if lightOn then math.min(0.35, len(alive) * 0.014) * night else 0
+    land.setTint(if tintOn then px.mix(light, '#ffc890', warmAll) else nil)
+    lanterns.setTint(px.mix(light, WHITE, 0.85))  -- 등불은 빛을 조금만 받는다(제 불빛)
+    windows.setTint(fade(0.15 + night))
+    let lit = if lightOn then 1 else 0
+    winGlow.setTint(fade(lit * 0.3 * night))
+    for k = 0, len(winStreaks) - 1 do
+        winStreaks[k].setScaleX(1 + 0.3 * math.sin(t * 260 + k * 70)).setTint(fade(lit * night * (0.55 + 0.2 * math.sin(t * 150 + k * 90))))
+    end
+    for s in stars do
+        s.obj.setTint(fade(night * (0.6 + 0.4 * math.sin(t * s.rate + s.phase))))
+    end
+    -- 해(밤에는 달): 반 바퀴마다 왼쪽 수평선에서 오른쪽 수평선으로
+    let u = (clock % 2) / 2
+    let sx = 30 + 420 * u
+    let sy = HORIZON - 6 - math.sin(180 * u) * 150
+    sun.setXY(sx, sy).setGradient(sunA, sunB, 90 + 25 * math.sin(t * 40))
+    glow.setXY(sx, sy).setGradient(sunA, skyLow, 90).setTint(fade(0.35 + 0.1 * math.sin(t * 115)))
+    let low = 1 - math.sin(180 * u)          -- 낮게 뜰수록 햇살 길이 짙다
+    -- 해가 낮을 때의 빛: 노을빛, 빛줄기, 능선의 테두리 빛(달은 약하게)
+    let lowLight = lit * low * (1 - 0.75 * night)
+    dusk.setXY(sx, HORIZON + 2).setTint(px.tint(sunB, fade(0.75 * lowLight)))
+    rays.setXY(sx, sy).setTint(px.tint(sunA, fade(0.4 * lowLight)))
+    for r in rayList do
+        r.obj.setRot(r.base + 5 * math.sin(t * 25 + r.phase))
+    end
+    for r in ridges do
+        r.obj.setLineColor(px.tint(sunA, fade(0.8 * r.rim * lowLight)))
+    end
+    -- 땅의 것마다: 해(달)에서 오는 빛 + 가까운 등불들에서 오는 빛. 방향은 무게 지어 더한 쪽, 그 각도로 그라데이션
+    let sunW = 1 - 0.55 * night
+    for o in solids do
+        let hi = o.lit
+        let lo = o.dark
+        let ang = 90
+        if lightOn then
+            let a = math.atan(o.cy - sy, o.cx - sx)
+            let vx = math.cos(a) * sunW
+            let vy = math.sin(a) * sunW
+            hi = px.mix(o.lit, sunA, 0.45 * sunW)
+            let warm = 0
+            if o.near then
+                for l in alive do
+                    let d = dist(o.cx, o.cy, l.getX(), l.getY())
+                    if d < 90 then
+                        let w = (1 - d / 90) * (1 - d / 90) * (0.3 + 1.7 * night)
+                        let la = math.atan(o.cy - l.getY(), o.cx - l.getX())
+                        vx += math.cos(la) * w
+                        vy += math.sin(la) * w
+                        warm += w
+                    end
+                end
+            end
+            warm = math.min(1, warm)
+            hi = px.mix(hi, '#ffb45a', 0.75 * warm)
+            lo = px.mix(lo, '#7a3010', 0.3 * warm)
+            ang = math.atan(vy, vx)
+        end
+        if o.haze > 0 then
+            hi = px.mix(hi, skyLow, o.haze)
+            lo = px.mix(lo, skyLow, o.haze * 0.6)
+        end
+        o.obj.setGradient(hi, lo, ang)
+    end
+    for k = 0, len(glints) - 1 do
+        let g = glints[k]
+        g.setXY(sx + math.sin(t * 170 + k * 57) * 4 * (k + 1) / 3, g.getY())
+        g.setTint(px.tint(sunA, fade((0.25 + 0.5 * low) * (1 - k / len(glints)))))
+    end
+    for r in ripples do
+        let x = r.obj.getX() + r.v * (1 / 60)
+        if x < -20 then x += WIDTH + 40 elseif x > WIDTH + 20 then x -= WIDTH + 40 end
+        r.obj.setX(x).setTint(px.tint(px.mix(skyLow, WHITE, 0.3), fade(0.25 + 0.25 * math.sin(t * 115 + r.phase))))
+    end
+    title.setGradient('#fff2a0', px.mix('#ff5a3a', skyTop, 0.3), (t * 60) % 360)
+    -- 아래 막대: 하늘을 32칸으로, 등불 색 × 빛
+    let cols = px.gradient(skyTop, skyLow, len(strip))
+    for k = 0, len(strip) - 1 do
+        strip[k].setColor(cols[k])
+    end
+    swHue.setColor(lastHue)
+    swLight.setColor(light)
+    swOut.setColor(px.tint(lastHue, light))
+    showTime()
+end
+
+-- 처음: 등불 몇 개가 떠 있다
+for k = 0, 7 do
+    let l = Lantern(40 + k * 55, 150 - (k % 3) * 30)
+    l.age = (k % 4) * 1.2
+end
+
+let auto = 0
+func update(dt)
+    t += dt
+    clock = (clock + dt * speed * 4 / DAY) % 4
+    if px.mousePressed('left') then Lantern(px.mouseX(), px.mouseY()) end
+    if px.pressed('a') then Lantern(math.random(30, WIDTH - 30), HORIZON + math.random(10, 60)) end
+    if px.pressed('b') then tintOn = not tintOn end
+    if px.pressed('y') then lightOn = not lightOn end
+    if px.pressed('x') then speed = if speed == 1 then 6 else 1 end
+    for k = 0, 3 do
+        if px.keyPressed('{k + 1}') then clock = k end
+    end
+    auto += dt * (0.4 + night * 1.6)            -- 밤에는 저절로 자주 떠오른다
+    if auto >= 1 then
+        auto -= 1
+        Lantern(math.random(20, WIDTH - 20), HORIZON + math.random(14, 90))
+    end
+    paint()
+end
+
+paint()
+px.run(update)

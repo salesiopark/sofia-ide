@@ -1,0 +1,5 @@
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '30 Ore Sorter'
+const BACKGROUND = '#101c28'

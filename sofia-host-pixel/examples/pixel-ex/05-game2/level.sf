@@ -1,0 +1,140 @@
+-- 05-game2: 스테이지 1-1 맵 데이터 (112 x 11 타일, 타일 16x16)
+const TILE = 16
+const MAP_W = 112
+const MAP_H = 11
+
+const FLAG_COL = 100
+const CASTLE_COL = 105
+const CHECKPOINT_X = 52 * TILE
+
+-- 타일 코드:
+-- -1: 빈칸, 0: 땅, 1: 벽돌, 2: ?(동전), 3: 빈블록, 4/5/6/7: 파이프, 8: 돌계단, 9: ?(버섯)
+
+func setPipe(grid, col, height)
+    let topRow = 9 - height
+    grid[topRow][col] = 4
+    grid[topRow][col + 1] = 5
+    for r = topRow + 1, 8 do
+        grid[r][col] = 6
+        grid[r][col + 1] = 7
+    end
+end
+
+func buildMap()
+    let grid = {}
+    for _ = 0, MAP_H - 1 do
+        let row = {}
+        for _ = 0, MAP_W - 1 do
+            row:push(-1)
+        end
+        grid:push(row)
+    end
+
+    -- 바닥 (행 9, 10) + 구덩이 2곳 (열 41~42, 열 72~74)
+    for c = 0, MAP_W - 1 do
+        let pit1 = 41 <= c <= 42
+        let pit2 = 72 <= c <= 74
+        if not pit1 and not pit2 then
+            grid[9][c] = 0
+            grid[10][c] = 0
+        end
+    end
+
+    -- 구간 1: 시작 ? 블록과 첫 벽돌 줄 (버섯 1개 포함)
+    grid[6][10] = 2
+    grid[6][14] = 1
+    grid[6][15] = 9         -- 슈퍼 버섯!
+    grid[6][16] = 1
+    grid[6][17] = 2
+    grid[6][18] = 1
+    grid[3][16] = 2
+
+    -- 구간 2: 파이프 3개 (점점 높아짐)
+    setPipe(grid, 22, 2)
+    setPipe(grid, 29, 3)
+    setPipe(grid, 36, 4)
+
+    -- 구간 3: 첫 번째 구덩이(41~42) 지나고 공중 블록 + 버섯
+    grid[6][46] = 1
+    grid[6][47] = 9         -- 두 번째 슈퍼 버섯
+    grid[6][48] = 1
+    for c = 50, 56 do
+        grid[3][c] = 1
+    end
+    grid[6][55] = 2
+
+    -- 구간 4: 블록 섬 + 파이프
+    grid[6][61] = 2
+    grid[6][63] = 2
+    grid[6][65] = 2
+    grid[3][63] = 2
+    setPipe(grid, 68, 2)
+
+    -- 구간 5: 두 번째 구덩이(72~74) 위 발판 벽돌
+    grid[6][73] = 1
+    grid[6][77] = 1
+    grid[6][78] = 1
+    grid[6][79] = 2
+    grid[6][80] = 1
+
+    -- 구간 6: 계단 피라미드 (84~87 올라가기, 90~93 내려가기)
+    for step = 0, 3 do
+        for r = 8 - step, 8 do
+            grid[r][84 + step] = 8
+        end
+    end
+    for step = 0, 3 do
+        for r = 8 - (3 - step), 8 do
+            grid[r][90 + step] = 8
+        end
+    end
+
+    -- 구간 7: 깃대 앞 최종 계단 (94~98) + 깃대 받침 (100)
+    for step = 0, 4 do
+        for r = 8 - step, 8 do
+            grid[r][94 + step] = 8
+        end
+    end
+    grid[8][FLAG_COL] = 8
+
+    return grid
+end
+
+func makeGoombas()
+    let cols = {16, 26, 33, 47, 52, 54, 62, 65, 78, 82}
+    let out = {}
+    for c in cols do
+        out:push({
+            x = c * TILE + 1,
+            y = 9 * TILE - 14,
+            vx = -0.75,
+            vy = 0,
+            alive = true,
+            squish = 0,
+        })
+    end
+    return out
+end
+
+func makeCoins()
+    let spots = {
+        {24, 5}, {25, 4}, {26, 5},
+        {41, 6}, {42, 6},
+        {51, 2}, {52, 2}, {53, 2}, {54, 2},
+        {72, 5}, {73, 4}, {74, 5},
+        {88, 5}, {89, 5},
+    }
+    let out = {}
+    for s in spots do
+        out:push({x = s[0] * TILE + 3, y = s[1] * TILE + 2, taken = false})
+    end
+    return out
+end
+
+func makeClouds()
+    let out = {}
+    for i = 0, 13 do
+        out:push({x = 24 + i * 130 + (i % 3) * 18, y = 14 + (i % 3) * 14})
+    end
+    return out
+end

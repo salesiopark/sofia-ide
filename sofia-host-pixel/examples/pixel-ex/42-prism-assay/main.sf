@@ -1,0 +1,291 @@
+-- 프리즘 감정실: 목표 표본과 같은 빛을 만드는 감산 혼색 퍼즐.
+-- 두 관측실은 같은 원석을 쓴다. 다른 것은 세 필터가 통과시키는 빛뿐이다.
+import pixel as px
+
+const WHITE = 0xffffffff
+const PAPER = '#e5edf6'
+const SUB = '#a0b2c6'
+const EDGE = '#3a4a60'
+const GOLD = '#ffd696'
+const LEVELS = 7
+let filters = {
+    px.gradient(WHITE, '#3fffff', LEVELS),
+    px.gradient(WHITE, '#ff3fff', LEVELS),
+    px.gradient(WHITE, '#ffff3f', LEVELS),
+}
+let stones = {
+    {name = '살구 석영', cut = {0, 2, 5}, base = '#fff3ed'},
+    {name = '빙하 수정', cut = {5, 1, 0}, base = '#e8f5ff'},
+    {name = '자수정', cut = {2, 5, 0}, base = '#f3eaff'},
+    {name = '비취', cut = {6, 1, 4}, base = '#edfff2'},
+    {name = '석류석', cut = {1, 6, 4}, base = '#ffede8'},
+    {name = '월장석', cut = {3, 3, 2}, base = '#f0f5ff'},
+}
+let stage = 0
+let levels = {0, 0, 0}
+let selected = 0
+let tries = 3
+let state = 'mix'
+let misses = 0
+
+func light(r, g, b)
+    return px.tint(px.tint(filters[0][r], filters[1][g]), filters[2][b])
+end
+
+func box(x, y, w, h, color)
+    return px.Rect(w, h, color).setAnchor(0, 0).setXY(x, y)
+end
+
+func textAt(x, y, s, color)
+    return px.Text(s, color).setFont('galmuri').setAnchor(0, 0).setXY(x, y)
+end
+
+func panel(x, y, w, h)
+    return box(x, y, w, h, nil).setGradient('#1c2939', '#101927', 90).setLineColor(EDGE)
+end
+
+func rgbLabel(c)
+    let red = c // 16777216
+    let green = c // 65536 % 256
+    let blue = c // 256 % 256
+    return 'RGB  {red} / {green} / {blue}'
+end
+
+-- 한 번만 만드는 타원형 산란광. 팔레트의 알파까지 감쇠해 경계에서 배경으로 사라진다.
+let haloRamp = px.gradient('#ffffffaa', '#ffffff00', 48)
+let haloRows = {}
+for y = -24, 24 do
+    let row = {}
+    for x = -54, 54 do
+        let radius = math.sqrt((x / 54) * (x / 54) + (y / 24) * (y / 24))
+        row:push(haloRamp[math.min(47, math.floor(radius * 47))])
+    end
+    haloRows:push(row)
+end
+
+-- 각 면의 세 꼭짓점은 같은 원석 좌표계에 있다. Shape의 위치는 자기 경계 상자의 중심이다.
+let vertices = {{-78,-9},{-48,-35},{-25,-9},{-17,-35},{19,-35},{27,-9},{49,-35},{78,-9},{0,48}}
+let cuts = {
+    {0,1,2, 15,5,110}, {1,3,2, 19,9,70}, {3,4,2, 21,13,95}, {4,5,2, 16,9,120},
+    {4,6,5, 19,6,50}, {6,7,5, 16,4,145}, {0,2,8, 12,2,75}, {2,5,8, 17,4,120},
+    {5,7,8, 11,1,55},
+}
+let facets = px.gradient('#152333', WHITE, 22)
+func putFacet(group, cut)
+    let a, b, c = vertices[cut[0]], vertices[cut[1]], vertices[cut[2]]
+    let cx = (math.min(a[0], math.min(b[0], c[0])) + math.max(a[0], math.max(b[0], c[0]))) / 2
+    let cy = (math.min(a[1], math.min(b[1], c[1])) + math.max(a[1], math.max(b[1], c[1]))) / 2
+    let face = px.Shape({a,b,c}).setGradient(facets[cut[3]], facets[cut[4]], cut[5])
+    group.add(face)
+    face.setXY(cx, cy)
+    return face
+end
+
+let stripRamp = px.gradient('#152333', WHITE, 45)
+func makeChamber(x, title)
+    panel(x, 55, 296, 180)
+    textAt(x + 12, 62, title, PAPER)
+    -- 계측 눈금은 광원의 영향을 받지 않는 외부 프레임에 둔다.
+    for i = 0, 24 do
+        let h = if i % 4 == 0 then 5 else 2
+        box(x + 16 + i * 11, 85, 1, h, EDGE)
+    end
+    let lamp = px.Group().setXY(x + 148, 140)
+    let halo = px.DotMap(haloRows).setScale(2)
+    lamp.add(halo)
+    let mineral = px.Group()
+    lamp.add(mineral)
+    let planes = {}
+    for cut in cuts do planes:push(putFacet(mineral, cut)) end
+    let sparkle = px.Star(5, WHITE).setSpikes(4).setRatio(0.2)
+    mineral.add(sparkle)
+    sparkle.setXY(-17, -34)
+    -- 45점 계조표도 원석과 같은 조명을 받는다.
+    let strip = px.DotMap({stripRamp}).setScaleX(5).setScaleY(5)
+    mineral.add(strip)
+    strip.setY(61)
+    return {lamp = lamp, mineral = mineral, planes = planes, sparkle = sparkle, readout = textAt(x + 35, 213, '', SUB)}
+end
+
+box(0, 0, 640, 49, nil).setGradient('#253247', '#101725', 0)
+textAt(17, 8, '프리즘 감정실', PAPER).setFontSize(24).setGradient('#ffffff', '#97ccec', 90)
+let order = textAt(246, 18, '', GOLD)
+let reference = makeChamber(16, '의뢰 표본')
+let bench = makeChamber(328, '조정 중인 원석')
+
+let shelf = {}
+for i = 0, len(stones) - 1 do
+    shelf:push(px.Polygon(5, 4, '#28364b').setLineColor(EDGE).setXY(526 + i * 17, 24))
+end
+
+panel(16, 244, 608, 126)
+textAt(27, 250, '흡수 필터', PAPER)
+textAt(127, 250, '약하게', SUB)
+textAt(422, 250, '강하게', SUB)
+let channelNames = {'R   빨강', 'G   초록', 'B   파랑'}
+let channelInks = {'#ffabab', '#9deabf', '#adcaff'}
+let swatches = {}
+let cursors = {}
+let labels = {}
+const BAR_X = 126
+const CELL = 48
+let actionText = nil
+let actionBox = nil
+let notice = textAt(20, 377, '', GOLD)
+textAt(20, 398, '막대 클릭·끌기 / 방향키 조절     Enter 감정     R 처음부터', SUB)
+
+func paint()
+    let stone = stones[stage]
+    let target = light(stone.cut[0], stone.cut[1], stone.cut[2])
+    let current = light(levels[0], levels[1], levels[2])
+    -- 부모의 광원 필터 × 자식의 광물 바탕색 × 각 면의 명암 그라디언트.
+    reference.lamp.setTint(target)
+    bench.lamp.setTint(current)
+    reference.mineral.setTint(stone.base)
+    bench.mineral.setTint(stone.base)
+    reference.readout.setText(rgbLabel(px.tint(stone.base, target)))
+    bench.readout.setText(rgbLabel(px.tint(stone.base, current)))
+    order.setText('의뢰 {stage + 1}/{len(stones)}   {stone.name}')
+    for ch = 0, 2 do
+        labels[ch].setColor(if ch == selected then channelInks[ch] else SUB)
+        cursors[ch].setX(BAR_X + CELL * levels[ch])
+        cursors[ch].setLineColor(if ch == selected then WHITE else '#8b9db3')
+        for step = 0, LEVELS - 1 do
+            let r = if ch == 0 then step else levels[0]
+            let g = if ch == 1 then step else levels[1]
+            let b = if ch == 2 then step else levels[2]
+            -- 미리보기: 이 칸을 실제로 고르면 나올 혼합색.
+            swatches[ch][step].setTint(px.tint(stone.base, light(r, g, b)))
+        end
+    end
+    if state == 'mix' then
+        actionText.setText('감정하기')
+        actionBox.setGradient('#ead0a2', '#c09466', 90)
+    elseif state == 'filed' then
+        actionText.setText('다음 표본')
+    else
+        actionText.setText('다시 시작')
+    end
+end
+
+func fresh()
+    tries = 3
+    levels = {0,0,0}
+    selected = 0
+    state = 'mix'
+    notice.setText('오른쪽 칸일수록 해당 RGB 값이 줄어듭니다.   감정 기회 3')
+    paint()
+end
+
+func restart()
+    stage = 0
+    misses = 0
+    for slot in shelf do slot.setColor('#28364b').setLineColor(EDGE) end
+    fresh()
+end
+
+func submit()
+    if state == 'filed' then
+        stage += 1
+        fresh()
+    elseif state ~= 'mix' then
+        restart()
+    else
+        let stone = stones[stage]
+        let actual = px.tint(stone.base, light(levels[0], levels[1], levels[2]))
+        let goal = px.tint(stone.base, light(stone.cut[0], stone.cut[1], stone.cut[2]))
+        if actual == goal then
+            shelf[stage].setGradient(WHITE, actual, 55).setLineColor(actual)
+            state = if stage == len(stones) - 1 then 'complete' else 'filed'
+            notice.setText(if state == 'complete' then '전 표본 감정 완료!   총 오감정 {misses}회' else '일치! 표본을 수집했습니다.')
+            actionBox.setGradient('#a9efd5', '#6eb49d', 90)
+        else
+            misses += 1
+            tries -= 1
+            if tries == 0 then
+                state = 'failed'
+                actionBox.setGradient('#f5b5a9', '#c78f87', 90)
+                notice.setText('감정 기회를 모두 썼습니다.   다시 시작할 수 있습니다.')
+            else
+                notice.setText('색이 다릅니다. 두 RGB 수치를 비교하세요.   남은 기회 {tries}')
+            end
+        end
+        paint()
+    end
+end
+
+class FilterRail(px.Rect)
+    let channel = 0
+    func onTouch(e)
+        if state ~= 'mix' or (e.phase ~= 'begin' and e.phase ~= 'move') then return end
+        let step = math.clamp(math.floor((e.x - BAR_X) / CELL), 0, LEVELS - 1)
+        if selected ~= self.channel or levels[self.channel] ~= step then
+            selected = self.channel
+            levels[selected] = step
+            paint()
+        end
+    end
+end
+class AssayButton(px.Rect)
+    func onTap(e)
+        submit()
+    end
+end
+
+for ch = 0, 2 do
+    let y = 272 + ch * 31
+    labels:push(textAt(29, y + 3, channelNames[ch], SUB))
+    let rail = FilterRail(CELL * LEVELS, 23, '#121a25').setAnchor(0,0).setXY(BAR_X, y)
+    rail.channel = ch
+    let row = {}
+    for step = 0, LEVELS - 1 do
+        row:push(box(BAR_X + step * CELL + 2, y + 3, CELL - 4, 16, nil)
+            .setGradient(WHITE, '#77879a', 90))
+    end
+    swatches:push(row)
+    cursors:push(box(BAR_X, y, CELL, 22, nil).setLineWidth(2))
+end
+actionBox = AssayButton(122, 54, WHITE).setXY(550, 311)
+actionText = px.Text('', '#1c252d').setFont('galmuri').setXY(550, 311)
+restart()
+
+-- 회전하는 검사등. 면의 방향에 따라 따뜻한 반사광이 왼쪽에서 오른쪽으로 흐른다.
+-- 두 표본에 같은 위상을 적용해 같은 색은 움직이는 동안에도 같게 보인다.
+let glints = px.gradient('#ffffff35', WHITE, 32)
+let lamplight = px.gradient('#a2b5ca', '#fff6e8', 24)
+let faceDelay = {0, 2, 4, 6, 8, 10, 1, 5, 9}
+func illuminate(frame)
+    let phase = frame // 2
+    for i = 0, len(cuts) - 1 do
+        let t = (phase + 46 - faceDelay[i]) % 46
+        let ink = lamplight[if t < 24 then t else 46 - t]
+        reference.planes[i].setTint(ink)
+        bench.planes[i].setTint(ink)
+    end
+    let t = phase % 62
+    let glint = glints[if t < 32 then t else 62 - t]
+    reference.sparkle.setTint(glint)
+    bench.sparkle.setTint(glint)
+end
+func update(dt)
+    if px.frame() % 2 == 0 then illuminate(px.frame()) end
+    if px.keyPressed('r') then
+        restart()
+        return
+    end
+    if state == 'mix' then
+        let ch, step = selected, levels[selected]
+        if px.keyPressed('up') then ch = (ch + 2) % 3 end
+        if px.keyPressed('down') then ch = (ch + 1) % 3 end
+        if ch ~= selected then step = levels[ch] end
+        if px.keyPressed('left') then step = math.max(0, step - 1) end
+        if px.keyPressed('right') then step = math.min(LEVELS - 1, step + 1) end
+        if ch ~= selected or step ~= levels[ch] then
+            selected = ch
+            levels[ch] = step
+            paint()
+        end
+    end
+    if px.keyPressed('enter') then submit() end
+end
+px.run(update)

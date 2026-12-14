@@ -1,0 +1,6 @@
+-- 39-ui-kit: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '39 위젯 킷 (lib/ui)'
+const BACKGROUND = '#141a33'

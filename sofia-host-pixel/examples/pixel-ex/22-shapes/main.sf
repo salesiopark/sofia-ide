@@ -1,0 +1,91 @@
+-- 22-shapes: 꼭짓점으로 만드는 px.Shape와 그것을 상속한 도형들(규격 6.7)
+-- 조작: 마우스(화살표가 가리킨다), Z(다각형에 변 하나 더), X 또는 클릭(하트 번쩍), Esc 끝내기
+-- 보여 주는 것: 꼭짓점을 직접 준 px.Shape, pixel이 만드는 Polygon·Star·Heart·RoundRect·Arrow,
+--              Shape를 상속한 프로그램의 도형(class Diamond), 선 색과 두께, 모양을 바꾸는 메서드
+--              (setSides, setSpikes, setRatio, setCornerRadius, setRadius), 도형에도 그대로 듣는
+--              회전·초당 변화량·wave·flash, isObj(o, px.Shape)
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- 프로그램이 만든 도형: 꼭짓점 넷. 반지름을 바꾸면 꼭짓점을 다시 준다(setPoints)
+class Diamond(px.Shape)
+    let r = 0
+    func init(r, color)
+        self.r = r
+        super.init(self.corners(), color)
+    end
+    func corners()
+        let r = self.r
+        return {{0, -r}, {r * 0.7, 0}, {0, r}, {-r * 0.7, 0}}
+    end
+    func setRadius(r)
+        self.r = r
+        return self.setPoints(self.corners())
+    end
+end
+
+func label(text, x, y)
+    px.Text(text, '#8a93b8').setXY(x, y)
+end
+
+px.Text('SHAPES', '#f7d84a').setScale(2).setXY(WIDTH / 2, 22)
+
+-- 1. 꼭짓점을 직접 준 Shape: 집 한 채 (기준점은 꼭짓점을 감싼 상자의 가운데)
+px.Shape({{0, -20}, {22, -2}, {15, -2}, {15, 18}, {-15, 18}, {-15, -2}, {-22, -2}}, '#e8b04a')
+    .setLineColor('#fff1c1').setLineWidth(2).setXY(60, 80)
+label('Shape', 60, 112)
+
+-- 2. Polygon: Z를 누를 때마다 변이 하나 늘고, 9 다음은 3
+let poly = px.Polygon(20, 3, '#4fb3f0').setLineColor('#d8f0ff').setXY(150, 80).setDrot(40)
+label('Polygon', 150, 112)
+
+-- 3. Star: 1초마다 뾰족한 끝의 수와 안쪽 비율이 바뀐다
+let star = px.Star(22, '#f7d84a').setXY(240, 80)
+star.wave({time = 2, rot = 36}, math.HUGE)
+px.Timer(1, func(n)
+    star.setSpikes(5 + n % 4).setRatio(0.35 + n % 3 * 0.1)
+end, math.HUGE)
+label('Star', 240, 112)
+
+-- 4. Heart: 두근두근(wave의 배율). X나 클릭이면 번쩍
+let heart = px.Heart(20, '#f07ab4').setXY(330, 80)
+heart.wave({time = 0.8, scale = 0.15}, math.HUGE)
+label('Heart', 330, 112)
+
+-- 5. RoundRect: 모서리 반지름이 0에서 15까지 오간다
+let box = px.RoundRect(46, 30, '#7fd650').setLineColor('#e5ffd6').setLineWidth(2).setXY(420, 80)
+px.Timer(0.1, func(n)
+    let k = n % 30
+    if k > 15 then k = 30 - k end
+    box.setCornerRadius(k)
+end, math.HUGE)
+label('RoundRect', 420, 112)
+
+-- 6. Arrow: 마우스를 가리킨다 (위를 가리키는 화살표라서 각도에 90도를 더한다)
+let arrow = px.Arrow(20, '#e5e7eb').setTailWidth(6).setLineColor('#9aa3c7').setXY(WIDTH / 2, 200)
+label('Arrow', WIDTH / 2, 236)
+
+-- 7. Diamond 여섯: 프로그램의 도형도 Shape라서 효과가 그대로 듣는다
+let colors = {'#e53b3b', '#f09a3e', '#f7d84a', '#7fd650', '#4fb3f0', '#b07af0'}
+for i = 0, 5 do
+    let gem = Diamond(8, colors[i]).setLineColor('#ffffff').setXY(60 + i * 72, 280)
+    gem.wave({time = 1.5, y = -6}, math.HUGE)
+    gem.addTimer(0.5, func(n) gem.setRadius(8 + (n + i) % 4 * 2) end, math.HUGE)
+end
+
+let shapes = 0
+for o in {poly, star, heart, box, arrow} do
+    if isObj(o, px.Shape) then shapes = shapes + 1 end
+end
+label('{shapes} shapes are px.Shape', WIDTH / 2, 150)
+
+px.run(func(dt)
+    let a = math.atan(px.mouseY() - arrow.getY(), px.mouseX() - arrow.getX())
+    arrow.setRot(a + 90)
+    if px.pressed('a') then
+        let n = poly.getSides() + 1
+        if n > 9 then n = 3 end
+        poly.setSides(n)
+    end
+    if px.pressed('b') or px.mousePressed('left') then heart.flash('#ffffff', 0.1, 2) end
+end)

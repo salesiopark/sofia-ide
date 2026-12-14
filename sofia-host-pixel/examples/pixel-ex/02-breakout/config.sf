@@ -1,0 +1,6 @@
+-- 02-breakout: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '02 벽돌 깨기'
+const BACKGROUND = '#000000'     -- 배경색

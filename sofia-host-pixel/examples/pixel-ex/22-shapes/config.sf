@@ -1,0 +1,6 @@
+-- 22-shapes: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '22 도형 (Shape와 그 자식들)'
+const BACKGROUND = '#141a33'

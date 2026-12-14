@@ -1,0 +1,6 @@
+-- 38-text-lab: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '38 글자의 글꼴·크기·줄 간격'
+const BACKGROUND = '#141a33'

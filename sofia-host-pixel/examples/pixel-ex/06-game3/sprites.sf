@@ -1,0 +1,164 @@
+-- 06-game3: pixel.DotMap으로 만든 문 패트롤 스프라이트 모음
+import pixel as px
+
+const PAL = {
+    ['0'] = '#000000', ['1'] = '#1b2340', ['2'] = '#5a2148', ['3'] = '#1e6b3a',
+    ['4'] = '#8a5530', ['5'] = '#4b4f58', ['6'] = '#a8adb6', ['7'] = '#ffffff',
+    ['8'] = '#e53b3b', ['9'] = '#f28c28', a = '#f7d84a', b = '#7fd650',
+    c = '#4fb3f0', d = '#8064d8', e = '#f07ab4', f = '#f5c9a0',
+}
+
+func parseRows(text)
+    let rows = {}
+    for raw in text:split('\n') do
+        let line = raw:trim()
+        if len(line) > 0 then
+            let row = {}
+            for ch in line do
+                if ch == '.' then
+                    row:push(nil)
+                else
+                    row:push(PAL[ch])
+                end
+            end
+            rows:push(row)
+        end
+    end
+    return rows
+end
+
+let BUGGY_ROWS = parseRows([[
+    ........77..............
+    ........66..............
+    .......eeee.............
+    .....eecc77ee...........
+    ....eccc7777ee..........
+    .eeeeccccccccceeee777...
+    eeeee222222222eeeee77...
+    eeeeeeeeeeeeeeeeeeee....
+    .2222222222222222222....
+    ..66....66....66........
+]])
+
+let WHEEL_ROWS = parseRows([[
+    .5555.
+    557555
+    576655
+    556675
+    555555
+    .5555.
+]])
+
+let SMALL_ROCK_ROWS = parseRows([[
+    ...666....
+    ..66655...
+    .6655544..
+    665544444.
+    655444441.
+    654444411.
+    5444441111
+    4444111111
+    .44111111.
+]])
+
+let BIG_ROCK_ROWS = parseRows([[
+    ....66666.....
+    ...6666555....
+    ..665555544...
+    .66555444444..
+    6655444444414.
+    6554444444114.
+    65444444411114
+    54444444111111
+    54444411111111
+    44444111111111
+    44411111111111
+    .411111111111.
+]])
+
+let MINE_A = parseRows([[
+    ...88...
+    ..8aa8..
+    .558855.
+    55555555
+    11111111
+]])
+
+let MINE_B = parseRows([[
+    ...aa...
+    ..a77a..
+    .55aa55.
+    55555555
+    11111111
+]])
+
+let UFO_ROWS = {
+    parseRows([[
+        ....bbbbbb....
+        ..bbbbbbbbbb..
+        .bb77bb77bbbb.
+        bbbbbbbbbbbbbb
+        .333a3333a333.
+        ...33333333...
+        ....3....3....
+    ]]),
+    parseRows([[
+        ....eeeeee....
+        ..eeeeeeeeee..
+        .ee77ee77eeee.
+        88888888888888
+        .222a2222a222.
+        ...22222222...
+        ....8....8....
+    ]]),
+}
+
+let BOMB_ROWS = parseRows([[
+    .aa.
+    a77a
+    9889
+    .88.
+    .99.
+    ..a.
+]])
+
+let BOOM_ROWS = parseRows([[
+    ..a....8....a.
+    ....9..a..9...
+    ..8..a.7.a..8.
+    ...9.a777a.9..
+    .a..a77777a..a
+    ..9a7777777a9.
+    8.a777777777a.
+    ..9a7777777a9.
+    .a..a77777a..a
+    ...9.a777a.9..
+    ..8..a.7.a..8.
+    ....9..a..9...
+    ..a....8....a.
+]])
+
+let LIFE_ROWS = parseRows([[
+    ....7.......
+    ...eee......
+    .eeccceee7..
+    eeeeeeeeee..
+    .55.55.55...
+]])
+
+func makeBuggy() return px.DotMap(BUGGY_ROWS) end
+func makeWheel() return px.DotMap(WHEEL_ROWS) end
+func makeSmallRock() return px.DotMap(SMALL_ROCK_ROWS) end
+func makeBigRock() return px.DotMap(BIG_ROCK_ROWS) end
+func makeUfo(kind) return px.DotMap(UFO_ROWS[kind]) end
+func makeBomb() return px.DotMap(BOMB_ROWS) end
+func makeBoom() return px.DotMap(BOOM_ROWS) end
+func makeLifeIcon() return px.DotMap(LIFE_ROWS) end
+
+func makeMine()
+    let g = px.Group()
+    let f0 = px.DotMap(MINE_A)
+    let f1 = px.DotMap(MINE_B).setAlpha(0)
+    g.add(f0, f1)
+    return {g = g, f0 = f0, f1 = f1}
+end

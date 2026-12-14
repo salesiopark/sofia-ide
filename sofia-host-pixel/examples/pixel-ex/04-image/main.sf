@@ -1,0 +1,31 @@
+-- 04-image: PNG 파일 ship.png를 px.Image로 띄운다. 왼쪽·오른쪽으로 돌고, 위로 나아간다. Esc로 끝
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- 별: 화면만 한 점 그림 하나에 점 80개 (math.random 대신 식으로 만들어 매번 같다)
+let sky = px.DotMap(WIDTH, HEIGHT)
+for i = 0, 79 do
+    sky.point(i * 53 % WIDTH, i * 37 % HEIGHT, if i % 5 == 0 then '#ffffff' else '#a8adb6')
+end
+px.Text('LEFT/RIGHT: TURN  UP: GO', '#ffffff').setX(56).setY(8)
+
+class Ship(px.Image)
+    let angle = 0                   -- 도, 시계 방향
+    func init()
+        super.init('ship.png')      -- 처음에는 화면 가운데
+        self.setScale(2)
+    end
+    func update(dt)                 -- 프레임마다 호스트가 부른다
+        if px.down('left') then self.angle -= 4 end
+        if px.down('right') then self.angle += 4 end
+        let x = self.getX()
+        let y = self.getY()
+        if px.down('up') then
+            x += math.cos(self.angle) * 2       -- math.cos는 도를 받는다
+            y += math.sin(self.angle) * 2
+        end
+        self.setX((x + WIDTH) % WIDTH).setY((y + HEIGHT) % HEIGHT).setRot(self.angle)
+    end
+end
+
+Ship()

@@ -1,0 +1,6 @@
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 360
+const FPS = 30
+const TITLE = '월광선 · 고가역에서 본 도시'
+const BACKGROUND = '#0b1222'

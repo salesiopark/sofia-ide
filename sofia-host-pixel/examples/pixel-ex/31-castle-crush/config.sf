@@ -1,0 +1,7 @@
+-- 31-castle-crush: Box2D 물리 공성 퍼즐 게임 (640x480)
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 480
+const TITLE = '31 CASTLE CRUSH (Physics Siege)'
+const FPS = 60
+const BACKGROUND = '#0b1128'

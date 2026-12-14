@@ -1,0 +1,6 @@
+-- 08-platformer: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '08 숲길 점프'
+const BACKGROUND = '#8fd3ff'

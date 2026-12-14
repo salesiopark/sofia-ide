@@ -1,0 +1,1410 @@
+-- 14-raiden: 라이덴(Raiden) 스타일 종스크롤 슈팅 게임 (480x640)
+-- 조작:
+--   방향키 / WASD : 8방향 이동
+--   Z (a)         : 주무기 발사 (누르고 있으면 연사 + 유도 미사일 자동 발사)
+--   X (b)         : 라이덴 폭탄 (화면 적탄 소거 + 광역 핵폭발)
+--   Enter (start) : 시작 / 재시작, Esc 종료
+-- 무기 시스템:
+--   붉은 보급기 격추 → 색이 바뀌는 무기 크리스탈(빨강=발칸 확산탄 / 파랑=레이저) & 유도 미사일(H)
+--   같은 색 획득 시 레벨업(Lv1~4), 다른 색 획득 시 무기 교체
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- ---------------------------------------------------------------- 픽셀 아트 도우미 & 금속 팔레트
+
+func dots(rows, colors)
+    let out = {}
+    for r in rows do
+        let row = {}
+        for i = 0, len(r) - 1 do
+            row:push(if r[i] == '.' then nil else colors[r[i]])
+        end
+        out:push(row)
+    end
+    return out
+end
+
+-- 좌상단 광원 3D 금속 팔레트 + 군용 올리브/크림슨/에너지 포인트
+const PAL = {
+    W = '#ffffff', H = '#e2e8f0', S = '#b6c4d4', M = '#8293a8',
+    G = '#505e70', D = '#2c3542', K = '#10151d',
+    -- 크림슨/레드 (라이덴 기체 & 발칸)
+    R = '#ef4444', Q = '#fca5a5', P = '#991b1b',
+    -- 시안/블루 (캐노피 & 레이저)
+    B = '#7dd3fc', C = '#0284c7', N = '#0c4a6e',
+    -- 골드/오렌지 (버니어, 메달, 폭발)
+    Y = '#fef08a', A = '#facc15', O = '#f97316', E = '#7c2d12',
+    -- 군용 올리브/그린 (전차, 유도탄)
+    L = '#86efac', V = '#22c55e', U = '#15803d', T = '#14532d',
+    Z = '#5c6b42', F = '#3d472c',
+}
+
+-- 아이템: 빨강(발칸), 파랑(레이저), 유도탄(H), 폭탄(B), 금메달
+const ITEM_RED_ART = {
+    '..KKKKKKK..',
+    '.KPRRRRRPK.',
+    'KPRQQQQQRPK',
+    'KPRQWWWQRPK',
+    'KPRQWYQQRPK',
+    'KPRQWWWQRPK',
+    'KPRRRRRRRPK',
+    '.KPPPPPPPK.',
+    '..KKKKKKK..',
+}
+const ITEM_BLUE_ART = {
+    '..KKKKKKK..',
+    '.KNCCCCCNK.',
+    'KNCBBBBBCNK',
+    'KNCBWWWBCNK',
+    'KNCBWYBBCNK',
+    'KNCBWWWBCNK',
+    'KNCCCCCCCNK',
+    '.KNNNNNNNK.',
+    '..KKKKKKK..',
+}
+const ITEM_HOMING_ART = {
+    '..KKKKKKK..',
+    '.KUVVVVVUK.',
+    'KUVLWWWLUK.',
+    'KUVLWVLWUK.',
+    'KUVLWWWLUK.',
+    'KUVLWVLWUK.',
+    'KUVVVVVVUK.',
+    '.KUUUUUUUK.',
+    '..KKKKKKK..',
+}
+const ITEM_BOMB_ART = {
+    '..KKKKKKK..',
+    '.KEOOOOOEK.',
+    'KEOYYYYYOEK',
+    'KEOYWWWOYEK',
+    'KEOYAAAOYEK',
+    'KEOYWWWOYEK',
+    'KEOOOOOOOEK',
+    '.KEEEEEEEKK',
+    '..KKKKKKK..',
+}
+const ITEM_MEDAL_ART = {
+    '...KKKKK...',
+    '..KAAAAAK..',
+    '.KAYWWWYAK.',
+    'KAYWWYWWYAK',
+    'KAYWYYYWYAK',
+    'KAAYYYYYAAK',
+    '.KAAAYAAAK.',
+    '..KEEEEEKK.',
+    '...KKKKK...',
+}
+
+-- 아이템용 DotMap 데이터 (플레이어·적기·전차·포대·보스는 PNG 이미지 사용)
+let DOTS_ITEM_R   = dots(ITEM_RED_ART, PAL)
+let DOTS_ITEM_B   = dots(ITEM_BLUE_ART, PAL)
+let DOTS_ITEM_H   = dots(ITEM_HOMING_ART, PAL)
+let DOTS_ITEM_BM  = dots(ITEM_BOMB_ART, PAL)
+let DOTS_MEDAL    = dots(ITEM_MEDAL_ART, PAL)
+
+-- 효과음 (px.Sound)
+let sfxVulcan = px.Sound('vulcan.wav').setVolume(0.35)
+let sfxLaser  = px.Sound('laser.wav').setVolume(0.4)
+let sfxMiss   = px.Sound('missile.wav').setVolume(0.35)
+let sfxBoom   = px.Sound('boom.wav').setVolume(0.65)
+let sfxBomb   = px.Sound('bomb.wav').setVolume(0.85)
+let sfxPower  = px.Sound('powerup.wav').setVolume(0.7)
+let sfxWarn   = px.Sound('boss_warn.wav').setVolume(0.7)
+
+-- ---------------------------------------------------------------- 상수 및 상태
+
+const SCROLL_SPEED = 78
+const PLAYER_SPEED = 260
+const BOSS_DIST = 2600
+
+-- 레이어 그룹 (아래 → 위)
+let terrainLayer = nil
+let groundLayer  = nil
+let shadowLayer  = nil
+let enemyLayer   = nil
+let itemLayer    = nil
+let shotLayer    = nil
+let playerLayer  = nil
+let fxLayer      = nil
+let hudLayer     = nil
+
+-- 게임 상태
+let mode = 'title'                  -- 'title', 'play', 'over'
+let score = 0
+let highScore = 15000
+let lives = 3
+let bombs = 3
+let stage = 1
+let weapon = 'vulcan'               -- 'vulcan' (RED), 'laser' (BLUE)
+let weaponLv = 1                    -- 1..4
+let missileLv = 0                   -- 0..3
+let stageDist = 0
+let shotCooldown = 0
+let missileCooldown = 0
+let bombCooldown = 0
+let invulnTimer = 0
+let respawnTimer = 0
+let airSpawnTimer = 0.8
+let groundSpawnDist = 170
+let carrierTimer = 5.5
+let bossActive = false
+let bossObj = nil
+let shakeTimer = 0
+
+-- 엔티티 리스트 & 배경 타일
+let bgA = nil
+let bgB = nil
+let bgScrollY = 0
+let enemies = {}
+let playerShots = {}
+let homingMissiles = {}
+let enemyBullets = {}
+let pickups = {}
+
+-- 플레이어 / HUD
+let player = nil
+let playerShadow = nil
+let scoreText = nil
+let highText = nil
+let stageText = nil
+let weapText = nil
+let bannerText = nil
+let bossBarBg = nil
+let bossBarFill = nil
+let titleGroup = nil
+let overGroup = nil
+let lifeIcons = {}
+let bombIcons = {}
+
+-- ---------------------------------------------------------------- 유틸리티
+
+func dist2(x1, y1, x2, y2)
+    let dx = x1 - x2
+    let dy = y1 - y2
+    return dx * dx + dy * dy
+end
+
+func addScore(pts)
+    let prev1Up = score // 30000
+    score += pts
+    if score > highScore then highScore = score end
+    if score // 30000 > prev1Up and lives < 5 then
+        lives += 1
+        refreshIcons()
+        sfxPower.play()
+    end
+    scoreText.setText('1UP {score}')
+    highText.setText('HI {highScore}')
+end
+
+func updateWeaponText()
+    let wName = if weapon == 'vulcan' then 'VULCAN' else 'LASER'
+    let wCol = if weapon == 'vulcan' then '#fca5a5' else '#7dd3fc'
+    let mTag = if missileLv > 0 then ' H{missileLv}' else ''
+    weapText.setText('{wName} LV{weaponLv}{mTag}').setColor(wCol)
+end
+
+-- 폭발 이펙트 (shift + d-특성으로 자동 소멸)
+func spawnExplosion(x, y, big)
+    let r0 = if big then 8 else 4
+    let sc = if big then 7.5 else 4.5
+    let ring = px.Circle(r0, nil)
+    fxLayer.add(ring)
+    ring.setLineColor('#fde047').setLineWidth(2).setX(x).setY(y).setAlpha(0.95)
+        .shift({time = if big then 0.42 else 0.28, scaleX = sc, scaleY = sc, alpha = 0,
+                onEnd = func(o) o.remove() end})
+
+    let core = px.Circle(r0, '#f97316')
+    fxLayer.add(core)
+    core.setX(x).setY(y).setAlpha(0.9)
+        .shift({time = if big then 0.35 else 0.22, scaleX = sc * 0.7, scaleY = sc * 0.7, alpha = 0,
+                onEnd = func(o) o.remove() end})
+
+    let cnt = if big then 18 else 8
+    for _ = 0, cnt - 1 do
+        let ang = math.random(0, 359)
+        let spd = math.random(40, if big then 190 else 120)
+        let p = px.Rect(3, 3, if math.random(0, 1) == 0 then '#fef08a' else '#ef4444')
+        fxLayer.add(p)
+        p.setX(x).setY(y)
+            .setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd)
+            .setDrot(math.random(-300, 300)).setDalpha(-2.2)
+            .removeAfter(0.45)
+    end
+end
+
+func spawnHitSpark(x, y, col)
+    for _ = 0, 2 do
+        let ang = math.random(0, 359)
+        let spd = math.random(50, 110)
+        let p = px.Rect(2, 2, col)
+        fxLayer.add(p)
+        p.setX(x).setY(y).setDx(math.cos(ang) * spd).setDy(math.sin(ang) * spd)
+            .setDalpha(-4.0).removeAfter(0.22)
+    end
+end
+
+func showBanner(msg, col)
+    bannerText.setText(msg).setColor(col).setAlpha(1)
+    bannerText.shift({
+        {time = 1.2, alpha = 1},
+        {time = 0.5, alpha = 0},
+    })
+end
+
+-- ---------------------------------------------------------------- PNG 군사 지형 심리스 스크롤
+-- bg_map.png (480x640) 두 장을 세로로 이어 붙여 틈 없이 스크롤한다.
+
+-- ---------------------------------------------------------------- 아이템 (무기 크리스탈·유도탄·폭탄·메달)
+
+class Pickup
+    let kind = 'weapon'             -- 'weapon' (red/blue), 'homing', 'bomb', 'medal'
+    let color = 'red'               -- 'red' or 'blue' (weapon일 때 주기적으로 전환)
+    let spr = nil
+    let sprAlt = nil
+    let x = 0
+    let y = 0
+    let vx = 0
+    let vy = 0
+    let cycleTimer = 1.6
+    let alive = true
+
+    func init(kind, x, y)
+        self.kind = kind
+        self.x = x
+        self.y = y
+        if kind == 'medal' then
+            self.vx = 0
+            self.vy = SCROLL_SPEED
+            self.spr = px.DotMap(DOTS_MEDAL)
+            itemLayer.add(self.spr)
+            self.spr.setScaleX(2.2).setScaleY(2.2).setX(x).setY(y)
+        elseif kind == 'homing' then
+            self.vx = if math.random(0, 1) == 0 then 48 else -48
+            self.vy = 54
+            self.spr = px.DotMap(DOTS_ITEM_H)
+            itemLayer.add(self.spr)
+            self.spr.setScaleX(2.4).setScaleY(2.4).setX(x).setY(y)
+        elseif kind == 'bomb' then
+            self.vx = if math.random(0, 1) == 0 then 42 else -42
+            self.vy = 52
+            self.spr = px.DotMap(DOTS_ITEM_BM)
+            itemLayer.add(self.spr)
+            self.spr.setScaleX(2.4).setScaleY(2.4).setX(x).setY(y)
+        else
+            -- 라이덴 상징: 빨강(발칸) ↔ 파랑(레이저) 색 전환 크리스탈!
+            self.color = if weapon == 'vulcan' then 'red' else 'blue'
+            self.vx = if math.random(0, 1) == 0 then 58 else -58
+            self.vy = 56
+            self.spr = px.DotMap(DOTS_ITEM_R)
+            itemLayer.add(self.spr)
+            self.spr.setScaleX(2.5).setScaleY(2.5).setX(x).setY(y)
+            self.sprAlt = px.DotMap(DOTS_ITEM_B)
+            itemLayer.add(self.sprAlt)
+            self.sprAlt.setScaleX(2.5).setScaleY(2.5).setX(x).setY(y)
+            if self.color == 'red' then self.sprAlt.hide() else self.spr.hide() end
+        end
+    end
+
+    func step(dt)
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        if self.kind ~= 'medal' then
+            if self.x < 24 then self.vx = math.abs(self.vx) end
+            if self.x > WIDTH - 24 then self.vx = -math.abs(self.vx) end
+        end
+        self.spr.setX(self.x).setY(self.y)
+        if self.sprAlt ~= nil then
+            self.sprAlt.setX(self.x).setY(self.y)
+            self.cycleTimer -= dt
+            if self.cycleTimer <= 0 then
+                self.cycleTimer = 1.6
+                if self.color == 'red' then
+                    self.color = 'blue'
+                    self.spr.hide()
+                    self.sprAlt.show()
+                else
+                    self.color = 'red'
+                    self.sprAlt.hide()
+                    self.spr.show()
+                end
+            end
+        end
+        if self.y > HEIGHT + 30 then
+            self.kill()
+            return false
+        end
+        return true
+    end
+
+    func collect()
+        if not self.alive then return end
+        sfxPower.play()
+        if self.kind == 'medal' then
+            addScore(500)
+        elseif self.kind == 'homing' then
+            if missileLv < 3 then
+                missileLv += 1
+                showBanner('HOMING MISSILE LV{missileLv}!', '#86efac')
+            else
+                addScore(2000)
+            end
+            updateWeaponText()
+        elseif self.kind == 'bomb' then
+            if bombs < 5 then
+                bombs += 1
+                refreshIcons()
+                showBanner('RAIDEN BOMB +1!', '#fde047')
+            else
+                addScore(2000)
+            end
+        else
+            let targetW = if self.color == 'red' then 'vulcan' else 'laser'
+            if weapon == targetW then
+                if weaponLv < 4 then
+                    weaponLv += 1
+                    showBanner('POWER UP! LV{weaponLv}', if targetW == 'vulcan' then '#fca5a5' else '#7dd3fc')
+                else
+                    addScore(2000)
+                end
+            else
+                weapon = targetW
+                showBanner(if weapon == 'vulcan' then 'VULCAN EQUIPPED!' else 'LASER EQUIPPED!',
+                           if weapon == 'vulcan' then '#fca5a5' else '#7dd3fc')
+            end
+            updateWeaponText()
+        end
+        self.kill()
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+        if self.sprAlt ~= nil then self.sprAlt.remove() end
+    end
+end
+
+-- ---------------------------------------------------------------- 탄환 (아군 발칸/레이저/유도탄 & 적탄)
+
+class PlayerShot
+    let spr = nil
+    let x = 0
+    let y = 0
+    let vx = 0
+    let vy = 0
+    let dmg = 1
+    let radius = 7
+    let col = '#fde047'
+    let alive = true
+
+    func init(x, y, vx, vy, w, h, col, dmg)
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+        self.dmg = dmg
+        self.col = col
+        self.radius = math.max(w, h) * 0.5
+        self.spr = px.Rect(w, h, col)
+        shotLayer.add(self.spr)
+        self.spr.setLineColor('#ffffff').setLineWidth(1).setX(x).setY(y)
+        if vx ~= 0 then
+            self.spr.setRot(math.atan(vy, vx) + 90)
+        end
+    end
+
+    func step(dt)
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.spr.setX(self.x).setY(self.y)
+        if self.x < -20 or self.x > WIDTH + 20 or self.y < -30 or self.y > HEIGHT + 20 then
+            self.kill()
+            return false
+        end
+        return true
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+    end
+end
+
+class HomingMissile
+    let spr = nil
+    let x = 0
+    let y = 0
+    let vx = 0
+    let vy = -180
+    let trailTimer = 0
+    let age = 0
+    let alive = true
+
+    func init(x, y, sideDir)
+        self.x = x
+        self.y = y
+        self.vx = sideDir * 110
+        self.vy = -120
+        self.spr = px.Rect(5, 11, '#4ade80')
+        shotLayer.add(self.spr)
+        self.spr.setLineColor('#ffffff').setLineWidth(1).setX(x).setY(y)
+    end
+
+    func step(dt)
+        self.age += dt
+        -- 가장 가까운 적(또는 보스) 추적
+        let bestX = self.x
+        let bestY = -100
+        let bestD = 999999999
+        for e in enemies do
+            if e.alive and e.y > 0 and e.y < HEIGHT then
+                let d = dist2(self.x, self.y, e.x, e.y)
+                if d < bestD then
+                    bestD = d
+                    bestX = e.x
+                    bestY = e.y
+                end
+            end
+        end
+        if bossActive and bossObj ~= nil and bossObj.alive then
+            let d = dist2(self.x, self.y, bossObj.x, bossObj.y)
+            if d < bestD then
+                bestX = bossObj.x
+                bestY = bossObj.y
+            end
+        end
+
+        let dx = bestX - self.x
+        let dy = bestY - self.y
+        let d = math.sqrt(dx * dx + dy * dy)
+        if d > 1 then
+            let spd = 420
+            let tx = (dx / d) * spd
+            let ty = (dy / d) * spd
+            self.vx += (tx - self.vx) * math.min(1, dt * 6.5)
+            self.vy += (ty - self.vy) * math.min(1, dt * 6.5)
+        end
+
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.spr.setX(self.x).setY(self.y).setRot(math.atan(self.vy, self.vx) + 90)
+
+        -- 유도 미사일 연기 궤적
+        self.trailTimer -= dt
+        if self.trailTimer <= 0 then
+            self.trailTimer = 0.04
+            let sm = px.Rect(3, 3, '#cbd5e1')
+            fxLayer.add(sm)
+            sm.setX(self.x).setY(self.y).setAlpha(0.6).setDalpha(-2.2).removeAfter(0.26)
+        end
+
+        if self.age > 3.5 or self.x < -30 or self.x > WIDTH + 30 or self.y < -40 or self.y > HEIGHT + 30 then
+            self.kill()
+            return false
+        end
+        return true
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+    end
+end
+
+class EnemyBullet
+    let spr = nil
+    let x = 0
+    let y = 0
+    let vx = 0
+    let vy = 0
+    let age = 0
+    let alive = true
+
+    func init(x, y, vx, vy)
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+        self.spr = px.Circle(4, '#fef08a')
+        fxLayer.add(self.spr)
+        self.spr.setLineColor('#ef4444').setLineWidth(2).setX(x).setY(y)
+    end
+
+    func step(dt)
+        self.age += 1
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.spr.setX(self.x).setY(self.y)
+        self.spr.setColor(if self.age % 6 < 3 then '#ffffff' else '#fde047')
+        if self.x < -16 or self.x > WIDTH + 16 or self.y < -16 or self.y > HEIGHT + 16 then
+            self.kill()
+            return false
+        end
+        return true
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+    end
+end
+
+func fireAimed(x, y, speed, spreadDeg)
+    if player == nil or respawnTimer > 0 then return end
+    let baseAng = math.atan(player.getY() - y, player.getX() - x) + spreadDeg
+    enemyBullets:push(EnemyBullet(x, y, math.cos(baseAng) * speed, math.sin(baseAng) * speed))
+end
+
+-- ---------------------------------------------------------------- 적 기체 & 지상군
+
+class Enemy
+    let kind = 'scout'
+    let spr = nil
+    let shd = nil
+    let x = 0
+    let y = 0
+    let vx = 0
+    let vy = 0
+    let hp = 1
+    let radius = 16
+    let points = 100
+    let isGround = false
+    let fireTimer = 1.0
+    let age = 0
+    let alive = true
+
+    func init(kind, x, y)
+        self.kind = kind
+        self.x = x
+        self.y = y
+        let imgPath = 'scout.png'
+        let shdPath = 'scout_shadow.png'
+        let layer = enemyLayer
+
+        if kind == 'scout' then
+            imgPath = 'scout.png'
+            shdPath = 'scout_shadow.png'
+            self.hp = 1
+            self.radius = 16
+            self.points = 100
+            self.vy = 165 + stage * 14
+            self.vx = if x < WIDTH / 2 then 35 else -35
+            self.fireTimer = 0.55 + math.random(0, 6) * 0.1
+        elseif kind == 'gunship' then
+            imgPath = 'gunship.png'
+            shdPath = 'gunship_shadow.png'
+            self.hp = 6 + stage * 2
+            self.radius = 28
+            self.points = 450
+            self.vy = 80
+            self.fireTimer = 0.85
+        elseif kind == 'carrier' then
+            imgPath = 'carrier.png'
+            shdPath = 'carrier_shadow.png'
+            self.hp = 4 + stage
+            self.radius = 24
+            self.points = 300
+            self.vy = 92
+            self.fireTimer = 99
+        elseif kind == 'tank' then
+            imgPath = 'tank.png'
+            shdPath = ''
+            layer = groundLayer
+            self.isGround = true
+            self.hp = 3 + stage
+            self.radius = 16
+            self.points = 200
+            self.vy = SCROLL_SPEED + 12
+            self.fireTimer = 1.1 + math.random(0, 8) * 0.1
+        elseif kind == 'turret' then
+            imgPath = 'turret.png'
+            shdPath = ''
+            layer = groundLayer
+            self.isGround = true
+            self.hp = 4 + stage
+            self.radius = 18
+            self.points = 250
+            self.vy = SCROLL_SPEED
+            self.fireTimer = 0.95 + math.random(0, 8) * 0.1
+        end
+
+        if not self.isGround and shdPath ~= '' then
+            self.shd = px.Image(shdPath)
+            shadowLayer.add(self.shd)
+            self.shd.setAlpha(0.35).setX(x + 18).setY(y + 22)
+        end
+
+        self.spr = px.Image(imgPath)
+        layer.add(self.spr)
+        self.spr.setX(x).setY(y)
+    end
+
+    func step(dt)
+        self.age += dt
+        if self.kind == 'gunship' then
+            if self.y > 140 and self.age < 3.4 then
+                self.x += math.cos(self.age * 140) * 95 * dt
+                self.y += 18 * dt
+            else
+                self.y += self.vy * dt
+            end
+        elseif self.kind == 'carrier' then
+            self.x += math.sin(self.age * 160) * 75 * dt
+            self.y += self.vy * dt
+        else
+            self.x += self.vx * dt
+            self.y += self.vy * dt
+        end
+
+        self.spr.setX(self.x).setY(self.y)
+        if self.shd ~= nil then
+            self.shd.setX(self.x + 18).setY(self.y + 22)
+        end
+
+        -- 사격
+        if self.y > 24 and self.y < HEIGHT - 150 then
+            self.fireTimer -= dt
+            if self.fireTimer <= 0 then
+                let bSpd = 175 + stage * 16
+                if self.kind == 'gunship' then
+                    fireAimed(self.x, self.y + 14, bSpd, -18)
+                    fireAimed(self.x, self.y + 14, bSpd, 0)
+                    fireAimed(self.x, self.y + 14, bSpd, 18)
+                    self.fireTimer = math.max(0.85, 1.45 - stage * 0.1)
+                elseif self.kind == 'scout' then
+                    fireAimed(self.x, self.y + 8, bSpd, 0)
+                    self.fireTimer = 1.6
+                else
+                    fireAimed(self.x, self.y, bSpd - 15, 0)
+                    self.fireTimer = math.max(1.0, 1.75 - stage * 0.1)
+                end
+            end
+        end
+
+        if self.y > HEIGHT + 44 or self.x < -50 or self.x > WIDTH + 50 then
+            self.kill()
+            return false
+        end
+        return true
+    end
+
+    func damage(amount)
+        if not self.alive then return end
+        self.hp -= amount
+        if self.hp <= 0 then
+            self.die()
+        else
+            spawnHitSpark(self.x, self.y, '#ffffff')
+        end
+    end
+
+    func die()
+        if not self.alive then return end
+        let dx = self.x
+        let dy = self.y
+        let k = self.kind
+        self.kill()
+        addScore(self.points)
+        spawnExplosion(dx, dy, k == 'gunship' or k == 'carrier')
+        sfxBoom.play()
+
+        -- 아이템 드롭
+        if k == 'carrier' then
+            let roll = math.random(1, 100)
+            if roll <= 68 then
+                pickups:push(Pickup('weapon', dx, dy))
+            elseif roll <= 90 then
+                pickups:push(Pickup('homing', dx, dy))
+            else
+                pickups:push(Pickup('bomb', dx, dy))
+            end
+        elseif k == 'tank' or k == 'turret' then
+            if math.random(1, 100) <= 45 then
+                pickups:push(Pickup('medal', dx, dy))
+            end
+        end
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+        if self.shd ~= nil then self.shd.remove() end
+    end
+end
+
+-- ---------------------------------------------------------------- 스테이지 보스 (2연장 중장갑 보스)
+
+class StageBoss
+    let spr = nil
+    let shd = nil
+    let x = WIDTH / 2
+    let y = -110
+    let vx = 72
+    let hp = 140
+    let maxHp = 140
+    let age = 0
+    let fireTimer = 1.0
+    let radialTimer = 2.4
+    let alive = true
+
+    func init()
+        self.maxHp = 120 + stage * 55
+        self.hp = self.maxHp
+        self.shd = px.Image('boss_shadow.png')
+        shadowLayer.add(self.shd)
+        self.shd.setAlpha(0.38).setX(self.x + 18).setY(self.y + 22)
+
+        self.spr = px.Image('boss.png')
+        enemyLayer.add(self.spr)
+        self.spr.setX(self.x).setY(self.y)
+
+        bossBarBg.show()
+        bossBarFill.show().setWidth(260).setX(WIDTH / 2)
+    end
+
+    func step(dt)
+        self.age += dt
+        if self.y < 155 then
+            self.y += 65 * dt
+        else
+            self.x += self.vx * dt
+            if self.x < 105 then self.vx = math.abs(self.vx) end
+            if self.x > WIDTH - 105 then self.vx = -math.abs(self.vx) end
+        end
+        self.spr.setX(self.x).setY(self.y)
+        self.shd.setX(self.x + 18).setY(self.y + 22)
+
+        if self.y >= 115 then
+            let enraged = self.hp < self.maxHp * 0.5
+            self.fireTimer -= dt
+            if self.fireTimer <= 0 then
+                let bSpd = 190 + stage * 15
+                -- 양쪽 주포 2연장 발사
+                fireAimed(self.x - 58, self.y + 62, bSpd, -10)
+                fireAimed(self.x - 58, self.y + 62, bSpd, 10)
+                fireAimed(self.x + 58, self.y + 62, bSpd, -10)
+                fireAimed(self.x + 58, self.y + 62, bSpd, 10)
+                self.fireTimer = if enraged then 0.65 else 1.05
+            end
+
+            -- 2페이즈(체력 50% 미만): 중앙 코어 방사 탄막 추가!
+            if enraged then
+                self.radialTimer -= dt
+                if self.radialTimer <= 0 then
+                    let n = 12
+                    let offset = (self.age * 45) % 360
+                    for i = 0, n - 1 do
+                        let ang = offset + i * (360 / n)
+                        enemyBullets:push(EnemyBullet(self.x, self.y + 10, math.cos(ang) * 155, math.sin(ang) * 155))
+                    end
+                    self.radialTimer = 1.65
+                end
+            end
+        end
+        return self.alive
+    end
+
+    func damage(amount)
+        if not self.alive then return end
+        self.hp -= amount
+        let ratio = math.clamp(self.hp / self.maxHp, 0, 1)
+        let w = math.max(1, math.floor(260 * ratio))
+        bossBarFill.setWidth(w).setX(WIDTH / 2 - 130 + w / 2)
+        bossBarFill.setColor(if ratio < 0.5 then '#ef4444' else '#f97316')
+        if self.hp <= 0 then
+            self.die()
+        end
+    end
+
+    func die()
+        if not self.alive then return end
+        let bx = self.x
+        let by = self.y
+        self.kill()
+        addScore(10000)
+        bossActive = false
+        bossObj = nil
+        bossBarBg.hide()
+        bossBarFill.hide()
+
+        -- 모든 적탄 소거 + 다단계 연쇄 폭발!
+        for eb in enemyBullets do eb.kill() end
+        enemyBullets = {}
+        sfxBomb.play()
+        shakeTimer = 0.6
+        for i = 0, 5 do
+            px.Timer(0.01 + i * 0.11, func(n)
+                spawnExplosion(bx + math.random(-55, 55), by + math.random(-40, 40), true)
+                sfxBoom.play()
+            end)
+        end
+
+        -- 보스 격파 보너스 아이템 + 다음 스테이지!
+        pickups:push(Pickup('weapon', bx - 26, by))
+        pickups:push(Pickup('bomb', bx + 26, by))
+        stage += 1
+        stageDist = 0
+        stageText.setText('ST {stage}')
+        showBanner('STAGE {stage - 1} CLEAR!  +10000', '#4ade80')
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+        self.shd.remove()
+    end
+end
+
+-- ---------------------------------------------------------------- 무기 발사 & 라이덴 핵폭탄
+
+func fireMainWeapon(px0, py0)
+    if weapon == 'vulcan' then
+        sfxVulcan.play()
+        if weaponLv == 1 then
+            playerShots:push(PlayerShot(px0 - 8, py0 - 18, 0, -680, 4, 12, '#f97316', 1))
+            playerShots:push(PlayerShot(px0 + 8, py0 - 18, 0, -680, 4, 12, '#f97316', 1))
+        elseif weaponLv == 2 then
+            for deg = -10, 10, 10 do
+                let a = -90 + deg
+                playerShots:push(PlayerShot(px0, py0 - 18, math.cos(a) * 680, math.sin(a) * 680, 5, 13, '#f97316', 1))
+            end
+        elseif weaponLv == 3 then
+            for deg = -20, 20, 10 do
+                let a = -90 + deg
+                playerShots:push(PlayerShot(px0, py0 - 18, math.cos(a) * 700, math.sin(a) * 700, 5, 13, '#fb923c', 1.2))
+            end
+        else
+            for deg = -27, 27, 9 do
+                let a = -90 + deg
+                playerShots:push(PlayerShot(px0, py0 - 18, math.cos(a) * 720, math.sin(a) * 720, 6, 14, '#fde047', 1.35))
+            end
+        end
+        shotCooldown = 0.11
+    else
+        -- 파란 레이저 (고화력 집중 빔)
+        sfxLaser.play()
+        let bw = 4 + weaponLv * 3
+        let dmg = 1.6 + weaponLv * 0.9
+        playerShots:push(PlayerShot(px0, py0 - 24, 0, -860, bw, 28, '#38bdf8', dmg))
+        if weaponLv >= 2 then
+            playerShots:push(PlayerShot(px0 - 14, py0 - 14, 0, -860, 4, 20, '#7dd3fc', 1.0))
+            playerShots:push(PlayerShot(px0 + 14, py0 - 14, 0, -860, 4, 20, '#7dd3fc', 1.0))
+        end
+        shotCooldown = 0.10
+    end
+end
+
+func fireRaidenBomb(px0, py0)
+    if bombs <= 0 or bombCooldown > 0 then return end
+    bombs -= 1
+    bombCooldown = 1.1
+    refreshIcons()
+
+    let tx = px0
+    let ty = math.max(90, py0 - 150)
+    let shell = px.Circle(5, '#fde047')
+    fxLayer.add(shell)
+    shell.setLineColor('#ef4444').setLineWidth(2).setX(px0).setY(py0 - 14)
+
+    -- 0.3초 전진 후 초대형 라이덴 핵폭발!
+    shell.shift({
+        time = 0.30,
+        x = tx,
+        y = ty,
+        scaleX = 1.8,
+        scaleY = 1.8,
+        onEnd = func(o)
+            let bx = o.getX()
+            let by = o.getY()
+            o.remove()
+            sfxBomb.play()
+            shakeTimer = 0.45
+
+            -- 화면 플래시
+            let flash = px.Rect(WIDTH, HEIGHT, '#fef08a')
+            fxLayer.add(flash)
+            flash.setX(WIDTH / 2).setY(HEIGHT / 2).setAlpha(0.55)
+                .shift({time = 0.35, alpha = 0, onEnd = func(f) f.remove() end})
+
+            -- 3중 확장 핵폭발 링
+            for k = 0, 2 do
+                let r = px.Circle(10, if k == 0 then '#ef4444' else nil)
+                fxLayer.add(r)
+                r.setLineColor(if k == 1 then '#fde047' else '#f97316').setLineWidth(3)
+                    .setX(bx).setY(by).setAlpha(0.85)
+                    .shift({time = 0.55 + k * 0.12, scaleX = 18 - k * 2, scaleY = 18 - k * 2, alpha = 0,
+                            onEnd = func(c) c.remove() end})
+            end
+
+            -- 모든 적탄 제거 + 모든 적/보스 큰 피해!
+            for eb in enemyBullets do eb.kill() end
+            enemyBullets = {}
+            let curE = enemies
+            for e in curE do
+                if e.alive then e.damage(14) end
+            end
+            if bossActive and bossObj ~= nil and bossObj.alive then
+                bossObj.damage(28)
+            end
+        end,
+    })
+end
+
+-- ---------------------------------------------------------------- HUD / 게임 흐름
+
+func refreshIcons()
+    for ic in lifeIcons do ic.remove() end
+    for ic in bombIcons do ic.remove() end
+    lifeIcons = {}
+    bombIcons = {}
+    let showLives = math.max(0, lives - 1)
+    for i = 0, showLives - 1 do
+        let ic = px.Image('ship.png')
+        hudLayer.add(ic)
+        ic.setScaleX(0.45).setScaleY(0.45).setX(22 + i * 26).setY(HEIGHT - 20)
+        lifeIcons:push(ic)
+    end
+    for i = 0, bombs - 1 do
+        let bm = px.DotMap(DOTS_ITEM_BM)
+        hudLayer.add(bm)
+        bm.setScaleX(1.7).setScaleY(1.7).setX(WIDTH - 24 - i * 24).setY(HEIGHT - 20)
+        bombIcons:push(bm)
+    end
+end
+
+func clearAll()
+    for e in enemies do e.kill() end
+    for s in playerShots do s.kill() end
+    for m in homingMissiles do m.kill() end
+    for eb in enemyBullets do eb.kill() end
+    for pk in pickups do pk.kill() end
+    if bossObj ~= nil then
+        bossObj.kill()
+        bossObj = nil
+    end
+    enemies = {}
+    playerShots = {}
+    homingMissiles = {}
+    enemyBullets = {}
+    pickups = {}
+    bossActive = false
+    bossBarBg.hide()
+    bossBarFill.hide()
+end
+
+func startGame()
+    clearAll()
+    score = 0
+    lives = 3
+    bombs = 3
+    stage = 1
+    weapon = 'vulcan'
+    weaponLv = 1
+    missileLv = 0
+    stageDist = 0
+    shotCooldown = 0
+    missileCooldown = 0
+    bombCooldown = 0
+    invulnTimer = 2.0
+    respawnTimer = 0
+    airSpawnTimer = 0.7
+    groundSpawnDist = 140
+    carrierTimer = 4.0
+    mode = 'play'
+
+    player.setX(WIDTH / 2).setY(HEIGHT - 96).show().setAlpha(1)
+    playerShadow.setX(WIDTH / 2 + 18).setY(HEIGHT - 96 + 22).show().setAlpha(0.35)
+    titleGroup.hide()
+    overGroup.hide()
+
+    scoreText.setText('1UP 0')
+    highText.setText('HI {highScore}')
+    stageText.setText('ST 1')
+    updateWeaponText()
+    refreshIcons()
+    showBanner('STAGE 1 - LAUNCH!', '#fde047')
+    sfxPower.play()
+end
+
+func triggerPlayerDeath()
+    if invulnTimer > 0 or respawnTimer > 0 then return end
+    spawnExplosion(player.getX(), player.getY(), true)
+    sfxBoom.play()
+    shakeTimer = 0.3
+    lives -= 1
+    weaponLv = math.max(1, weaponLv - 1)
+    missileLv = math.max(0, missileLv - 1)
+    bombs = math.max(bombs, 2)
+    updateWeaponText()
+    refreshIcons()
+    player.hide()
+    playerShadow.hide()
+
+    if lives <= 0 then
+        mode = 'over'
+        overGroup.show()
+    else
+        respawnTimer = 1.2
+    end
+end
+
+-- ---------------------------------------------------------------- 메인 업데이트
+
+func update(dt)
+    let scrollDy = SCROLL_SPEED * dt
+    bgScrollY = (bgScrollY + scrollDy) % HEIGHT
+    let sy = math.floor(bgScrollY)
+    bgA.setY(HEIGHT / 2 + sy)
+    bgB.setY(HEIGHT / 2 + sy - HEIGHT)
+
+    -- 화면 흔들림 (폭발/피격)
+    if shakeTimer > 0 then
+        shakeTimer -= dt
+        let ox = math.random(-5, 5)
+        let oy = math.random(-5, 5)
+        terrainLayer.setX(ox).setY(oy)
+        groundLayer.setX(ox).setY(oy)
+        if shakeTimer <= 0 then
+            terrainLayer.setX(0).setY(0)
+            groundLayer.setX(0).setY(0)
+        end
+    end
+
+    if mode == 'title' then
+        let t = px.time()
+        let px0 = WIDTH / 2 + math.sin(t * 110) * 65
+        let py0 = HEIGHT - 118 + math.cos(t * 160) * 10
+        player.setX(px0).setY(py0)
+        playerShadow.setX(px0 + 18).setY(py0 + 22)
+        if px.pressed('a') or px.pressed('start') or px.mousePressed('left') then
+            startGame()
+        end
+        return
+    end
+
+    if mode == 'over' then
+        if px.pressed('a') or px.pressed('start') or px.mousePressed('left') then
+            startGame()
+        end
+        return
+    end
+
+    -- 1. 진행 및 스폰
+    if not bossActive then
+        stageDist += scrollDy
+        if stageDist >= BOSS_DIST then
+            bossActive = true
+            bossObj = StageBoss()
+            showBanner('WARNING! HEAVY TANK BOSS', '#ef4444')
+            sfxWarn.play()
+        else
+            groundSpawnDist -= scrollDy
+            if groundSpawnDist <= 0 then
+                let gk = if math.random(0, 1) == 0 then 'tank' else 'turret'
+                enemies:push(Enemy(gk, math.random(50, WIDTH - 50), -26))
+                groundSpawnDist = math.max(120, 195 - stage * 14) + math.random(0, 50)
+            end
+
+            carrierTimer -= dt
+            if carrierTimer <= 0 then
+                enemies:push(Enemy('carrier', math.random(80, WIDTH - 80), -28))
+                carrierTimer = 6.5 + math.random(0, 20) * 0.1
+            end
+        end
+    end
+
+    airSpawnTimer -= dt
+    if airSpawnTimer <= 0 then
+        if math.random(1, 100) <= 72 then
+            -- 소형 전투기 3기 V편대
+            let bx = math.random(80, WIDTH - 80)
+            enemies:push(Enemy('scout', bx, -20))
+            enemies:push(Enemy('scout', bx - 30, -46))
+            enemies:push(Enemy('scout', bx + 30, -46))
+        else
+            enemies:push(Enemy('gunship', math.random(90, WIDTH - 90), -32))
+        end
+        airSpawnTimer = math.max(0.9, 1.8 - stage * 0.12) + math.random(0, 5) * 0.1
+    end
+
+    -- 2. 플레이어 조작 & 발사
+    if bombCooldown > 0 then bombCooldown -= dt end
+    if respawnTimer > 0 then
+        respawnTimer -= dt
+        if respawnTimer <= 0 then
+            player.setX(WIDTH / 2).setY(HEIGHT - 96).show().setAlpha(1)
+            playerShadow.setX(WIDTH / 2 + 18).setY(HEIGHT - 96 + 22).show().setAlpha(0.35)
+            invulnTimer = 2.4
+        end
+    else
+        let mx = 0
+        let my = 0
+        if px.down('left') then mx -= 1 end
+        if px.down('right') then mx += 1 end
+        if px.down('up') then my -= 1 end
+        if px.down('down') then my += 1 end
+        if mx ~= 0 and my ~= 0 then
+            mx *= 0.7071
+            my *= 0.7071
+        end
+        let nx = math.clamp(player.getX() + mx * PLAYER_SPEED * dt, 24, WIDTH - 24)
+        let ny = math.clamp(player.getY() + my * PLAYER_SPEED * dt, 64, HEIGHT - 46)
+        player.setX(nx).setY(ny)
+        playerShadow.setX(nx + 18).setY(ny + 22)
+
+        if invulnTimer > 0 then
+            invulnTimer -= dt
+            let a = if px.frame() % 6 < 3 then 0.35 else 1
+            player.setAlpha(a)
+            playerShadow.setAlpha(a * 0.35)
+            if invulnTimer <= 0 then
+                player.setAlpha(1)
+                playerShadow.setAlpha(0.35)
+            end
+        end
+
+        if shotCooldown > 0 then shotCooldown -= dt end
+        if missileCooldown > 0 then missileCooldown -= dt end
+        if px.down('a') then
+            if shotCooldown <= 0 then
+                fireMainWeapon(nx, ny)
+            end
+            if missileLv > 0 and missileCooldown <= 0 then
+                sfxMiss.play()
+                homingMissiles:push(HomingMissile(nx - 14, ny, -1))
+                homingMissiles:push(HomingMissile(nx + 14, ny, 1))
+                missileCooldown = math.max(0.32, 0.78 - missileLv * 0.15)
+            end
+        end
+        if px.pressed('b') then
+            fireRaidenBomb(nx, ny)
+        end
+    end
+
+    -- 3. 적 및 보스 이동
+    let curEnemies = enemies
+    enemies = {}
+    for e in curEnemies do
+        if e.alive and e.step(dt) then enemies:push(e) end
+    end
+    if bossActive and bossObj ~= nil then
+        bossObj.step(dt)
+    end
+
+    -- 4. 아군 주무기 탄환 갱신 및 충돌
+    let curShots = playerShots
+    playerShots = {}
+    for s in curShots do
+        if s.step(dt) then
+            let hit = false
+            for e in enemies do
+                if e.alive and dist2(s.x, s.y, e.x, e.y) <= (e.radius + s.radius) * (e.radius + s.radius) then
+                    e.damage(s.dmg)
+                    spawnHitSpark(s.x, s.y, s.col)
+                    s.kill()
+                    hit = true
+                    break
+                end
+            end
+            if not hit and bossActive and bossObj ~= nil and bossObj.alive then
+                if math.abs(s.x - bossObj.x) <= 84 and math.abs(s.y - bossObj.y) <= 72 then
+                    bossObj.damage(s.dmg)
+                    spawnHitSpark(s.x, s.y, s.col)
+                    s.kill()
+                    hit = true
+                end
+            end
+            if not hit then playerShots:push(s) end
+        end
+    end
+
+    -- 5. 유도 미사일 갱신 및 충돌
+    let curMissiles = homingMissiles
+    homingMissiles = {}
+    for m in curMissiles do
+        if m.step(dt) then
+            let hit = false
+            for e in enemies do
+                if e.alive and dist2(m.x, m.y, e.x, e.y) <= (e.radius + 10) * (e.radius + 10) then
+                    e.damage(2.5)
+                    spawnHitSpark(m.x, m.y, '#86efac')
+                    m.kill()
+                    hit = true
+                    break
+                end
+            end
+            if not hit and bossActive and bossObj ~= nil and bossObj.alive then
+                if math.abs(m.x - bossObj.x) <= 84 and math.abs(m.y - bossObj.y) <= 72 then
+                    bossObj.damage(2.5)
+                    spawnHitSpark(m.x, m.y, '#86efac')
+                    m.kill()
+                    hit = true
+                end
+            end
+            if not hit then homingMissiles:push(m) end
+        end
+    end
+
+    -- 6. 아이템 이동 및 획득
+    let curPickups = pickups
+    pickups = {}
+    for pk in curPickups do
+        if pk.step(dt) then
+            if respawnTimer <= 0 and dist2(pk.x, pk.y, player.getX(), player.getY()) <= 26 * 26 then
+                pk.collect()
+            else
+                pickups:push(pk)
+            end
+        end
+    end
+
+    -- 7. 적탄 및 공중 적 충돌 판정
+    let curBullets = enemyBullets
+    enemyBullets = {}
+    for eb in curBullets do
+        if eb.step(dt) then
+            if respawnTimer <= 0 and invulnTimer <= 0 and dist2(eb.x, eb.y, player.getX(), player.getY()) <= 12 * 12 then
+                eb.kill()
+                triggerPlayerDeath()
+            else
+                enemyBullets:push(eb)
+            end
+        end
+    end
+
+    if respawnTimer <= 0 and invulnTimer <= 0 then
+        let px0 = player.getX()
+        let py0 = player.getY()
+        for e in enemies do
+            if e.alive and not e.isGround and dist2(e.x, e.y, px0, py0) <= (e.radius + 8) * (e.radius + 8) then
+                e.damage(3)
+                triggerPlayerDeath()
+                break
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 초기화
+
+func main()
+    terrainLayer = px.Group().setX(0).setY(0)
+    groundLayer  = px.Group().setX(0).setY(0)
+    shadowLayer  = px.Group().setX(0).setY(0)
+    enemyLayer   = px.Group().setX(0).setY(0)
+    itemLayer    = px.Group().setX(0).setY(0)
+    shotLayer    = px.Group().setX(0).setY(0)
+    playerLayer  = px.Group().setX(0).setY(0)
+    fxLayer      = px.Group().setX(0).setY(0)
+    hudLayer     = px.Group().setX(0).setY(0)
+
+    -- 심리스 PNG 지형 배경 2장 배치 (480x640)
+    bgA = px.Image('bg_map.png')
+    terrainLayer.add(bgA)
+    bgA.setX(WIDTH / 2).setY(HEIGHT / 2)
+
+    bgB = px.Image('bg_map.png')
+    terrainLayer.add(bgB)
+    bgB.setX(WIDTH / 2).setY(HEIGHT / 2 - HEIGHT)
+
+    -- 플레이어 & 실루엣 그림자 (PNG)
+    playerShadow = px.Image('ship_shadow.png')
+    shadowLayer.add(playerShadow)
+    playerShadow.setAlpha(0.35).setX(WIDTH / 2 + 18).setY(HEIGHT - 118 + 22)
+
+    player = px.Image('ship.png')
+    playerLayer.add(player)
+    player.setX(WIDTH / 2).setY(HEIGHT - 118)
+
+    -- 상단 HUD
+    let hudBg = px.Rect(WIDTH, 30, '#090d16')
+    hudLayer.add(hudBg)
+    hudBg.setX(WIDTH / 2).setY(15).setAlpha(0.8)
+
+    scoreText = px.Text('1UP 0', '#ffffff')
+    hudLayer.add(scoreText)
+    scoreText.setScaleX(1.8).setScaleY(1.8).setX(66).setY(15)
+
+    highText = px.Text('HI 15000', '#fde047')
+    hudLayer.add(highText)
+    highText.setScaleX(1.8).setScaleY(1.8).setX(198).setY(15)
+
+    weapText = px.Text('VULCAN LV1', '#fca5a5')
+    hudLayer.add(weapText)
+    weapText.setScaleX(1.5).setScaleY(1.5).setX(342).setY(15)
+
+    stageText = px.Text('ST 1', '#7dd3fc')
+    hudLayer.add(stageText)
+    stageText.setScaleX(1.8).setScaleY(1.8).setX(WIDTH - 38).setY(15)
+
+    -- 보스 체력 바 (보스 등장 시 표시)
+    bossBarBg = px.Rect(264, 10, '#1e293b')
+    hudLayer.add(bossBarBg)
+    bossBarBg.setLineColor('#cbd5e1').setLineWidth(1).setX(WIDTH / 2).setY(44).hide()
+    bossBarFill = px.Rect(260, 6, '#f97316')
+    hudLayer.add(bossBarFill)
+    bossBarFill.setX(WIDTH / 2).setY(44).hide()
+
+    bannerText = px.Text('', '#fde047')
+    hudLayer.add(bannerText)
+    bannerText.setScaleX(2).setScaleY(2).setX(WIDTH / 2).setY(108).setAlpha(0)
+
+    -- 타이틀 오버레이
+    titleGroup = px.Group()
+    hudLayer.add(titleGroup)
+    titleGroup.setX(WIDTH / 2).setY(HEIGHT / 2 - 44)
+
+    let tPanel = px.Rect(380, 224, '#0b1120')
+    titleGroup.add(tPanel)
+    tPanel.setLineColor('#ef4444').setLineWidth(2).setAlpha(0.9)
+
+    let tLogo = px.Text('RAIDEN', '#ef4444')
+    titleGroup.add(tLogo)
+    tLogo.setScaleX(6).setScaleY(6).setX(0).setY(-64)
+
+    let tSub = px.Text('FIGHTING THUNDER', '#fde047')
+    titleGroup.add(tSub)
+    tSub.setScaleX(2).setScaleY(2).setX(0).setY(-18)
+
+    let tC1 = px.Text('ARROWS / WASD : MOVE', '#e2e8f0')
+    titleGroup.add(tC1)
+    tC1.setScaleX(1.8).setScaleY(1.8).setX(0).setY(18)
+
+    let tC2 = px.Text('Z : FIRE   X : RAIDEN BOMB', '#fca5a5')
+    titleGroup.add(tC2)
+    tC2.setScaleX(1.8).setScaleY(1.8).setX(0).setY(42)
+
+    let tC3 = px.Text('RED: VULCAN   BLUE: LASER   GREEN: HOMING', '#7dd3fc')
+    titleGroup.add(tC3)
+    tC3.setScaleX(1.4).setScaleY(1.4).setX(0).setY(66)
+
+    let tGo = px.Text('PRESS Z OR ENTER TO LAUNCH', '#4ade80')
+    titleGroup.add(tGo)
+    tGo.setScaleX(1.8).setScaleY(1.8).setX(0).setY(92)
+
+    -- 게임 오버 오버레이
+    overGroup = px.Group()
+    hudLayer.add(overGroup)
+    overGroup.setX(WIDTH / 2).setY(HEIGHT / 2 - 20).hide()
+
+    let oPanel = px.Rect(320, 128, '#0b1120')
+    overGroup.add(oPanel)
+    oPanel.setLineColor('#ef4444').setLineWidth(2).setAlpha(0.92)
+
+    let oTitle = px.Text('GAME OVER', '#ef4444')
+    overGroup.add(oTitle)
+    oTitle.setScaleX(4).setScaleY(4).setX(0).setY(-22)
+
+    let oSub = px.Text('PRESS Z OR ENTER TO RETRY', '#fde047')
+    overGroup.add(oSub)
+    oSub.setScaleX(1.8).setScaleY(1.8).setX(0).setY(28)
+
+    px.run(update)
+end

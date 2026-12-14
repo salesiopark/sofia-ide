@@ -1,0 +1,751 @@
+-- 13-missile: 마우스 입력(좌표·좌클릭·우클릭·휠)을 활용한 도시 방어 게임
+-- 조작:
+--   마우스 이동       : 조준경 이동 및 포탑 조준
+--   마우스 좌클릭     : 요격 미사일 발사 (타이틀/게임오버 버튼 클릭)
+--   마우스 우클릭     : 광역 EMP 충격파 (충전 완료 시)
+--   마우스 휠 위/아래 : 탄두 모드 전환 (RAPID / STANDARD / HEAVY)
+--   Esc               : 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+const GROUND_Y = HEIGHT - 22
+const TURRET_X = WIDTH / 2
+const TURRET_Y = GROUND_Y - 8
+const EMP_COOLDOWN = 6.0
+
+-- 탄두 모드 (마우스 휠로 전환)
+let MODES = {
+    {name = 'RAPID',    speed = 460, radius = 26, reload = 0.14, col = '#38bdf8'},
+    {name = 'STANDARD', speed = 340, radius = 38, reload = 0.24, col = '#fde047'},
+    {name = 'HEAVY',    speed = 250, radius = 54, reload = 0.42, col = '#fb923c'},
+}
+
+-- 효과음 (px.Sound)
+let sfxLaunch = px.Sound('launch.wav').setVolume(0.55)
+let sfxBoom   = px.Sound('boom.wav').setVolume(0.7)
+let sfxEmp    = px.Sound('emp.wav').setVolume(0.8)
+let sfxCity   = px.Sound('city.wav').setVolume(0.85)
+let sfxSwitch = px.Sound('switch.wav').setVolume(0.5)
+let sfxClear  = px.Sound('clear.wav').setVolume(0.65)
+
+-- 레이어 그룹
+let bgLayer = nil
+let cityLayer = nil
+let enemyLayer = nil
+let blastLayer = nil
+let uiLayer = nil
+let cursorLayer = nil
+
+-- 게임 상태
+let state = 'title'                 -- 'title', 'play', 'over'
+let score = 0
+let highScore = 1000
+let wave = 1
+let modeIdx = 1                     -- 0: RAPID, 1: STANDARD, 2: HEAVY
+let reloadTimer = 0
+let empCharge = EMP_COOLDOWN
+let waveTotal = 14
+let waveSpawned = 0
+let spawnTimer = 0.8
+let waveClearTimer = 0
+
+-- 마우스 논리 좌표 (초기값 화면 중앙)
+let aimX = WIDTH / 2
+let aimY = HEIGHT / 2 - 20
+
+-- 엔티티 목록
+let cities = {}
+let enemies = {}
+let blasts = {}
+
+-- 주요 표시 객체
+let turretBarrel = nil
+let crosshair = nil
+let sightRing = nil
+let scoreText = nil
+let waveText = nil
+let modeText = nil
+let empFill = nil
+let bannerText = nil
+let titleGroup = nil
+let titleBtn = nil
+let overGroup = nil
+let overBtn = nil
+
+-- ---------------------------------------------------------------- 유틸리티
+
+func dist2(x1, y1, x2, y2)
+    let dx = x1 - x2
+    let dy = y1 - y2
+    return dx * dx + dy * dy
+end
+
+func inRect(x, y, cx, cy, w, h)
+    return x >= cx - w / 2 and x <= cx + w / 2 and y >= cy - h / 2 and y <= cy + h / 2
+end
+
+func addScore(pts)
+    score += pts
+    if score > highScore then highScore = score end
+    scoreText.setText('SCORE {score}')
+end
+
+func spawnSparks(x, y, col, count)
+    for _ = 0, count - 1 do
+        let ang = math.random(0, 359)
+        let spd = math.random(30, 120)
+        let p = px.Rect(2, 2, col)
+        blastLayer.add(p)
+        p.setX(x).setY(y)
+            .setDx(math.cos(ang) * spd)
+            .setDy(math.sin(ang) * spd)
+            .setDrot(math.random(-260, 260))
+            .setDalpha(-1.8)
+            .removeAfter(0.55)
+    end
+end
+
+-- ---------------------------------------------------------------- 도시 (6개)
+
+class City
+    let grp = nil
+    let x = 0
+    let y = 0
+    let alive = true
+
+    func init(cx)
+        self.x = cx
+        self.y = GROUND_Y
+        self.grp = px.Group()
+        cityLayer.add(self.grp)
+        self.grp.setX(cx).setY(GROUND_Y)
+        self.buildIntact()
+    end
+
+    func buildIntact()
+        self.grp.clear()
+        -- 기반 플랫폼
+        let base = px.Rect(42, 4, '#475569')
+        self.grp.add(base)
+        base.setX(0).setY(-2)
+
+        -- 건물 3채
+        let b1 = px.Rect(10, 14, '#38bdf8')
+        self.grp.add(b1)
+        b1.setX(-12).setY(-11)
+
+        let b2 = px.Rect(12, 20, '#7dd3fc')
+        self.grp.add(b2)
+        b2.setX(0).setY(-14)
+
+        let b3 = px.Rect(10, 12, '#0ea5e9')
+        self.grp.add(b3)
+        b3.setX(12).setY(-10)
+
+        -- 창문 불빛
+        let w1 = px.Rect(2, 2, '#fef08a')
+        self.grp.add(w1)
+        w1.setX(-12).setY(-13)
+        let w2 = px.Rect(2, 2, '#fef08a')
+        self.grp.add(w2)
+        w2.setX(-2).setY(-18)
+        let w3 = px.Rect(2, 2, '#fef08a')
+        self.grp.add(w3)
+        w3.setX(2).setY(-12)
+        let w4 = px.Rect(2, 2, '#fef08a')
+        self.grp.add(w4)
+        w4.setX(12).setY(-11)
+    end
+
+    func destroy()
+        if not self.alive then return end
+        self.alive = false
+        self.grp.clear()
+        -- 파괴된 잔해
+        let r1 = px.Rect(38, 4, '#334155')
+        self.grp.add(r1)
+        r1.setX(0).setY(-2)
+        let r2 = px.Rect(14, 5, '#475569')
+        self.grp.add(r2)
+        r2.setX(-6).setY(-5)
+        let r3 = px.Rect(10, 4, '#1e293b')
+        self.grp.add(r3)
+        r3.setX(8).setY(-4)
+
+        spawnBlast(self.x, self.y - 8, 30, '#ef4444', false)
+        spawnSparks(self.x, self.y - 8, '#f97316', 14)
+        sfxCity.play()
+    end
+
+    func reset()
+        self.alive = true
+        self.buildIntact()
+    end
+end
+
+-- ---------------------------------------------------------------- 폭발 반경 (요격 판정 포함)
+
+class Blast
+    let spr = nil
+    let ring = nil
+    let x = 0
+    let y = 0
+    let maxR = 36
+    let curR = 4
+    let age = 0
+    let duration = 0.65
+    let friendly = true
+    let alive = true
+
+    func init(x, y, maxR, col, friendly)
+        self.x = x
+        self.y = y
+        self.maxR = maxR
+        self.friendly = friendly
+
+        self.spr = px.Circle(4, col)
+        blastLayer.add(self.spr)
+        self.spr.setX(x).setY(y).setAlpha(0.85)
+
+        self.ring = px.Circle(4, nil)
+        blastLayer.add(self.ring)
+        self.ring.setLineColor('#ffffff').setLineWidth(1).setX(x).setY(y).setAlpha(0.95)
+    end
+
+    func step(dt)
+        self.age += dt
+        let t = self.age / self.duration
+        if t >= 1 then
+            self.kill()
+            return false
+        end
+        -- 초반 45%는 급속 팽창, 후반 55%는 서서히 축소 및 페이드 아웃
+        let frac = if t < 0.45 then (t / 0.45) else (1 - (t - 0.45) / 0.55)
+        self.curR = math.max(2, self.maxR * frac)
+        let rInt = math.floor(self.curR)
+        self.spr.setRadius(rInt).setAlpha(math.clamp(0.85 * (1 - t * 0.6), 0, 1))
+        self.ring.setRadius(math.floor(self.maxR * math.min(1, t * 1.4)))
+            .setAlpha(math.clamp(1 - t, 0, 1))
+        return true
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+        self.ring.remove()
+    end
+end
+
+func spawnBlast(x, y, maxR, col, friendly)
+    blasts:push(Blast(x, y, maxR, col, friendly))
+end
+
+-- ---------------------------------------------------------------- 적 미사일 (낙하 탄두 + 분열탄)
+
+class EnemyMissile
+    let spr = nil
+    let x = 0
+    let y = 0
+    let vx = 0
+    let vy = 0
+    let trailTimer = 0
+    let isSplitter = false
+    let splitY = 0
+    let alive = true
+
+    func init(sx, sy, tx, ty, speed, splitter)
+        self.x = sx
+        self.y = sy
+        self.isSplitter = splitter
+        self.splitY = math.random(75, 145)
+
+        let dx = tx - sx
+        let dy = ty - sy
+        let d = math.sqrt(dx * dx + dy * dy)
+        if d < 1 then d = 1 end
+        self.vx = (dx / d) * speed
+        self.vy = (dy / d) * speed
+
+        let col = if splitter then '#e879f9' else '#ef4444'
+        self.spr = px.Circle(3, col)
+        enemyLayer.add(self.spr)
+        self.spr.setLineColor('#fef08a').setLineWidth(1).setX(sx).setY(sy)
+    end
+
+    func step(dt)
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.spr.setX(self.x).setY(self.y)
+
+        -- 궤적 점 남기기 (dalpha + removeAfter)
+        self.trailTimer -= dt
+        if self.trailTimer <= 0 then
+            self.trailTimer = 0.045
+            let tr = px.Rect(2, 2, if self.isSplitter then '#c084fc' else '#f97316')
+            enemyLayer.add(tr)
+            tr.setX(self.x).setY(self.y).setAlpha(0.75).setDalpha(-1.1).removeAfter(0.68)
+        end
+
+        -- 분열탄(MIRV) 공중 3갈래 분열
+        if self.isSplitter and self.y >= self.splitY then
+            self.isSplitter = false
+            spawnSparks(self.x, self.y, '#e879f9', 6)
+            for _ = 0, 1 do
+                let targetX = pickTargetX()
+                let spd = 48 + wave * 7 + math.random(0, 14)
+                enemies:push(EnemyMissile(self.x, self.y, targetX, GROUND_Y, spd, false))
+            end
+        end
+
+        -- 지면 충돌 체크
+        if self.y >= GROUND_Y - 4 then
+            self.hitGround()
+            return false
+        end
+        return true
+    end
+
+    func hitGround()
+        let hx = self.x
+        let hy = self.y
+        self.kill()
+        spawnBlast(hx, hy, 18, '#f97316', false)
+        sfxBoom.play()
+        for c in cities do
+            if c.alive and math.abs(hx - c.x) <= 24 then
+                c.destroy()
+            end
+        end
+    end
+
+    func intercept()
+        if not self.alive then return end
+        let hx = self.x
+        let hy = self.y
+        let pts = if self.isSplitter then 150 else 50
+        self.kill()
+        addScore(pts)
+        -- 연쇄 소폭발 생성 (다른 미사일도 함께 요격 가능!)
+        spawnBlast(hx, hy, 22, '#fef08a', true)
+        spawnSparks(hx, hy, '#fde047', 6)
+        sfxBoom.play()
+    end
+
+    func kill()
+        if not self.alive then return end
+        self.alive = false
+        self.spr.remove()
+    end
+end
+
+func pickTargetX()
+    let aliveIdx = {}
+    for i = 0, len(cities) - 1 do
+        if cities[i].alive then aliveIdx:push(i) end
+    end
+    if len(aliveIdx) > 0 and math.random(0, 100) < 82 then
+        return cities[aliveIdx[math.random(0, len(aliveIdx) - 1)]].x + math.random(-12, 12)
+    end
+    return math.random(24, WIDTH - 24)
+end
+
+-- ---------------------------------------------------------------- 플레이어 마우스 무기
+
+func fireInterceptor(tx, ty)
+    let m = MODES[modeIdx]
+    let cy = math.clamp(ty, 26, GROUND_Y - 18)
+    let cx = math.clamp(tx, 10, WIDTH - 10)
+    let d = math.sqrt(dist2(TURRET_X, TURRET_Y, cx, cy))
+    let flight = math.max(0.08, d / m.speed)
+
+    -- 목표 지점 X 마커
+    let mark = px.Rect(6, 6, nil)
+    blastLayer.add(mark)
+    mark.setLineColor(m.col).setLineWidth(1).setX(cx).setY(cy).setRot(45).setDrot(180).removeAfter(flight)
+
+    -- 요격 미사일 (shift로 정확히 클릭 지점까지 비행 후 onEnd에서 폭발!)
+    let shot = px.Circle(2, '#ffffff')
+    blastLayer.add(shot)
+    shot.setLineColor(m.col).setLineWidth(1).setX(TURRET_X).setY(TURRET_Y)
+
+    shot.addTimer(0.025, func(n)
+        let tr = px.Rect(2, 2, m.col)
+        blastLayer.add(tr)
+        tr.setX(shot.getX()).setY(shot.getY()).setAlpha(0.7).setDalpha(-2.4).removeAfter(0.3)
+    end, math.HUGE)
+
+    let blastR = m.radius
+    let blastCol = m.col
+    shot.shift({
+        time = flight,
+        x = cx,
+        y = cy,
+        onEnd = func(o)
+            let bx = o.getX()
+            let by = o.getY()
+            o.remove()
+            spawnBlast(bx, by, blastR, blastCol, true)
+            spawnSparks(bx, by, blastCol, 8)
+            sfxBoom.play()
+        end,
+    })
+
+    sfxLaunch.play()
+    reloadTimer = m.reload
+end
+
+func fireEmp(tx, ty)
+    if empCharge < EMP_COOLDOWN then return end
+    empCharge = 0
+    let cx = math.clamp(tx, 10, WIDTH - 10)
+    let cy = math.clamp(ty, 26, GROUND_Y - 12)
+
+    -- 대형 시안 EMP 충격파 링 (shift로 팽창하며 사라짐)
+    let waveRing = px.Circle(8, nil)
+    blastLayer.add(waveRing)
+    waveRing.setLineColor('#22d3ee').setLineWidth(2).setX(cx).setY(cy).setAlpha(1)
+        .shift({
+            time = 0.45,
+            scaleX = 12,
+            scaleY = 12,
+            alpha = 0,
+            onEnd = func(o) o.remove() end,
+        })
+
+    spawnBlast(cx, cy, 88, '#06b6d4', true)
+    spawnSparks(cx, cy, '#67e8f9', 18)
+    sfxEmp.play()
+end
+
+-- ---------------------------------------------------------------- 웨이브 / 게임 흐름
+
+func updateModeUI()
+    let m = MODES[modeIdx]
+    modeText.setText('MODE:{m.name} (WHEEL)')
+    modeText.setColor(m.col)
+    sightRing.setRadius(math.floor(m.radius * 0.55)).setLineColor(m.col)
+end
+
+func countAliveCities()
+    let n = 0
+    for c in cities do
+        if c.alive then n += 1 end
+    end
+    return n
+end
+
+func clearRoundObjects()
+    for e in enemies do e.kill() end
+    for b in blasts do b.kill() end
+    enemies = {}
+    blasts = {}
+end
+
+func startWave(w)
+    wave = w
+    waveTotal = 10 + w * 4
+    waveSpawned = 0
+    spawnTimer = 0.7
+    waveText.setText('WAVE {wave}')
+    bannerText.setText('WAVE {wave} - DEFEND CITIES!')
+    bannerText.setAlpha(1)
+    bannerText.shift({
+        {time = 1.1, alpha = 1},
+        {time = 0.5, alpha = 0},
+    })
+end
+
+func startGame()
+    clearRoundObjects()
+    score = 0
+    empCharge = EMP_COOLDOWN
+    reloadTimer = 0
+    waveClearTimer = 0
+    state = 'play'
+    for c in cities do c.reset() end
+    scoreText.setText('SCORE 0')
+    titleGroup.hide()
+    overGroup.hide()
+    sfxClear.play()
+    startWave(1)
+end
+
+-- ---------------------------------------------------------------- 메인 업데이트
+
+func update(dt)
+    -- 1. 마우스 위치 읽기 (-1이면 아직 창 안에 들어오지 않음)
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if mx >= 0 and my >= 0 then
+        aimX = math.clamp(mx, 0, WIDTH - 1)
+        aimY = math.clamp(my, 0, HEIGHT - 1)
+    end
+    crosshair.setX(aimX).setY(aimY)
+
+    -- 포탑 포신 마우스 방향으로 회전
+    let deg = math.atan(aimY - TURRET_Y, aimX - TURRET_X) + 90
+    turretBarrel.setRot(math.clamp(deg, -80, 80))
+
+    -- 2. 마우스 휠로 탄두 모드 전환 (어느 상태에서나 미리 전환 가능)
+    let wh = px.mouseWheel()
+    if wh > 0 then
+        modeIdx = (modeIdx + 1) % len(MODES)
+        updateModeUI()
+        sfxSwitch.play()
+    elseif wh < 0 then
+        modeIdx = (modeIdx + len(MODES) - 1) % len(MODES)
+        updateModeUI()
+        sfxSwitch.play()
+    end
+
+    -- 3. 타이틀 / 게임오버 버튼 호버 & 좌클릭 처리
+    if state == 'title' then
+        let hover = inRect(aimX, aimY, WIDTH / 2, HEIGHT / 2 + 44, 150, 30)
+        titleBtn.setColor(if hover then '#0284c7' else '#1e293b')
+        titleBtn.setLineColor(if hover then '#fde047' else '#38bdf8')
+        if (hover and px.mousePressed('left')) or px.keyPressed('space') or px.pressed('start') then
+            startGame()
+        end
+        return
+    end
+
+    if state == 'over' then
+        let nextBlasts = {}
+        for b in blasts do
+            if b.step(dt) then nextBlasts:push(b) end
+        end
+        blasts = nextBlasts
+
+        let hover = inRect(aimX, aimY, WIDTH / 2, HEIGHT / 2 + 34, 150, 30)
+        overBtn.setColor(if hover then '#b91c1c' else '#1e293b')
+        overBtn.setLineColor(if hover then '#fde047' else '#ef4444')
+        if (hover and px.mousePressed('left')) or px.keyPressed('space') or px.pressed('start') then
+            startGame()
+        end
+        return
+    end
+
+    -- 4. 플레이 중 마우스 발사 입력
+    if reloadTimer > 0 then reloadTimer -= dt end
+    if empCharge < EMP_COOLDOWN then
+        empCharge = math.min(EMP_COOLDOWN, empCharge + dt)
+    end
+    let empW = math.floor(66 * (empCharge / EMP_COOLDOWN))
+    empFill.setWidth(empW).setX(WIDTH - 72 + empW / 2)
+    empFill.setColor(if empCharge >= EMP_COOLDOWN then '#22d3ee' else '#475569')
+
+    -- 좌클릭(또는 누른 채 연사): 요격 미사일
+    if (px.mousePressed('left') or px.mouseDown('left')) and reloadTimer <= 0 and aimY < GROUND_Y - 12 then
+        fireInterceptor(aimX, aimY)
+    end
+    -- 우클릭: EMP 충격파
+    if px.mousePressed('right') and empCharge >= EMP_COOLDOWN then
+        fireEmp(aimX, aimY)
+    end
+
+    -- 5. 적 미사일 스폰
+    if waveSpawned < waveTotal then
+        spawnTimer -= dt
+        if spawnTimer <= 0 then
+            let sx = math.random(20, WIDTH - 20)
+            let tx = pickTargetX()
+            let spd = 44 + wave * 6 + math.random(0, 16)
+            let splitter = wave >= 2 and math.random(1, 100) <= 22
+            enemies:push(EnemyMissile(sx, 22, tx, GROUND_Y, spd, splitter))
+            waveSpawned += 1
+            spawnTimer = math.max(0.28, 1.05 - wave * 0.08) + math.random(0, 4) * 0.07
+        end
+    end
+
+    -- 6. 폭발 업데이트 & 아군 폭발에 의한 적 요격 판정 (연쇄 폭발이 새 blasts에 안전하게 추가됨)
+    let curBlasts = blasts
+    blasts = {}
+    for b in curBlasts do
+        if b.step(dt) then
+            blasts:push(b)
+            if b.friendly then
+                let rr = (b.curR + 5) * (b.curR + 5)
+                for e in enemies do
+                    if e.alive and dist2(b.x, b.y, e.x, e.y) <= rr then
+                        e.intercept()
+                    end
+                end
+            end
+        end
+    end
+
+    -- 7. 적 미사일 이동 (분열탄이 새 enemies에 안전하게 추가됨)
+    let curEnemies = enemies
+    enemies = {}
+    for e in curEnemies do
+        if e.alive and e.step(dt) then
+            enemies:push(e)
+        end
+    end
+
+    -- 8. 패배 또는 웨이브 클리어 판정
+    if countAliveCities() == 0 then
+        state = 'over'
+        overGroup.show()
+        return
+    end
+
+    if waveSpawned >= waveTotal and len(enemies) == 0 then
+        if waveClearTimer <= 0 then
+            let bonus = countAliveCities() * 200
+            addScore(bonus)
+            sfxClear.play()
+            bannerText.setText('WAVE {wave} CLEAR!  BONUS +{bonus}')
+            bannerText.setAlpha(1)
+            waveClearTimer = 1.8
+        else
+            waveClearTimer -= dt
+            if waveClearTimer <= 0 then
+                startWave(wave + 1)
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 초기화
+
+func main()
+    bgLayer     = px.Group().setX(0).setY(0)
+    cityLayer   = px.Group().setX(0).setY(0)
+    enemyLayer  = px.Group().setX(0).setY(0)
+    blastLayer  = px.Group().setX(0).setY(0)
+    uiLayer     = px.Group().setX(0).setY(0)
+    cursorLayer = px.Group().setX(0).setY(0)
+
+    -- 밤하늘 별 배경
+    for _ = 0, 35 do
+        let st = px.Rect(2, 2, '#334155')
+        bgLayer.add(st)
+        st.setX(math.random(4, WIDTH - 4)).setY(math.random(24, GROUND_Y - 30))
+            .setAlpha(0.4 + math.random(0, 5) * 0.1)
+    end
+
+    -- 지면과 언덕
+    let ground = px.Rect(WIDTH, 24, '#1e293b')
+    bgLayer.add(ground)
+    ground.setX(WIDTH / 2).setY(GROUND_Y + 11)
+    let groundTop = px.Rect(WIDTH, 2, '#475569')
+    bgLayer.add(groundTop)
+    groundTop.setX(WIDTH / 2).setY(GROUND_Y)
+
+    -- 6개 도시 배치 (중앙 포탑 좌우 3개씩)
+    let cityXs = {50, 114, 178, 302, 366, 430}
+    for cx in cityXs do
+        cities:push(City(cx))
+    end
+
+    -- 중앙 방어 포탑
+    turretBarrel = px.Rect(4, 18, '#e2e8f0')
+    cityLayer.add(turretBarrel)
+    turretBarrel.setX(TURRET_X).setY(TURRET_Y - 4)
+    let turretDome = px.Circle(10, '#64748b')
+    cityLayer.add(turretDome)
+    turretDome.setLineColor('#cbd5e1').setLineWidth(1).setX(TURRET_X).setY(TURRET_Y + 2)
+
+    -- 상단 HUD
+    let hudBg = px.Rect(WIDTH, 20, '#0f172a')
+    uiLayer.add(hudBg)
+    hudBg.setX(WIDTH / 2).setY(10).setAlpha(0.85)
+
+    scoreText = px.Text('SCORE 0', '#ffffff')
+    uiLayer.add(scoreText)
+    scoreText.setX(54).setY(10).setScaleX(1.5).setScaleY(1.5)
+
+    waveText = px.Text('WAVE 1', '#fde047')
+    uiLayer.add(waveText)
+    waveText.setX(162).setY(10).setScaleX(1.5).setScaleY(1.5)
+
+    modeText = px.Text('MODE:STANDARD (WHEEL)', '#fde047')
+    uiLayer.add(modeText)
+    modeText.setX(292).setY(10).setScaleX(1.25).setScaleY(1.25)
+
+    let empLbl = px.Text('EMP', '#22d3ee')
+    uiLayer.add(empLbl)
+    empLbl.setX(WIDTH - 86).setY(10).setScaleX(1.25).setScaleY(1.25)
+    let empBg = px.Rect(68, 8, '#1e293b')
+    uiLayer.add(empBg)
+    empBg.setLineColor('#475569').setLineWidth(1).setX(WIDTH - 39).setY(10)
+    empFill = px.Rect(66, 6, '#22d3ee')
+    uiLayer.add(empFill)
+    empFill.setX(WIDTH - 39).setY(10)
+
+    bannerText = px.Text('', '#fef08a')
+    uiLayer.add(bannerText)
+    bannerText.setX(WIDTH / 2).setY(64).setScaleX(1.8).setScaleY(1.8).setAlpha(0)
+
+    -- 마우스 조준경 (십자선 + 탄두 반경 미리보기 링)
+    crosshair = px.Group()
+    cursorLayer.add(crosshair)
+    crosshair.setX(aimX).setY(aimY)
+
+    sightRing = px.Circle(20, nil)
+    crosshair.add(sightRing)
+    sightRing.setLineColor('#fde047').setLineWidth(1).setAlpha(0.45)
+
+    let chH = px.Rect(14, 1, '#ffffff')
+    crosshair.add(chH)
+    let chV = px.Rect(1, 14, '#ffffff')
+    crosshair.add(chV)
+    let chC = px.Circle(1, '#ef4444')
+    crosshair.add(chC)
+
+    updateModeUI()
+
+    -- 타이틀 오버레이 (마우스 클릭 가능한 START 버튼)
+    titleGroup = px.Group()
+    uiLayer.add(titleGroup)
+    titleGroup.setX(WIDTH / 2).setY(HEIGHT / 2 - 6)
+
+    let tPanel = px.Rect(340, 176, '#0f172a')
+    titleGroup.add(tPanel)
+    tPanel.setLineColor('#38bdf8').setLineWidth(2).setAlpha(0.92)
+
+    let tTitle = px.Text('MISSILE DEFENSE', '#fde047')
+    titleGroup.add(tTitle)
+    tTitle.setScaleX(3).setScaleY(3).setX(0).setY(-54)
+
+    let tHelp1 = px.Text('L-CLICK: FIRE MISSILE   R-CLICK: EMP', '#cbd5e1')
+    titleGroup.add(tHelp1)
+    tHelp1.setScaleX(1.5).setScaleY(1.5).setX(0).setY(-16)
+
+    let tHelp2 = px.Text('WHEEL: SWITCH MODE (RAPID / STD / HEAVY)', '#7dd3fc')
+    titleGroup.add(tHelp2)
+    tHelp2.setScaleX(1.4).setScaleY(1.4).setX(0).setY(6)
+
+    titleBtn = px.Rect(150, 30, '#1e293b')
+    titleGroup.add(titleBtn)
+    titleBtn.setLineColor('#38bdf8').setLineWidth(2).setX(0).setY(50)
+
+    let tBtnLbl = px.Text('CLICK TO START', '#ffffff')
+    titleGroup.add(tBtnLbl)
+    tBtnLbl.setScaleX(1.6).setScaleY(1.6).setX(0).setY(50)
+
+    -- 게임 오버 오버레이 (마우스 클릭 가능한 RETRY 버튼)
+    overGroup = px.Group()
+    uiLayer.add(overGroup)
+    overGroup.setX(WIDTH / 2).setY(HEIGHT / 2 - 6).hide()
+
+    let oPanel = px.Rect(280, 126, '#0f172a')
+    overGroup.add(oPanel)
+    oPanel.setLineColor('#ef4444').setLineWidth(2).setAlpha(0.92)
+
+    let oTitle = px.Text('GAME OVER', '#ef4444')
+    overGroup.add(oTitle)
+    oTitle.setScaleX(3).setScaleY(3).setX(0).setY(-24)
+
+    overBtn = px.Rect(150, 30, '#1e293b')
+    overGroup.add(overBtn)
+    overBtn.setLineColor('#ef4444').setLineWidth(2).setX(0).setY(40)
+
+    let oBtnLbl = px.Text('CLICK TO RETRY', '#fde047')
+    overGroup.add(oBtnLbl)
+    oBtnLbl.setScaleX(1.6).setScaleY(1.6).setX(0).setY(40)
+
+    px.run(update)
+end

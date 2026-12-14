@@ -1,0 +1,7 @@
+-- 48-crystal-foundry: 노멀맵 × Box2D 물리 수정 제련기 (640x480)
+const HOST = 'pixel'
+const WIDTH = 640
+const HEIGHT = 480
+const FPS = 60
+const TITLE = '48 CRYSTAL FOUNDRY'
+const BACKGROUND = '#0a0e18'

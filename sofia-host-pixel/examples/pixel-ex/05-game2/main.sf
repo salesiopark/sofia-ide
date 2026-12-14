@@ -1,0 +1,823 @@
+-- 05-game2: 1스테이지 마리오 게임 (WORLD 1-1, pixel 디스플레이 객체)
+-- 조작: 왼쪽·오른쪽(화살표/A·D) 이동, X 달리기, Z 또는 위(W) 점프, Esc 끝내기
+import pixel as px
+import config (WIDTH, HEIGHT)
+import sprites
+import level
+
+const TILE = level.TILE
+const MAP_W = level.MAP_W
+const MAP_H = level.MAP_H
+const WORLD_W = MAP_W * TILE
+
+const GRAVITY = 0.28
+const MAX_FALL = 5.5
+const WALK_MAX = 2.0
+const RUN_MAX = 3.1
+const ACCEL = 0.22
+const FRICTION = 0.80
+const JUMP_VEL = -5.6
+
+-- 레이어: worldLayer는 setX(-camX)로 통째로 스크롤한다
+let worldLayer = px.Group().setX(0).setY(0)
+let hudLayer = px.Group().setX(0).setY(0)
+let uiLayer = px.Group().setX(0).setY(0)
+
+-- HUD 텍스트
+let hudScore = px.Text('', '#ffffff')
+let hudCoins = px.Text('', '#f7d84a')
+let hudWorld = px.Text('WORLD 1-1', '#ffffff')
+let hudTime = px.Text('', '#ffffff')
+let hudLives = px.Text('', '#e53b3b')
+hudLayer.add(hudScore, hudCoins, hudWorld, hudTime, hudLives)
+hudScore.setY(6)
+hudCoins.setX(110).setY(6)
+hudWorld.setX(174).setY(6)
+hudTime.setX(236).setY(6)
+hudLives.setX(276).setY(6)
+hudLayer.setAlpha(0)
+
+-- 게임 상태
+let state = 'title'             -- title, play, dead, flagpole, walkCastle, clear, over
+let score = 0
+let coins = 0
+let lives = 3
+let timeLeft = 300
+let timeTick = 0
+let checkpoint = false
+
+let grid = {}
+let tileObjs = {}
+let goombas = {}
+let mapCoins = {}
+let mushrooms = {}
+let bumps = {}
+let particles = {}
+let popups = {}
+
+let marioSp = nil
+let flagObj = nil
+let blinkText = nil
+
+let camX = 0
+let stateTimer = 0
+let flagY = 2 * TILE + 12
+
+-- 플레이어 상태 (x, y는 왼쪽 위)
+let p = {
+    x = 32, y = 100, vx = 0, vy = 0,
+    w = 10, h = 14,
+    big = false,
+    facingLeft = false,
+    onGround = false,
+    coyote = 0,
+    jumpBuf = 0,
+    invuln = 0,
+    walkAnim = 0,
+    stompCombo = 0,
+}
+
+func isSolid(t)
+    return t >= 0
+end
+
+func tileAt(col, row)
+    if col < 0 or col >= MAP_W then return 0 end
+    if row < 0 or row >= MAP_H then return -1 end
+    return grid[row][col]
+end
+
+func overlap(ax, ay, aw, ah, bx, by, bw, bh)
+    return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+end
+
+func refreshHud()
+    hudScore.setText('MARIO %06d':format(score))
+    hudScore.setX(6 + hudScore.getWidth() / 2)
+    hudCoins.setText('COIN %02d':format(coins))
+    hudTime.setText('TIME %03d':format(timeLeft))
+    hudLives.setText('x{lives}')
+end
+
+func addCenterUi(s, y, color)
+    let t = px.Text(s, color)
+    uiLayer.add(t)
+    t.setX(WIDTH / 2).setY(y)
+    return t
+end
+
+func addPopup(wx, wy, txt)
+    let t = px.Text(txt, '#ffffff')
+    worldLayer.add(t)
+    t.setX(wx + 6).setY(wy)
+    popups:push({obj = t, timer = 36})
+end
+
+func spawnCoinPopup(col, row)
+    coins += 1
+    score += 200
+    refreshHud()
+    let sp = sprites.makeCoinSprite()
+    worldLayer.add(sp.g)
+    let cx = col * TILE + TILE / 2
+    let cy = row * TILE - 4
+    sp.g.setX(cx).setY(cy)
+    particles:push({kind = 'coin', sp = sp, obj = sp.g, x = cx, y = cy, vx = 0, vy = -3.4, timer = 22})
+    addPopup(col * TILE, row * TILE - 14, '200')
+end
+
+func spawnBrickDebris(col, row)
+    let cx = col * TILE + 8
+    let cy = row * TILE + 8
+    let dirs = {{-1.6, -4.2}, {1.6, -4.2}, {-1.1, -2.8}, {1.1, -2.8}}
+    for d in dirs do
+        let r = px.Rect(4, 4, '#8a5530')
+        worldLayer.add(r)
+        r.setX(cx).setY(cy)
+        particles:push({kind = 'brick', obj = r, x = cx, y = cy, vx = d[0], vy = d[1], timer = 40})
+    end
+end
+
+func setTileVisual(col, row, idx)
+    if tileObjs[row][col] ~= nil then
+        tileObjs[row][col].remove()
+        tileObjs[row][col] = nil
+    end
+    if idx >= 0 then
+        let obj = sprites.makeTile(idx)
+        worldLayer.add(obj)
+        obj.setX(col * TILE + TILE / 2).setY(row * TILE + TILE / 2)
+        tileObjs[row][col] = obj
+    end
+end
+
+func showTitle()
+    worldLayer.clear()
+    uiLayer.clear()
+    hudLayer.setAlpha(0)
+    worldLayer.setX(0)
+
+    -- 타이틀 배경
+    let hill1 = px.Circle(26, '#1e6b3a')
+    let hill2 = px.Circle(26, '#1e6b3a')
+    let bush = px.Circle(12, '#7fd650')
+    let cl = sprites.makeCloud()
+    worldLayer.add(hill1, hill2, bush, cl)
+    hill1.setX(28).setY(9 * TILE + 10)
+    hill2.setX(230).setY(9 * TILE + 10)
+    bush.setX(116).setY(9 * TILE + 6)
+    cl.setX(40).setY(22)
+
+    for c = 0, 17 do
+        let g0 = sprites.makeTile(0)
+        let g1 = sprites.makeTile(0)
+        worldLayer.add(g0, g1)
+        g0.setX(c * TILE + 8).setY(9 * TILE + 8)
+        g1.setX(c * TILE + 8).setY(10 * TILE + 8)
+    end
+
+    let q1 = sprites.makeTile(2)
+    let br = sprites.makeTile(1)
+    let q2 = sprites.makeTile(2)
+    worldLayer.add(q1, br, q2)
+    q1.setX(120).setY(100)
+    br.setX(136).setY(100)
+    q2.setX(152).setY(100)
+
+    let m = sprites.makeMarioSprite()
+    worldLayer.add(m.g)
+    m.small[0].setAlpha(0)
+    m.small[2].setAlpha(1)
+    m.g.setX(130).setY(128)
+
+    let gb = sprites.makeGoombaSprite()
+    worldLayer.add(gb.g)
+    gb.g.setX(182).setY(9 * TILE - 7)
+
+    let box = px.Rect(180, 44, '#e53b3b').setLineColor('#ffffff')
+    uiLayer.add(box)
+    box.setX(WIDTH / 2).setY(46)
+    addCenterUi('SUPER SOFIA BROS.', 36, '#ffffff')
+    addCenterUi('WORLD 1-1 (1 STAGE)', 50, '#f7d84a')
+    blinkText = addCenterUi('PRESS Z TO START', 80, '#ffffff')
+
+    let bar = px.Rect(164, 12, '#1b2340')
+    uiLayer.add(bar)
+    bar.setX(WIDTH / 2).setY(164)
+    addCenterUi('ARROWS: MOVE  X: RUN  Z: JUMP', 164, '#ffffff')
+    state = 'title'
+end
+
+func resetStage(keepCheckpoint)
+    worldLayer.clear()
+    uiLayer.clear()
+    blinkText = nil
+    grid = level.buildMap()
+    mushrooms = {}
+    bumps = {}
+    particles = {}
+    popups = {}
+    timeLeft = 300
+    timeTick = 0
+    flagY = 2 * TILE + 12
+
+    -- 1) 배경 언덕·수풀·구름
+    for i = 0, 8 do
+        let hx = i * 210 + 20
+        let h = px.Circle(26, '#1e6b3a')
+        let b1 = px.Circle(12, '#7fd650')
+        let b2 = px.Circle(10, '#7fd650')
+        worldLayer.add(h, b1, b2)
+        h.setX(hx).setY(9 * TILE + 10)
+        b1.setX(hx + 95).setY(9 * TILE + 6)
+        b2.setX(hx + 109).setY(9 * TILE + 8)
+    end
+    for cl in level.makeClouds() do
+        let obj = sprites.makeCloud()
+        worldLayer.add(obj)
+        obj.setX(cl.x + 16).setY(cl.y + 7)
+    end
+
+    -- 2) 깃대 & 성
+    let fx = level.FLAG_COL * TILE + 8
+    let pole = px.Rect(2, 6 * TILE, '#a8adb6')
+    let finial = px.Circle(3, '#f7d84a')
+    flagObj = sprites.makeFlag()
+    let castle = sprites.makeCastle()
+    worldLayer.add(pole, finial, flagObj, castle)
+    pole.setX(fx).setY(5 * TILE)
+    finial.setX(fx).setY(2 * TILE - 1)
+    flagObj.setX(fx - 7).setY(flagY)
+    castle.setX(level.CASTLE_COL * TILE + 24).setY(9 * TILE - 24)
+
+    -- 3) 타일 객체
+    tileObjs = {}
+    for _ = 0, MAP_H - 1 do
+        let rowObjs = {}
+        for _ = 0, MAP_W - 1 do
+            rowObjs:push(nil)
+        end
+        tileObjs:push(rowObjs)
+    end
+    for r = 0, MAP_H - 1 do
+        for c = 0, MAP_W - 1 do
+            let t = grid[r][c]
+            if t >= 0 then
+                setTileVisual(c, r, if t == 9 then 2 else t)
+            end
+        end
+    end
+
+    -- 4) 공중 동전
+    mapCoins = {}
+    for cn in level.makeCoins() do
+        let sp = sprites.makeCoinSprite()
+        worldLayer.add(sp.g)
+        sp.g.setX(cn.x + 5).setY(cn.y + 6)
+        cn.sp = sp
+        mapCoins:push(cn)
+    end
+
+    -- 5) 굼바
+    goombas = {}
+    for g in level.makeGoombas() do
+        let sp = sprites.makeGoombaSprite()
+        worldLayer.add(sp.g)
+        sp.g.setX(g.x + 7).setY(g.y + 7)
+        g.sp = sp
+        goombas:push(g)
+    end
+
+    -- 6) 마리오
+    marioSp = sprites.makeMarioSprite()
+    worldLayer.add(marioSp.g)
+
+    let startX = if keepCheckpoint and checkpoint then level.CHECKPOINT_X else 32
+    p.x = startX
+    p.y = 9 * TILE - 14
+    p.vx = 0
+    p.vy = 0
+    p.big = false
+    p.h = 14
+    p.facingLeft = false
+    p.onGround = false
+    p.coyote = 0
+    p.jumpBuf = 0
+    p.invuln = 0
+    p.walkAnim = 0
+    p.stompCombo = 0
+    camX = math.clamp(p.x - WIDTH * 0.35, 0, WORLD_W - WIDTH)
+    worldLayer.setX(-camX)
+    refreshHud()
+end
+
+func startGame()
+    score = 0
+    coins = 0
+    lives = 3
+    checkpoint = false
+    hudLayer.setAlpha(1)
+    resetStage(false)
+    state = 'play'
+end
+
+func showEndBanner(cleared)
+    uiLayer.clear()
+    let box = px.Rect(160, 50, '#1b2340').setLineColor(if cleared then '#f7d84a' else '#e53b3b')
+    uiLayer.add(box)
+    box.setX(WIDTH / 2).setY(84)
+    if cleared then
+        addCenterUi('STAGE 1-1 CLEAR!', 70, '#f7d84a')
+        addCenterUi('SCORE %06d':format(score), 84, '#ffffff')
+        blinkText = addCenterUi('PRESS Z TO PLAY AGAIN', 98, '#7fd650')
+    else
+        addCenterUi('GAME OVER', 76, '#e53b3b')
+        blinkText = addCenterUi('PRESS Z TO RETRY', 94, '#ffffff')
+    end
+end
+
+func killPlayer()
+    if state ~= 'play' then return end
+    lives -= 1
+    refreshHud()
+    p.vx = 0
+    p.vy = -5.2
+    state = 'dead'
+    stateTimer = 75
+end
+
+func hurtPlayer()
+    if p.invuln > 0 then return end
+    if p.big then
+        p.big = false
+        p.y += 6
+        p.h = 14
+        p.invuln = 90
+    else
+        killPlayer()
+    end
+end
+
+func knockEnemiesAbove(col, row)
+    let bx = col * TILE
+    let by = row * TILE - 8
+    for g in goombas do
+        if g.alive and g.squish == 0 then
+            if g.x + 14 > bx and g.x < bx + TILE and g.y + 14 >= by and g.y <= row * TILE then
+                g.alive = false
+                g.sp.g.remove()
+                score += 100
+                refreshHud()
+                addPopup(g.x, g.y - 6, '100')
+            end
+        end
+    end
+end
+
+func hitBlockFromBelow(col, row)
+    let t = tileAt(col, row)
+    if t == 2 then
+        grid[row][col] = 3
+        setTileVisual(col, row, 3)
+        bumps:push({col = col, row = row, timer = 8})
+        spawnCoinPopup(col, row)
+        knockEnemiesAbove(col, row)
+    elseif t == 9 then
+        grid[row][col] = 3
+        setTileVisual(col, row, 3)
+        bumps:push({col = col, row = row, timer = 8})
+        let mObj = sprites.makeMushroom()
+        worldLayer.add(mObj)
+        let mx = col * TILE + 1
+        let my = row * TILE - 14
+        mObj.setX(mx + 7).setY(my + 7)
+        mushrooms:push({x = mx, y = my, vx = 1.1, vy = -1.2, alive = true, obj = mObj})
+        knockEnemiesAbove(col, row)
+    elseif t == 1 then
+        knockEnemiesAbove(col, row)
+        if p.big then
+            grid[row][col] = -1
+            setTileVisual(col, row, -1)
+            score += 50
+            refreshHud()
+            spawnBrickDebris(col, row)
+        else
+            bumps:push({col = col, row = row, timer = 8})
+        end
+    end
+end
+
+func movePlayer()
+    let maxSpd = if px.down('b') then RUN_MAX else WALK_MAX
+    if px.down('left') then
+        p.vx = math.max(p.vx - ACCEL, -maxSpd)
+        p.facingLeft = true
+    elseif px.down('right') then
+        p.vx = math.min(p.vx + ACCEL, maxSpd)
+        p.facingLeft = false
+    else
+        p.vx *= FRICTION
+        if math.abs(p.vx) < 0.08 then p.vx = 0 end
+    end
+
+    if px.pressed('a') or px.pressed('up') then
+        p.jumpBuf = 6
+    elseif p.jumpBuf > 0 then
+        p.jumpBuf -= 1
+    end
+
+    if p.onGround then
+        p.coyote = 5
+        p.stompCombo = 0
+    elseif p.coyote > 0 then
+        p.coyote -= 1
+    end
+
+    if p.jumpBuf > 0 and p.coyote > 0 then
+        p.vy = JUMP_VEL - math.abs(p.vx) * 0.14
+        p.onGround = false
+        p.coyote = 0
+        p.jumpBuf = 0
+    end
+
+    if p.vy < -2.2 and not (px.down('a') or px.down('up')) then
+        p.vy *= 0.82
+    end
+
+    p.vy = math.min(p.vy + GRAVITY, MAX_FALL)
+
+    -- X 이동 및 충돌
+    p.x += p.vx
+    if p.x < camX then
+        p.x = camX
+        p.vx = 0
+    end
+    let topR = math.floor((p.y + 1) / TILE)
+    let botR = math.floor((p.y + p.h - 1) / TILE)
+    if p.vx > 0 then
+        let rightC = math.floor((p.x + p.w) / TILE)
+        for r = topR, botR do
+            if isSolid(tileAt(rightC, r)) then
+                p.x = rightC * TILE - p.w - 0.01
+                p.vx = 0
+                break
+            end
+        end
+    elseif p.vx < 0 then
+        let leftC = math.floor(p.x / TILE)
+        for r = topR, botR do
+            if isSolid(tileAt(leftC, r)) then
+                p.x = (leftC + 1) * TILE + 0.01
+                p.vx = 0
+                break
+            end
+        end
+    end
+
+    -- Y 이동 및 충돌
+    p.y += p.vy
+    p.onGround = false
+    let leftC = math.floor((p.x + 1) / TILE)
+    let rightC = math.floor((p.x + p.w - 1) / TILE)
+    if p.vy > 0 then
+        let footR = math.floor((p.y + p.h) / TILE)
+        for c = leftC, rightC do
+            if isSolid(tileAt(c, footR)) then
+                p.y = footR * TILE - p.h
+                p.vy = 0
+                p.onGround = true
+                break
+            end
+        end
+    elseif p.vy < 0 then
+        let headR = math.floor(p.y / TILE)
+        let hitCol = -1
+        let centerC = math.floor((p.x + p.w / 2) / TILE)
+        if isSolid(tileAt(centerC, headR)) then
+            hitCol = centerC
+        else
+            for c = leftC, rightC do
+                if isSolid(tileAt(c, headR)) then
+                    hitCol = c
+                    break
+                end
+            end
+        end
+        if hitCol >= 0 then
+            p.y = (headR + 1) * TILE + 0.01
+            p.vy = 0.4
+            hitBlockFromBelow(hitCol, headR)
+        end
+    end
+
+    if p.onGround and math.abs(p.vx) > 0.2 then
+        p.walkAnim += math.abs(p.vx) * 0.25
+    else
+        p.walkAnim = 0
+    end
+    if p.invuln > 0 then p.invuln -= 1 end
+
+    if not checkpoint and p.x >= level.CHECKPOINT_X then
+        checkpoint = true
+        addPopup(p.x, p.y - 10, 'CHECK!')
+    end
+
+    if p.y > HEIGHT + 16 then
+        killPlayer()
+        return
+    end
+
+    let flagX = level.FLAG_COL * TILE + 6
+    if p.x + p.w >= flagX then
+        p.x = flagX - p.w + 2
+        p.vx = 0
+        p.vy = 0
+        let bonus = math.max(100, math.floor((8 * TILE - p.y) / TILE) * 200)
+        score += bonus
+        refreshHud()
+        addPopup(flagX - 6, p.y, '+{bonus}')
+        state = 'flagpole'
+        stateTimer = 0
+    end
+end
+
+func moveEntity(e, ew, eh)
+    e.vy = math.min(e.vy + GRAVITY, MAX_FALL)
+    e.x += e.vx
+    let topR = math.floor((e.y + 1) / TILE)
+    let botR = math.floor((e.y + eh - 1) / TILE)
+    if e.vx > 0 then
+        let rc = math.floor((e.x + ew) / TILE)
+        for r = topR, botR do
+            if isSolid(tileAt(rc, r)) then
+                e.x = rc * TILE - ew - 0.01
+                e.vx = -e.vx
+                break
+            end
+        end
+    elseif e.vx < 0 then
+        let lc = math.floor(e.x / TILE)
+        for r = topR, botR do
+            if isSolid(tileAt(lc, r)) then
+                e.x = (lc + 1) * TILE + 0.01
+                e.vx = -e.vx
+                break
+            end
+        end
+    end
+
+    e.y += e.vy
+    let lc = math.floor((e.x + 1) / TILE)
+    let rc = math.floor((e.x + ew - 1) / TILE)
+    if e.vy > 0 then
+        let fr = math.floor((e.y + eh) / TILE)
+        for c = lc, rc do
+            if isSolid(tileAt(c, fr)) then
+                e.y = fr * TILE - eh
+                e.vy = 0
+                break
+            end
+        end
+    end
+end
+
+func updateWorldObjects()
+    let coinF = (px.frame() // 10) % 2
+    for cn in mapCoins do
+        if not cn.taken then
+            cn.sp.f0.setAlpha(if coinF == 0 then 1 else 0)
+            cn.sp.f1.setAlpha(if coinF == 1 then 1 else 0)
+            if overlap(p.x, p.y, p.w, p.h, cn.x, cn.y, 10, 12) then
+                cn.taken = true
+                cn.sp.g.remove()
+                coins += 1
+                score += 100
+                refreshHud()
+            end
+        end
+    end
+
+    for m in mushrooms do
+        if m.alive then
+            moveEntity(m, 14, 14)
+            m.obj.setX(m.x + 7).setY(m.y + 7)
+            if m.y > HEIGHT + 20 then
+                m.alive = false
+                m.obj.remove()
+            elseif overlap(p.x, p.y, p.w, p.h, m.x, m.y, 14, 14) then
+                m.alive = false
+                m.obj.remove()
+                score += 1000
+                refreshHud()
+                addPopup(m.x, m.y - 8, '1000')
+                if not p.big then
+                    p.big = true
+                    p.y -= 6
+                    p.h = 20
+                end
+            end
+        end
+    end
+
+    let gFrame = (px.frame() // 12) % 2
+    for g in goombas do
+        if g.alive then
+            if g.squish > 0 then
+                g.squish -= 1
+                g.sp.frames[0].setAlpha(0)
+                g.sp.frames[1].setAlpha(0)
+                g.sp.frames[2].setAlpha(1)
+                if g.squish == 0 then
+                    g.alive = false
+                    g.sp.g.remove()
+                end
+            elseif g.x < camX + WIDTH + 32 then
+                moveEntity(g, 14, 14)
+                g.sp.g.setX(g.x + 7).setY(g.y + 7)
+                g.sp.frames[0].setAlpha(if gFrame == 0 then 1 else 0)
+                g.sp.frames[1].setAlpha(if gFrame == 1 then 1 else 0)
+                g.sp.frames[2].setAlpha(0)
+                if g.y > HEIGHT + 20 or g.x < camX - 48 then
+                    g.alive = false
+                    g.sp.g.remove()
+                elseif overlap(p.x, p.y, p.w, p.h, g.x + 1, g.y + 2, 12, 12) then
+                    if p.vy > 0 and p.y + p.h - p.vy <= g.y + 7 then
+                        g.squish = 22
+                        p.vy = -3.8
+                        p.stompCombo += 1
+                        let pts = math.min(800, 100 * p.stompCombo)
+                        score += pts
+                        refreshHud()
+                        addPopup(g.x, g.y - 6, '{pts}')
+                    else
+                        hurtPlayer()
+                    end
+                end
+            end
+        end
+    end
+end
+
+func syncPlayerVisual()
+    if marioSp == nil then return end
+    if state == 'clear' then
+        marioSp.g.setAlpha(0)
+        return
+    end
+    let vis = if p.invuln > 0 and (p.invuln // 3) % 2 == 0 then 0 else 1
+    marioSp.g.setAlpha(vis)
+    marioSp.g.setX(p.x + p.w / 2).setY(p.y + p.h / 2)
+    marioSp.g.setScaleX(if p.facingLeft then -1 else 1)
+
+    let frame = 0
+    if not p.onGround or state == 'dead' then
+        frame = 2
+    elseif math.abs(p.vx) > 0.2 then
+        frame = math.floor(p.walkAnim) % 2
+    end
+    for i = 0, 2 do
+        marioSp.small[i].setAlpha(if not p.big and i == frame then 1 else 0)
+        marioSp.big[i].setAlpha(if p.big and i == frame then 1 else 0)
+    end
+end
+
+func updateEffects()
+    let nextBumps = {}
+    for b in bumps do
+        b.timer -= 1
+        let obj = tileObjs[b.row][b.col]
+        if obj ~= nil then
+            let dy = if b.timer <= 0 then 0 elseif b.timer > 4 then -(8 - b.timer) else -b.timer
+            obj.setY(b.row * TILE + TILE / 2 + dy)
+        end
+        if b.timer > 0 then nextBumps:push(b) end
+    end
+    bumps = nextBumps
+
+    let coinF = (px.frame() // 6) % 2
+    let nextParts = {}
+    for pt in particles do
+        pt.x += pt.vx
+        pt.y += pt.vy
+        pt.vy += 0.25
+        pt.timer -= 1
+        pt.obj.setX(pt.x).setY(pt.y)
+        if pt.kind == 'coin' and pt:has('sp') then
+            pt.sp.f0.setAlpha(if coinF == 0 then 1 else 0)
+            pt.sp.f1.setAlpha(if coinF == 1 then 1 else 0)
+        end
+        if pt.timer > 0 then
+            nextParts:push(pt)
+        else
+            pt.obj.remove()
+        end
+    end
+    particles = nextParts
+
+    let nextPops = {}
+    for pop in popups do
+        pop.timer -= 1
+        pop.obj.setY(pop.obj.getY() - 0.4)
+        if pop.timer > 0 then
+            nextPops:push(pop)
+        else
+            pop.obj.remove()
+        end
+    end
+    popups = nextPops
+end
+
+func update(dt)
+    updateEffects()
+    if blinkText ~= nil then
+        blinkText.setAlpha(if (px.frame() // 25) % 2 == 0 then 1 else 0)
+    end
+
+    if state == 'title' then
+        if px.pressed('a') or px.pressed('start') then startGame() end
+        return
+    end
+
+    if state == 'play' then
+        timeTick += 1
+        if timeTick >= 36 then
+            timeTick = 0
+            timeLeft -= 1
+            refreshHud()
+            if timeLeft <= 0 then
+                killPlayer()
+                return
+            end
+        end
+
+        movePlayer()
+        if state == 'play' then
+            updateWorldObjects()
+            let targetCam = p.x - WIDTH * 0.38
+            if targetCam > camX then
+                camX = math.clamp(targetCam, 0, WORLD_W - WIDTH)
+            end
+            worldLayer.setX(-camX)
+        end
+        syncPlayerVisual()
+        return
+    end
+
+    if state == 'dead' then
+        p.vy = math.min(p.vy + GRAVITY, MAX_FALL)
+        p.y += p.vy
+        syncPlayerVisual()
+        stateTimer -= 1
+        if stateTimer <= 0 then
+            if lives <= 0 then
+                state = 'over'
+                showEndBanner(false)
+            else
+                resetStage(true)
+                state = 'play'
+            end
+        end
+        return
+    end
+
+    if state == 'flagpole' then
+        let bottomY = 8 * TILE - p.h
+        if p.y < bottomY then p.y = math.min(bottomY, p.y + 2.0) end
+        if flagY < 7 * TILE + 8 then flagY = math.min(7 * TILE + 8, flagY + 2.0) end
+        if flagObj ~= nil then flagObj.setY(flagY) end
+        syncPlayerVisual()
+        if p.y >= bottomY and flagY >= 7 * TILE + 8 then
+            state = 'walkCastle'
+            p.facingLeft = false
+        end
+        return
+    end
+
+    if state == 'walkCastle' then
+        p.x += 1.4
+        p.y = 9 * TILE - p.h
+        p.walkAnim += 0.35
+        let targetCam = p.x - WIDTH * 0.38
+        if targetCam > camX then
+            camX = math.clamp(targetCam, 0, WORLD_W - WIDTH)
+        end
+        worldLayer.setX(-camX)
+        syncPlayerVisual()
+        if p.x >= level.CASTLE_COL * TILE + 20 then
+            score += timeLeft * 10
+            timeLeft = 0
+            refreshHud()
+            state = 'clear'
+            syncPlayerVisual()
+            showEndBanner(true)
+        end
+        return
+    end
+
+    if state == 'clear' or state == 'over' then
+        if px.pressed('a') or px.pressed('start') then startGame() end
+    end
+end
+
+showTitle()
+px.run(update)

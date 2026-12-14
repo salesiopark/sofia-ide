@@ -1,0 +1,1169 @@
+-- 25-knight-quest: 새로 추가된 px.ImageSheet, px.Sprite, px.Image(sheet, n), px.ImageRegion을 총동원한
+-- 16비트 스타일 성곽 액션 게임 (480x320)
+-- 특징:
+--   * 10종의 PNG 시트/아틀라스 + 6종의 레트로 WAV 효과음
+--   * 주인공 기사(12프레임: 대기/달리기/점프/3연속 검격/피격), 슬라임(점프 + 스플랫 사망 애니메이션),
+--     동굴 박쥐(날갯짓 + wave 유영), 해골 기사(행진 + 검 휘두르기), 최종 보스 크립트 와이번(비행 + 화염 포효)
+--   * fx_slash 검기·fx_boom 폭발·fx_fire 화염구·회전 동전 모두 px.Sprite + onEnd 자동 소멸
+--   * atlas.png에서 하트·포션·왕관 아이콘을 px.ImageRegion으로 추출, 타일맵은 px.Image(tileSheet, idx)로 구성
+--   * px.Scene (Title / Play / Pause / Result): Pause 시 모든 Sprite 애니메이션이 현재 프레임 그대로 정지 후 복귀!
+-- 조작:
+--   좌·우 / WASD     : 이동
+--   Z / 위 / Space   : 점프 (공중 2단 점프 지원!)
+--   X (b)            : 검 베기 (적 타격 + 화염구 튕겨내기!)
+--   C (x)            : 황금 검기 파동 발사 (원거리 공격)
+--   V (y)            : 크립트 와이번 보스 즉시 소환
+--   Enter (start)    : 시작 / 일시정지 / 이어하기, Esc 종료
+import pixel as px
+import config (WIDTH, HEIGHT)
+
+-- ---------------------------------------------------------------- 상수 & 플랫폼 레이아웃
+
+const GROUND_Y = 272
+const GRAVITY = 840
+const JUMP_VEL = -325
+const MOVE_SPD = 148
+
+-- 점프해서 올라갈 수 있는 3개 목재 발판 {x1, x2, y}
+let PLATFORMS = {
+    {x1 = 48, x2 = 168, y = 204},
+    {x1 = 312, x2 = 432, y = 204},
+    {x1 = 174, x2 = 306, y = 142},
+}
+
+-- ---------------------------------------------------------------- 시트 & 애니메이션 시퀀스 & 효과음
+
+let knightSheet = px.ImageSheet('knight.png', 24, 24)
+let slimeSheet = px.ImageSheet('slime.png', 20, 16)
+let batSheet = px.ImageSheet('bat.png', 22, 16)
+let skelSheet = px.ImageSheet('skeleton.png', 24, 24)
+let dragonSheet = px.ImageSheet('dragon.png', 48, 40)
+let slashSheet = px.ImageSheet('fx_slash.png', 28, 24)
+let boomSheet = px.ImageSheet('fx_boom.png', 24, 24)
+let fireSheet = px.ImageSheet('fx_fire.png', 16, 16)
+let coinSheet = px.ImageSheet('coins.png', 14, 14)
+let tileSheet = px.ImageSheet('tiles.png', 24, 24)
+
+-- 기사 시퀀스
+let KN_IDLE = {time = 0.7, frames = {0, 0, 0, 1}}
+let KN_RUN = {time = 0.36, frames = {2, 3, 4, 5}}
+let KN_JUMP = {time = 0.18, frames = {6, 7}}
+let KN_HURT = {time = 0.25, frames = {11}}
+
+-- 적/보스 시퀀스
+let SL_HOP = {time = 0.45, frames = {0, 1, 2, 3}}
+let BT_FLAP = {time = 0.32, frames = {0, 1, 2, 3}}
+let SK_WALK = {time = 0.55, frames = {0, 1, 2, 3}}
+let WY_FLY = {time = 0.48, frames = {0, 1, 2, 1}}
+
+-- 효과음 6종
+let sfxSlash = px.Sound('slash.wav').setVolume(0.45)
+let sfxJump = px.Sound('jump.wav').setVolume(0.42)
+let sfxHit = px.Sound('hit.wav').setVolume(0.48)
+let sfxCoin = px.Sound('coin.wav').setVolume(0.45)
+let sfxBoom = px.Sound('boom.wav').setVolume(0.55)
+let sfxFanfare = px.Sound('fanfare.wav').setVolume(0.55)
+
+-- ---------------------------------------------------------------- 씬 간 공유 상태
+
+let bestScore = 0
+let lastScore = 0
+let lastCoins = 0
+let lastWon = false
+let newGame = true
+let pauseInfo = {wave = 1, hp = 5, score = 0, coins = 0}
+
+-- ---------------------------------------------------------------- 공통 성곽 배경 ('bg' 층)
+
+px.Image('bg_crypt.png').setXY(WIDTH / 2, HEIGHT / 2).setLayer('bg')
+
+-- ---------------------------------------------------------------- Sprite 하위 클래스들
+
+class CoinSprite(px.Sprite)
+    let vx = 0
+    let vy = 0
+    let life = 7.5
+    let taken = false
+    func init(x, y, vx, vy, offset)
+        super.init(coinSheet)
+        let fr = {}
+        for i = 0, 5 do
+            fr:push((i + offset) % 6)
+        end
+        self.vx = vx
+        self.vy = vy
+        self.setXY(x, y).setScale(1.3).play({time = 0.52, frames = fr}, px.INF)
+    end
+    func collect()
+        self.taken = true
+        self.setFrame(0)
+        self.flash('#ffffff', 0.08, 2)
+        self.shift({time = 0.28, y = self.getY() - 26, alpha = 0, onEnd = func(o, n) o.remove() end})
+    end
+end
+
+class PotionIcon(px.ImageRegion)
+    let vy = -110
+    let life = 9.0
+    let taken = false
+    func init(x, y)
+        super.init('atlas.png', 26, 0, 11, 13)
+        self.setXY(x, y).setScale(1.6).wave({time = 0.9, y = -4}, px.INF)
+    end
+end
+
+class Fireball(px.Sprite)
+    let vx = 0
+    let vy = 0
+    let life = 3.5
+    let alive = true
+    let deflected = false
+    func init(x, y, vx, vy)
+        super.init(fireSheet)
+        self.vx = vx
+        self.vy = vy
+        self.setXY(x, y).setScale(1.5).play({time = 0.28}, px.INF)
+    end
+end
+
+class BladeWave(px.Sprite)
+    let vx = 0
+    let life = 0.95
+    let alive = true
+    func init(x, y, dir)
+        super.init(slashSheet)
+        self.vx = dir * 270
+        self.setXY(x, y).setScaleX(1.6 * dir).setScaleY(1.6)
+            .play({time = 0.24, frames = {0, 1, 2, 1}}, px.INF)
+    end
+end
+
+class EnemySprite(px.Sprite)
+    let kind = 'slime'
+    let vx = 0
+    let vy = 0
+    let hp = 2
+    let hw = 12
+    let hh = 10
+    let pts = 100
+    let baseY = 120
+    let alive = true
+    let dying = false
+    let attacking = false
+    let atkCd = 1.4
+    let hopCd = 0.9
+    let facing = -1
+
+    func init(kind, x, y)
+        self.kind = kind
+        if kind == 'slime' then
+            super.init(slimeSheet)
+            self.hp = 2
+            self.hw = 14
+            self.hh = 11
+            self.pts = 100
+            self.setXY(x, y).setScale(1.8).play(SL_HOP, px.INF)
+        elseif kind == 'bat' then
+            super.init(batSheet)
+            self.hp = 2
+            self.hw = 14
+            self.hh = 11
+            self.pts = 130
+            self.baseY = y
+            self.setXY(x, y).setScale(1.7).play(BT_FLAP, px.INF)
+                .wave({time = 1.0, y = -18}, px.INF)
+        else
+            super.init(skelSheet)
+            self.hp = 4
+            self.hw = 14
+            self.hh = 18
+            self.pts = 200
+            self.setXY(x, y).setScale(1.85).play(SK_WALK, px.INF)
+        end
+    end
+
+    func dieAnim()
+        self.alive = false
+        self.dying = true
+        self.stopWave()
+        if self.kind == 'slime' then
+            -- 슬라임 전용 스플랫 사망 애니메이션 후 자동 제거!
+            self.play({time = 0.28, frames = {4, 5}, onEnd = func(o) o.remove() end})
+        else
+            self.remove()
+        end
+    end
+end
+
+class WyrmBoss(px.Sprite)
+    let hp = 36
+    let maxHp = 36
+    let alive = true
+    let dying = false
+    let roaring = false
+    let atkT = 1.6
+    let phaseT = 0
+    let onRoarFire = nil
+
+    func init(x, y, onFire)
+        super.init(dragonSheet)
+        self.onRoarFire = onFire
+        self.setXY(x, y).setScale(2.1).play(WY_FLY, px.INF)
+            .wave({time = 2.0, y = -22}, px.INF)
+    end
+
+    func startRoar()
+        if self.roaring or not self.alive then return end
+        self.roaring = true
+        self.flash('#fde047', 0.1, 2)
+        -- 포효 애니메이션(3->4->5)이 끝나면 화염구 3연발 후 비행 루프 복귀!
+        self.play({
+            time = 0.55,
+            frames = {3, 4, 5, 5},
+            onEnd = func(o)
+                if not o.alive then return end
+                o.roaring = false
+                if o.onRoarFire ~= nil then
+                    o.onRoarFire(o)
+                end
+                o.play(WY_FLY, px.INF)
+            end,
+        })
+    end
+end
+
+-- ---------------------------------------------------------------- 타이틀 씬
+
+class Title(px.Scene)
+    let bestTxt = nil
+    func init()
+        super.init()
+
+        -- 성곽 바닥 타일 (px.Image(tileSheet, idx))
+        for c = 0, 19 do
+            let idx = if c % 3 == 0 then 1 else 0
+            px.Image(tileSheet, idx).setXY(c * 24 + 12, GROUND_Y + 12)
+            px.Image(tileSheet, 0).setXY(c * 24 + 12, GROUND_Y + 36)
+        end
+
+        -- 타이틀 카드
+        px.Rect(388, 196, '#0b0d1f').setXY(WIDTH / 2, 138)
+            .setLineColor('#facc15').setLineWidth(2).setAlpha(0.9)
+
+        -- 살아 움직이는 기사와 크립트 와이번 스프라이트!
+        px.Sprite(knightSheet).setXY(WIDTH / 2 - 140, 108).setScale(2.6).play(KN_RUN, px.INF)
+        px.Sprite(dragonSheet).setXY(WIDTH / 2 + 132, 106).setScale(1.75).play(WY_FLY, px.INF)
+            .wave({time = 1.4, y = -8}, px.INF)
+
+        px.Text('KNIGHT QUEST', '#facc15').setXY(WIDTH / 2, 82).setScale(3.0)
+        px.Text('SPRITES  +  IMAGESHEET  +  IMAGEREGION', '#7dd3fc').setXY(WIDTH / 2, 112).setScale(1.15)
+
+        px.Text('ARROWS / WASD : MOVE    Z : JUMP (DOUBLE JUMP!)', '#e2e8f0').setXY(WIDTH / 2, 146).setScale(1.1)
+        px.Text('X : SWORD SLASH    C : BLADE WAVE    V : BOSS', '#fbbf24').setXY(WIDTH / 2, 166).setScale(1.1)
+        px.Text('ENTER : PAUSE (ALL SPRITES FREEZE IN PLACE!)', '#a7f3d0').setXY(WIDTH / 2, 186).setScale(1.1)
+
+        self.bestTxt = px.Text('', '#94a3b8').setXY(WIDTH / 2, 206)
+
+        -- 하단 회전 동전 5개
+        for i = 0, 4 do
+            let fr = {}
+            for k = 0, 5 do fr:push((k + i) % 6) end
+            px.Sprite(coinSheet).setXY(156 + i * 42, 256).setScale(1.6).play({time = 0.55, frames = fr}, px.INF)
+        end
+
+        let go = px.Text('PRESS Z OR ENTER TO ENTER THE CRYPT', '#4ade80')
+            .setXY(WIDTH / 2, 294).setScale(1.35)
+        go.blink(0.55, px.INF)
+    end
+
+    func beforeShow()
+        if bestScore > 0 then
+            self.bestTxt.setText('BEST SCORE: {bestScore}').setColor('#fde047')
+        else
+            self.bestTxt.setText('SURVIVE 3 WAVES & SLAY THE CRYPT WYRM!').setColor('#94a3b8')
+        end
+    end
+
+    func update(dt)
+        if px.pressed('a') or px.pressed('start') or px.keyPressed('space') then
+            newGame = true
+            sfxFanfare.play()
+            px.goto(Play, 'fade', 0.4)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 메인 플레이 씬
+
+class Play(px.Scene)
+    let active = false
+    let worldLayer = nil
+    let fxLayer = nil
+    let hudLayer = nil
+
+    -- 플레이어 상태
+    let hero = nil
+    let hx = 100
+    let hy = GROUND_Y - 22
+    let hvx = 0
+    let hvy = 0
+    let facing = 1
+    let onGround = true
+    let jumpsLeft = 2
+    let heroState = 'idle'
+    let slashing = false
+    let slashCd = 0
+    let waveCd = 0
+    let invulnT = 0
+    let hp = 5
+    let maxHp = 5
+
+    -- 진행/웨이브
+    let score = 0
+    let coins = 0
+    let waveNum = 1
+    let waveLeft = 0
+    let spawnCd = 0.6
+    let winTimer = 0
+
+    -- 엔티티
+    let enemies = {}
+    let boss = nil
+    let fireballs = {}
+    let bladeWaves = {}
+    let drops = {}
+    let potions = {}
+
+    -- HUD
+    let heartFull = {}
+    let heartEmpty = {}
+    let scoreTxt = nil
+    let coinTxt = nil
+    let waveTxt = nil
+    let waveSkillTxt = nil
+    let bossBarGroup = nil
+    let bossBarFill = nil
+    let bannerTxt = nil
+
+    func init()
+        super.init()
+        self.worldLayer = px.Group().setXY(0, 0)
+        self.fxLayer = px.Group().setXY(0, 0)
+        self.hudLayer = px.Group().setXY(0, 0)
+
+        -- 성곽 바닥 타일 (px.Image(tileSheet, idx))
+        for c = 0, 19 do
+            let idx = if c % 3 == 0 then 1 else 0
+            let t1 = px.Image(tileSheet, idx)
+            let t2 = px.Image(tileSheet, 0)
+            self.worldLayer.add(t1, t2)
+            t1.setXY(c * 24 + 12, GROUND_Y + 12)
+            t2.setXY(c * 24 + 12, GROUND_Y + 36)
+        end
+
+        -- 3개 목재 발판 (px.Image(tileSheet, 2))
+        for p in PLATFORMS do
+            let x = p.x1 + 12
+            while x < p.x2 do
+                let pl = px.Image(tileSheet, 2)
+                self.worldLayer.add(pl)
+                pl.setXY(x, p.y + 12)
+                x += 24
+            end
+        end
+
+        -- 주인공 기사 스프라이트
+        self.hero = px.Sprite(knightSheet)
+        self.worldLayer.add(self.hero)
+        self.hero.setScale(2.0).setXY(100, GROUND_Y - 22)
+
+        -- 상단 30px HUD
+        let hBg = px.Rect(WIDTH, 30, '#090b1a')
+        let hLine = px.Rect(WIDTH, 2, '#3b2f63')
+        self.hudLayer.add(hBg, hLine)
+        hBg.setXY(WIDTH / 2, 15).setAlpha(0.92)
+        hLine.setXY(WIDTH / 2, 30)
+
+        -- 체력 하트 5개 (px.ImageRegion 아틀라스!)
+        for i = 0, self.maxHp - 1 do
+            let em = px.ImageRegion('atlas.png', 13, 0, 12, 11)
+            let fu = px.ImageRegion('atlas.png', 0, 0, 12, 11)
+            self.hudLayer.add(em, fu)
+            em.setScale(1.4).setXY(18 + i * 20, 15)
+            fu.setScale(1.4).setXY(18 + i * 20, 15)
+            self.heartEmpty:push(em)
+            self.heartFull:push(fu)
+        end
+
+        -- 코인 아이콘 (px.Image(coinSheet, 0)) + 개수
+        let cIco = px.Image(coinSheet, 0)
+        self.hudLayer.add(cIco)
+        cIco.setScale(1.3).setXY(146, 15)
+        self.coinTxt = px.Text('x0', '#fde047')
+        self.hudLayer.add(self.coinTxt)
+        self.coinTxt.setScale(1.25).setXY(174, 15)
+
+        self.scoreTxt = px.Text('SCORE 0', '#ffffff')
+        self.hudLayer.add(self.scoreTxt)
+        self.scoreTxt.setScale(1.25).setXY(258, 15)
+
+        self.waveSkillTxt = px.Text('[C] WAVE', '#38bdf8')
+        self.hudLayer.add(self.waveSkillTxt)
+        self.waveSkillTxt.setXY(350, 15)
+
+        self.waveTxt = px.Text('WAVE 1/3', '#f472b6')
+        self.hudLayer.add(self.waveTxt)
+        self.waveTxt.setScale(1.15).setXY(434, 15)
+
+        -- 보스 체력바 + 왕관 아이콘 (px.ImageRegion!)
+        self.bossBarGroup = px.Group()
+        self.hudLayer.add(self.bossBarGroup)
+        self.bossBarGroup.setXY(WIDTH / 2, 52).hide()
+        let crown = px.ImageRegion('atlas.png', 38, 0, 16, 12)
+        let bLbl = px.Text('CRYPT WYRM', '#fca5a5')
+        let bBg = px.Rect(184, 8, '#1e0b16').setLineColor('#ef4444').setLineWidth(1)
+        self.bossBarFill = px.Rect(180, 6, '#ef4444')
+        self.bossBarGroup.add(crown, bLbl, bBg, self.bossBarFill)
+        crown.setXY(-54, -11)
+        bLbl.setXY(8, -10)
+        bBg.setXY(0, 2)
+        self.bossBarFill.setXY(0, 2)
+
+        self.bannerTxt = px.Text('', '#fde047')
+        self.hudLayer.add(self.bannerTxt)
+        self.bannerTxt.setScale(1.5).setXY(WIDTH / 2, 82).setAlpha(0)
+    end
+
+    func clearEntities()
+        for e in self.enemies do e.remove() end
+        self.enemies = {}
+        if self.boss ~= nil then
+            self.boss.remove()
+            self.boss = nil
+        end
+        for f in self.fireballs do f.remove() end
+        self.fireballs = {}
+        for bw in self.bladeWaves do bw.remove() end
+        self.bladeWaves = {}
+        for c in self.drops do c.remove() end
+        self.drops = {}
+        for p in self.potions do p.remove() end
+        self.potions = {}
+        self.fxLayer.clear()
+    end
+
+    func beforeShow()
+        self.active = false
+        if not newGame then
+            -- Pause에서 복귀: 모든 스프라이트가 멈춘 프레임에서 그대로 이어짐!
+            self.updateHud()
+            return
+        end
+        newGame = false
+        self.clearEntities()
+
+        self.hx = 90
+        self.hy = GROUND_Y - 22
+        self.hvx = 0
+        self.hvy = 0
+        self.facing = 1
+        self.onGround = true
+        self.jumpsLeft = 2
+        self.slashing = false
+        self.slashCd = 0
+        self.waveCd = 0
+        self.invulnT = 0
+        self.hp = self.maxHp
+        self.score = 0
+        self.coins = 0
+        self.waveNum = 1
+        self.waveLeft = 5
+        self.spawnCd = 0.5
+        self.winTimer = 0
+        self.heroState = ''
+
+        self.hero.setXY(self.hx, self.hy).setScaleX(2.0).setScaleY(2.0)
+            .stopBlink().stopFlash().stopWave().show()
+        self.setHeroAnim('idle')
+
+        self.updateHud()
+        self.showBanner('WAVE 1 - CLEAR THE CRYPT!', '#facc15')
+    end
+
+    func afterShow()
+        self.active = true
+    end
+
+    func beforeHide()
+        self.active = false
+    end
+
+    -- -------------------------------- 연출 & 상태 헬퍼
+
+    func showBanner(msg, col)
+        self.bannerTxt.setText(msg).setColor(col).setAlpha(1)
+        self.bannerTxt.stopShift()
+        self.bannerTxt.flash('#ffffff', 0.08, 2).wave({time = 0.24, scale = 1.25}, 2)
+        self.bannerTxt.shift({{time = 1.4, alpha = 1}, {time = 0.4, alpha = 0}})
+    end
+
+    func spawnBoom(x, y, sc)
+        let b = px.Sprite(boomSheet)
+        self.fxLayer.add(b)
+        b.setXY(x, y).setScale(sc).play({time = 0.36, onEnd = func(o) o.remove() end})
+    end
+
+    func spawnCoins(x, y, cnt)
+        for i = 0, cnt - 1 do
+            let c = CoinSprite(x, y, math.random(-70, 70), -math.random(130, 210), i)
+            self.worldLayer.add(c)
+            c.setXY(x, y)
+            self.drops:push(c)
+        end
+    end
+
+    func updateHud()
+        for i = 0, self.maxHp - 1 do
+            if i < self.hp then
+                self.heartFull[i].show()
+                if self.hp == 1 then
+                    self.heartFull[i].blink(0.3, px.INF)
+                else
+                    self.heartFull[i].stopBlink()
+                end
+            else
+                self.heartFull[i].stopBlink().hide()
+            end
+        end
+        self.coinTxt.setText('x{self.coins}')
+        self.scoreTxt.setText('SCORE {self.score}')
+        if self.waveCd <= 0 then
+            self.waveSkillTxt.setText('[C] WAVE!').setColor('#38bdf8')
+        else
+            self.waveSkillTxt.setText('[C] ....').setColor('#475569')
+        end
+        if self.boss ~= nil then
+            self.waveTxt.setText('BOSS!').setColor('#ef4444')
+        else
+            self.waveTxt.setText('WAVE {self.waveNum}/3').setColor('#f472b6')
+        end
+        if self.boss ~= nil and self.boss.alive then
+            self.bossBarGroup.show()
+            let r = math.clamp(self.boss.hp / self.boss.maxHp, 0, 1)
+            self.bossBarFill.setScaleX(math.max(0.001, r)).setX(-90 + 90 * r)
+        else
+            self.bossBarGroup.hide()
+        end
+    end
+
+    func setHeroAnim(st)
+        if st == self.heroState then return end
+        self.heroState = st
+        if st == 'idle' then
+            self.hero.play(KN_IDLE, px.INF)
+        elseif st == 'run' then
+            self.hero.play(KN_RUN, px.INF)
+        elseif st == 'jump' then
+            self.hero.play(KN_JUMP)
+        elseif st == 'hurt' then
+            self.hero.play(KN_HURT)
+        end
+    end
+
+    -- -------------------------------- 공격 (검 베기 + 황금 검기)
+
+    func performSlash()
+        self.slashing = true
+        self.slashCd = 0.28
+        self.heroState = 'slash'
+        sfxSlash.play()
+
+        -- 기사 3프레임 검격 시퀀스! 끝나면 onEnd로 자연스럽게 복귀
+        self.hero.play({
+            time = 0.22,
+            frames = {8, 9, 10},
+            onEnd = func(o)
+                self.slashing = false
+                self.heroState = ''
+                self.setHeroAnim(if not self.onGround then 'jump' elseif math.abs(self.hvx) > 10 then 'run' else 'idle')
+            end,
+        })
+
+        -- 전방 황금 검기 아크 스프라이트!
+        let sx = self.hx + self.facing * 24
+        let sy = self.hy
+        let arc = px.Sprite(slashSheet)
+        self.fxLayer.add(arc)
+        arc.setXY(sx, sy).setScaleX(1.8 * self.facing).setScaleY(1.8)
+            .play({time = 0.2, onEnd = func(o) o.remove() end})
+
+        -- 근접 타격 판정 (적 + 보스 + 화염구 튕겨내기!)
+        for e in self.enemies do
+            if e.alive then
+                let ep = e.getGlobalXY()
+                if math.abs(ep.x - sx) < e.hw + 26 and math.abs(ep.y - sy) < e.hh + 22 then
+                    self.hitEnemy(e, 2, self.facing)
+                end
+            end
+        end
+        if self.boss ~= nil and self.boss.alive then
+            let bp = self.boss.getGlobalXY()
+            if math.abs(bp.x - sx) < 58 and math.abs(bp.y - sy) < 48 then
+                self.hitBoss(3)
+            end
+        end
+        for fb in self.fireballs do
+            if fb.alive and not fb.deflected then
+                let fp = fb.getGlobalXY()
+                if math.abs(fp.x - sx) < 30 and math.abs(fp.y - sy) < 26 then
+                    fb.deflected = true
+                    fb.vx = self.facing * 240
+                    fb.vy = -40
+                    fb.flash('#38bdf8', 0.1, 3)
+                    sfxCoin.play()
+                end
+            end
+        end
+    end
+
+    func fireBladeWave()
+        self.waveCd = 1.1
+        self.performSlash()
+        let bw = BladeWave(self.hx + self.facing * 24, self.hy, self.facing)
+        self.fxLayer.add(bw)
+        bw.setXY(self.hx + self.facing * 24, self.hy)
+        self.bladeWaves:push(bw)
+        self.updateHud()
+    end
+
+    -- -------------------------------- 데미지 & 스폰
+
+    func hitEnemy(e, dmg, pushDir)
+        if not e.alive then return end
+        e.hp -= dmg
+        e.flash('#ffffff', 0.08, 2)
+        e.setX(math.clamp(e.getX() + pushDir * 12, 20, WIDTH - 20))
+        sfxHit.play()
+        if e.hp <= 0 then
+            let ep = e.getGlobalXY()
+            self.score += e.pts
+            if self.score > bestScore then bestScore = self.score end
+            sfxBoom.play()
+            if e.kind ~= 'slime' then
+                self.spawnBoom(ep.x, ep.y, 1.8)
+            end
+            self.spawnCoins(ep.x, ep.y - 6, if e.kind == 'skeleton' then 3 else 2)
+            if math.random(0, 5) == 0 and self.hp < self.maxHp then
+                let pt = PotionIcon(ep.x, ep.y - 8)
+                self.worldLayer.add(pt)
+                pt.setXY(ep.x, ep.y - 8)
+                self.potions:push(pt)
+            end
+            e.dieAnim()
+            self.updateHud()
+        end
+    end
+
+    func hitBoss(dmg)
+        if self.boss == nil or not self.boss.alive then return end
+        self.boss.hp -= dmg
+        self.boss.flash('#ffffff', 0.08, 2)
+        sfxHit.play()
+        if self.boss.hp <= 0 then
+            self.boss.hp = 0
+            self.boss.alive = false
+            self.boss.dying = true
+            self.score += 2000
+            if self.score > bestScore then bestScore = self.score end
+            self.boss.flash('#fde047', 0.08, 12).blink(0.1, 10)
+            for fb in self.fireballs do fb.remove() end
+            self.fireballs = {}
+            sfxBoom.play()
+            self.winTimer = 1.5
+            self.showBanner('CRYPT WYRM VANQUISHED!', '#4ade80')
+        end
+        self.updateHud()
+    end
+
+    func damageHero(knockDir)
+        if self.invulnT > 0 or not self.active then return end
+        self.hp -= 1
+        self.invulnT = 1.25
+        self.hvx = knockDir * 140
+        self.hvy = -180
+        self.onGround = false
+        self.slashing = false
+        self.setHeroAnim('hurt')
+        self.hero.flash('#ef4444', 0.09, 3).blink(0.1, 12)
+        sfxHit.play()
+        self.updateHud()
+
+        if self.hp <= 0 then
+            self.active = false
+            lastScore = self.score
+            lastCoins = self.coins
+            lastWon = false
+            self.hero.hide()
+            self.spawnBoom(self.hx, self.hy, 2.2)
+            sfxBoom.play()
+            px.goto(Result, 'fade', 0.55)
+        end
+    end
+
+    func spawnWaveEnemy()
+        let r = math.random(0, 9)
+        let side = if math.random(0, 1) == 0 then 22 else WIDTH - 22
+        let kind = 'slime'
+        let sy = GROUND_Y - 14
+        if self.waveNum == 1 then
+            if r >= 6 then
+                kind = 'bat'
+                sy = math.random(92, 168)
+            end
+        elseif self.waveNum == 2 then
+            if r <= 3 then kind = 'slime'
+            elseif r <= 6 then
+                kind = 'bat'
+                sy = math.random(86, 166)
+            else
+                kind = 'skeleton'
+                sy = GROUND_Y - 22
+            end
+        else
+            if r <= 2 then kind = 'slime'
+            elseif r <= 5 then
+                kind = 'bat'
+                sy = math.random(84, 160)
+            else
+                kind = 'skeleton'
+                sy = GROUND_Y - 22
+            end
+        end
+        let e = EnemySprite(kind, side, sy)
+        self.worldLayer.add(e)
+        e.setXY(side, sy)
+        self.enemies:push(e)
+    end
+
+    func summonBoss()
+        if self.boss ~= nil then return end
+        self.waveLeft = 0
+        let b = WyrmBoss(WIDTH - 86, 134, func(wyrm)
+            let p = wyrm.getGlobalXY()
+            let baseAng = math.atan(self.hy - p.y, self.hx - (p.x - 28))
+            for off in {-16, 0, 16} do
+                let a = baseAng + off
+                let fb = Fireball(p.x - 28, p.y + 4, math.cos(a) * 165, math.sin(a) * 165)
+                self.fxLayer.add(fb)
+                fb.setXY(p.x - 28, p.y + 4)
+                self.fireballs:push(fb)
+            end
+            sfxBoom.play()
+        end)
+        self.worldLayer.add(b)
+        b.setXY(WIDTH - 86, 134)
+        self.boss = b
+        sfxFanfare.play()
+        self.showBanner('BOSS: CRYPT WYRM AWAKENS!', '#ef4444')
+        self.updateHud()
+    end
+
+    -- -------------------------------- 매 프레임 업데이트
+
+    func update(dt)
+        if dt > 0.05 then dt = 0.05 end
+        if not self.active then return end
+
+        -- Enter: 일시정지 (모든 스프라이트 애니메이션이 현재 프레임 그대로 정지!)
+        if px.pressed('start') then
+            pauseInfo = {wave = self.waveNum, hp = self.hp, score = self.score, coins = self.coins}
+            px.goto(Pause)
+            return
+        end
+
+        if self.invulnT > 0 then self.invulnT = math.max(0, self.invulnT - dt) end
+        if self.slashCd > 0 then self.slashCd = math.max(0, self.slashCd - dt) end
+        if self.waveCd > 0 then
+            let prev = self.waveCd
+            self.waveCd = math.max(0, self.waveCd - dt)
+            if prev > 0 and self.waveCd == 0 then self.updateHud() end
+        end
+
+        -- 승리 연출 카운트다운
+        if self.winTimer > 0 then
+            self.winTimer -= dt
+            if self.boss ~= nil and math.random(0, 4) == 0 then
+                let bp = self.boss.getGlobalXY()
+                self.spawnBoom(bp.x + math.random(-36, 36), bp.y + math.random(-28, 28), 2.0)
+                sfxBoom.play()
+            end
+            if self.winTimer <= 0 then
+                if self.boss ~= nil then
+                    self.boss.remove()
+                    self.boss = nil
+                end
+                lastScore = self.score
+                lastCoins = self.coins
+                lastWon = true
+                self.active = false
+                sfxFanfare.play()
+                px.goto(Result, 'fade', 0.6)
+                return
+            end
+        end
+
+        -- 기사 이동 & 2단 점프 & 발판 착지
+        let move = 0
+        if px.down('left') then move -= 1 end
+        if px.down('right') then move += 1 end
+        if move ~= 0 and not self.slashing then
+            self.facing = move
+            self.hero.setScaleX(2.0 * self.facing)
+        end
+
+        if self.invulnT > 1.02 then
+            self.hvx *= 0.92
+        else
+            self.hvx = move * MOVE_SPD
+        end
+
+        if (px.pressed('a') or px.pressed('up') or px.keyPressed('space')) and self.jumpsLeft > 0 then
+            self.hvy = JUMP_VEL
+            self.onGround = false
+            self.jumpsLeft -= 1
+            sfxJump.play()
+            if not self.slashing then
+                self.heroState = ''
+                self.setHeroAnim('jump')
+            end
+        end
+
+        let prevFoot = self.hy + 22
+        self.hvy = math.min(420, self.hvy + GRAVITY * dt)
+        self.hx = math.clamp(self.hx + self.hvx * dt, 18, WIDTH - 18)
+        self.hy += self.hvy * dt
+        self.onGround = false
+
+        -- 3개 원웨이 목재 발판 착지 (아래로 떨어질 때만, DOWN 누르면 통과!)
+        if self.hvy >= 0 and not px.down('down') then
+            let newFoot = self.hy + 22
+            for p in PLATFORMS do
+                if self.hx >= p.x1 - 6 and self.hx <= p.x2 + 6 and prevFoot <= p.y + 4 and newFoot >= p.y then
+                    self.hy = p.y - 22
+                    self.hvy = 0
+                    self.onGround = true
+                    self.jumpsLeft = 2
+                end
+            end
+        end
+
+        -- 메인 석재 바닥 착지
+        if self.hy >= GROUND_Y - 22 then
+            self.hy = GROUND_Y - 22
+            self.hvy = 0
+            self.onGround = true
+            self.jumpsLeft = 2
+        end
+
+        self.hero.setXY(self.hx, self.hy)
+
+        if not self.slashing and self.invulnT <= 1.0 then
+            if not self.onGround then
+                self.setHeroAnim('jump')
+            elseif math.abs(self.hvx) > 10 then
+                self.setHeroAnim('run')
+            else
+                self.setHeroAnim('idle')
+            end
+        end
+
+        -- 공격 & 보스 즉시 소환(V)
+        if px.pressed('b') and self.slashCd <= 0 then
+            self.performSlash()
+        elseif px.pressed('x') and self.waveCd <= 0 then
+            self.fireBladeWave()
+        elseif px.pressed('y') and self.boss == nil then
+            self.summonBoss()
+        end
+
+        -- 웨이브 진행
+        if self.boss == nil and self.winTimer <= 0 then
+            if self.waveLeft > 0 then
+                self.spawnCd -= dt
+                if self.spawnCd <= 0 and len(self.enemies) < 5 then
+                    self.spawnCd = math.max(0.7, 1.45 - self.waveNum * 0.2)
+                    self.waveLeft -= 1
+                    self.spawnWaveEnemy()
+                end
+            elseif len(self.enemies) == 0 then
+                if self.waveNum < 3 then
+                    self.waveNum += 1
+                    self.waveLeft = 4 + self.waveNum * 2
+                    self.spawnCd = 1.0
+                    sfxFanfare.play()
+                    self.showBanner('WAVE {self.waveNum} - MONSTERS APPROACH!', '#f472b6')
+                    self.updateHud()
+                else
+                    self.summonBoss()
+                end
+            end
+        end
+
+        -- 검기 파동 업데이트
+        let curW = self.bladeWaves
+        self.bladeWaves = {}
+        for bw in curW do
+            bw.life -= dt
+            bw.setX(bw.getX() + bw.vx * dt)
+            let p = bw.getGlobalXY()
+            for e in self.enemies do
+                if bw.alive and e.alive then
+                    let ep = e.getGlobalXY()
+                    if math.abs(p.x - ep.x) < e.hw + 16 and math.abs(p.y - ep.y) < e.hh + 16 then
+                        bw.alive = false
+                        self.hitEnemy(e, 2, if bw.vx > 0 then 1 else -1)
+                    end
+                end
+            end
+            if bw.alive and self.boss ~= nil and self.boss.alive then
+                let bp = self.boss.getGlobalXY()
+                if math.abs(p.x - bp.x) < 48 and math.abs(p.y - bp.y) < 40 then
+                    bw.alive = false
+                    self.hitBoss(3)
+                end
+            end
+            if bw.alive and bw.life > 0 and p.x > -24 and p.x < WIDTH + 24 then
+                self.bladeWaves:push(bw)
+            else
+                bw.remove()
+            end
+        end
+
+        -- 적 업데이트
+        let curE = self.enemies
+        self.enemies = {}
+        for e in curE do
+            if e.alive then
+                let ex = e.getX()
+                let ey = e.getY()
+                let dir = if self.hx >= ex then 1 else -1
+                if e.kind == 'slime' then
+                    e.hopCd -= dt
+                    if ey >= GROUND_Y - 14 and e.hopCd <= 0 then
+                        e.vy = -205
+                        e.vx = dir * 72
+                        e.hopCd = 1.05
+                    end
+                    e.vy += GRAVITY * 0.75 * dt
+                    ex = math.clamp(ex + e.vx * dt, 18, WIDTH - 18)
+                    ey += e.vy * dt
+                    if ey >= GROUND_Y - 14 then
+                        ey = GROUND_Y - 14
+                        e.vy = 0
+                        e.vx *= 0.7
+                    end
+                    e.setXY(ex, ey).setScaleX(1.8 * dir)
+                elseif e.kind == 'bat' then
+                    ex += dir * 68 * dt
+                    e.setX(math.clamp(ex, 18, WIDTH - 18)).setScaleX(1.7 * dir)
+                else
+                    -- 해골 기사: 가까워지면 검 휘두르기 시퀀스 재생!
+                    if not e.attacking then
+                        ex += dir * 56 * dt
+                        e.setX(math.clamp(ex, 18, WIDTH - 18)).setScaleX(-1.85 * dir)
+                        e.atkCd -= dt
+                        if math.abs(self.hx - ex) < 48 and math.abs(self.hy - ey) < 28 and e.atkCd <= 0 then
+                            e.attacking = true
+                            e.atkCd = 1.3
+                            e.play({
+                                time = 0.36,
+                                frames = {4, 5, 5},
+                                onEnd = func(o)
+                                    if o.alive then
+                                        o.attacking = false
+                                        o.play(SK_WALK, px.INF)
+                                    end
+                                end,
+                            })
+                        end
+                    end
+                end
+
+                let ep = e.getGlobalXY()
+                if math.abs(ep.x - self.hx) < e.hw + 10 and math.abs(ep.y - self.hy) < e.hh + 14 then
+                    self.damageHero(if self.hx < ep.x then -1 else 1)
+                end
+                self.enemies:push(e)
+            end
+        end
+
+        -- 보스 크립트 와이번 업데이트
+        if self.boss ~= nil and self.boss.alive then
+            self.boss.phaseT += dt
+            let bx = 280 + math.sin(self.boss.phaseT * 65) * 135
+            self.boss.setX(bx)
+            self.boss.atkT -= dt
+            if self.boss.atkT <= 0 then
+                self.boss.atkT = if self.boss.hp <= self.boss.maxHp / 2 then 1.55 else 2.2
+                self.boss.startRoar()
+            end
+            let bp = self.boss.getGlobalXY()
+            if math.abs(bp.x - self.hx) < 44 and math.abs(bp.y - self.hy) < 36 then
+                self.damageHero(if self.hx < bp.x then -1 else 1)
+            end
+        end
+
+        -- 화염구 업데이트
+        let curF = self.fireballs
+        self.fireballs = {}
+        for fb in curF do
+            fb.life -= dt
+            fb.setXY(fb.getX() + fb.vx * dt, fb.getY() + fb.vy * dt)
+            let fp = fb.getGlobalXY()
+            if fb.deflected and self.boss ~= nil and self.boss.alive then
+                let bp = self.boss.getGlobalXY()
+                if math.abs(fp.x - bp.x) < 44 and math.abs(fp.y - bp.y) < 38 then
+                    fb.alive = false
+                    self.spawnBoom(fp.x, fp.y, 1.5)
+                    self.hitBoss(4)
+                end
+            elseif not fb.deflected and math.abs(fp.x - self.hx) < 15 and math.abs(fp.y - self.hy) < 18 then
+                fb.alive = false
+                self.spawnBoom(fp.x, fp.y, 1.2)
+                self.damageHero(if fb.vx < 0 then -1 else 1)
+            end
+            if fb.alive and fb.life > 0 and fp.x > -20 and fp.x < WIDTH + 20 and fp.y > 24 and fp.y < GROUND_Y + 6 then
+                self.fireballs:push(fb)
+            else
+                fb.remove()
+            end
+        end
+
+        -- 코인 수집
+        let curC = self.drops
+        self.drops = {}
+        for c in curC do
+            if not c.taken then
+                c.life -= dt
+                c.vy = math.min(280, c.vy + 520 * dt)
+                let nx = math.clamp(c.getX() + c.vx * dt, 16, WIDTH - 16)
+                let ny = c.getY() + c.vy * dt
+                if ny >= GROUND_Y - 8 then
+                    ny = GROUND_Y - 8
+                    c.vy = -c.vy * 0.45
+                    c.vx *= 0.8
+                end
+                c.setXY(nx, ny)
+                if math.abs(nx - self.hx) < 20 and math.abs(ny - self.hy) < 24 then
+                    c.collect()
+                    self.coins += 1
+                    self.score += 50
+                    if self.score > bestScore then bestScore = self.score end
+                    sfxCoin.play()
+                    self.updateHud()
+                elseif c.life > 0 then
+                    self.drops:push(c)
+                else
+                    c.remove()
+                end
+            end
+        end
+
+        -- 포션 수집 (ImageRegion)
+        let curP = self.potions
+        self.potions = {}
+        for p in curP do
+            if not p.taken then
+                p.life -= dt
+                p.vy = math.min(240, p.vy + 460 * dt)
+                let ny = math.min(GROUND_Y - 10, p.getY() + p.vy * dt)
+                p.setY(ny)
+                let gp = p.getGlobalXY()
+                if math.abs(gp.x - self.hx) < 20 and math.abs(gp.y - self.hy) < 24 then
+                    p.taken = true
+                    p.remove()
+                    self.hp = math.min(self.maxHp, self.hp + 1)
+                    sfxFanfare.play()
+                    self.showBanner('POTION! +1 HEART', '#38bdf8')
+                    self.updateHud()
+                elseif p.life > 0 then
+                    self.potions:push(p)
+                else
+                    p.remove()
+                end
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 일시정지 씬
+
+class Pause(px.Scene)
+    let statTxt = nil
+    func init()
+        super.init()
+        px.Rect(336, 154, '#090b1c').setXY(WIDTH / 2, HEIGHT / 2)
+            .setLineColor('#facc15').setLineWidth(2).setAlpha(0.94)
+        px.Text('PAUSED', '#facc15').setXY(WIDTH / 2, HEIGHT / 2 - 44).setScale(3.0)
+        self.statTxt = px.Text('', '#e2e8f0').setXY(WIDTH / 2, HEIGHT / 2 - 4).setScale(1.15)
+        px.Text('ENTER : RESUME   X : TITLE', '#4ade80').setXY(WIDTH / 2, HEIGHT / 2 + 36).setScale(1.25)
+    end
+    func beforeShow()
+        self.statTxt.setText('WAVE {pauseInfo.wave}  HP {pauseInfo.hp}/5  COINS {pauseInfo.coins}  SCORE {pauseInfo.score}')
+    end
+    func update(dt)
+        if px.pressed('start') then
+            px.goto(Play)
+        elseif px.pressed('b') then
+            px.goto(Title, 'fade', 0.35)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 결과 씬
+
+class Result(px.Scene)
+    let titleTxt = nil
+    let scoreTxt = nil
+    let heroSpr = nil
+    let wyrmSpr = nil
+
+    func init()
+        super.init()
+        px.Rect(364, 184, '#090b1c').setXY(WIDTH / 2, HEIGHT / 2)
+            .setLineColor('#facc15').setLineWidth(2).setAlpha(0.94)
+        self.titleTxt = px.Text('', '#4ade80').setXY(WIDTH / 2, HEIGHT / 2 - 54).setScale(2.8)
+        self.scoreTxt = px.Text('', '#fde047').setXY(WIDTH / 2, HEIGHT / 2 - 14).setScale(1.3)
+
+        self.heroSpr = px.Sprite(knightSheet).setXY(WIDTH / 2, HEIGHT / 2 + 24).setScale(2.2)
+        self.wyrmSpr = px.Sprite(dragonSheet).setXY(WIDTH / 2, HEIGHT / 2 + 24).setScale(1.6)
+
+        px.Text('Z / ENTER : PLAY AGAIN   X : TITLE', '#7dd3fc').setXY(WIDTH / 2, HEIGHT / 2 + 68).setScale(1.2)
+    end
+
+    func beforeShow()
+        self.scoreTxt.setText('SCORE {lastScore}   COINS {lastCoins}   BEST {bestScore}')
+        if lastWon then
+            self.titleTxt.setText('VICTORY!').setColor('#4ade80')
+            self.heroSpr.show().play(KN_RUN, px.INF)
+            self.wyrmSpr.hide()
+        else
+            self.titleTxt.setText('FALLEN IN CRYPT').setColor('#ef4444')
+            self.heroSpr.hide()
+            self.wyrmSpr.show().play(WY_FLY, px.INF)
+        end
+    end
+
+    func update(dt)
+        if px.pressed('a') or px.pressed('start') or px.keyPressed('space') then
+            newGame = true
+            px.goto(Play, 'fade', 0.4)
+        elseif px.pressed('b') then
+            px.goto(Title, 'fade', 0.35)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- 시작!
+
+px.goto(Title)

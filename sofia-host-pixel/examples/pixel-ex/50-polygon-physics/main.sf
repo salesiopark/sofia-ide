@@ -1,0 +1,886 @@
+-- 50-polygon-physics: 볼록 다각형 판정(setHitPolygon · getHitParts) × Box2D 물리 공방 (640x480)
+-- 3~8각형 볼록 다각형 충돌체로만 구현 가능한 3종 물리 아레나:
+--   1 쐐기 핀볼: 끝이 가늘어지는 사다리꼴 플리퍼(Z/X), 삼각 지붕 분배기, 마름모 프리즘, 회전 다각 기어, DotMap 화살촉
+--   2 경사 폭포: 좁은 직각삼각·사다리꼴 지그재그 경사로를 미끄러지는 3~8각형 캐스케이드
+--   3 쐐기 아치: 사다리꼴 쐐기석 7개가 마찰과 경사만으로 자립하는 로마 석조 아치 (클릭으로 8각 철구 발사!)
+-- 조작: 1~3(아레나), 좌클릭(투하/철구 발사), Z/←·X/→(핀볼 플리퍼), Space(충격파),
+--       B(다각형 vs 사각 상자 비교), V(getHitParts 판정선 표시), R(초기화)
+import pixel as px
+import os
+import config (WIDTH, HEIGHT)
+
+const SCENE_H = 418
+const MAX_DYN = 42
+
+-- 결정적 의사난수 생성기 (멀티스레드·반복 실행 시 동일 결과 보장)
+let rngState = 502026
+func rngInt(lo, hi)
+    rngState = (rngState * 1103515245 + 12345) % 2147483648
+    return lo + (rngState // 65536) % (hi - lo + 1)
+end
+
+func clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+-- ---------------------------------------------------------------- 볼록 다각형 기하 도우미
+
+-- 꼭짓점 목록의 경계 상자 중심을 (0, 0)으로 이동 (Shape 격자 중심 == setHitPolygon 기준점 100% 일치)
+func centerPts(pts)
+    let minX = pts[0][0]
+    let maxX = pts[0][0]
+    let minY = pts[0][1]
+    let maxY = pts[0][1]
+    for p in pts do
+        if p[0] < minX then minX = p[0] end
+        if p[0] > maxX then maxX = p[0] end
+        if p[1] < minY then minY = p[1] end
+        if p[1] > maxY then maxY = p[1] end
+    end
+    let cx = (minX + maxX) / 2
+    let cy = (minY + maxY) / 2
+    let out = {}
+    for p in pts do
+        out:push({p[0] - cx, p[1] - cy})
+    end
+    return {pts = out, cx = cx, cy = cy}
+end
+
+-- 정다각형 꼭짓점 생성 (3~8각형, 위 꼭짓점 기준)
+func regularPts(r, sides, rotOff)
+    let raw = {}
+    let off = if rotOff ~= nil then rotOff else -90
+    for i = 0, sides - 1 do
+        let a = off + (360 * i) / sides
+        raw:push({math.cos(a) * r, math.sin(a) * r})
+    end
+    return centerPts(raw).pts
+end
+
+-- ---------------------------------------------------------------- DotMap 픽셀 아트 (볼록 다각형 판정용)
+
+func dots(rows, pal)
+    let out = {}
+    for r in rows do
+        let row = {}
+        for i = 0, len(r) - 1 do
+            row:push(if r[i] == '.' then nil else pal[r[i]])
+        end
+        out:push(row)
+    end
+    return out
+end
+
+-- 픽셀 아트 수정 화살촉/요격기 (15x17 @ scale 2 = 30x34, 5각형 볼록 외곽 판정)
+const SHARD_ART = {
+    '.......w.......',
+    '......wcw......',
+    '.....wcccw.....',
+    '....wcbcbcw....',
+    '...wcbWWWbcw...',
+    '..wcbWcccWbcw..',
+    '.wcbWccccbWbcw.',
+    'wcbWccbbbbcWbcw',
+    'dbWccbbddbbcWbd',
+    'dbccbbddddbbcbd',
+    '.dbbbddddddbbd.',
+    '.dbbddkkkkddbd.',
+    '..dbddkkkkdbd..',
+    '..ddddkkkkddd..',
+    '...dddkkkkdd...',
+    '...dddddddddd..',
+    '....dddddddd...',
+}
+const SHARD_PAL = {
+    w = '#ffffff', W = '#e0f7ff', c = '#5ce1ff', b = '#1d9bf0', d = '#0e4c85', k = '#082547',
+}
+let DOTS_SHARD = dots(SHARD_ART, SHARD_PAL)
+-- DotMap 로컬 좌표(15x17 중심 (0, 0) 기준)의 정확한 5각형 볼록 껍질
+let SHARD_POLY = {
+    {0, -8.2},
+    {7.2, -0.5},
+    {4.2, 8.2},
+    {-4.2, 8.2},
+    {-7.2, -0.5},
+}
+
+-- ---------------------------------------------------------------- 배경 & 조명 레이어
+
+let world = px.Group().setXY(0, 0).setLighting({ambient = '#283652'})
+let wireLayer = px.Group().setXY(0, 0)
+let fxLayer = px.Group().setXY(0, 0)
+
+-- 세련된 청사진 그리드 배경 (160x105 @ scale 4 = 640x420)
+func buildGridNM()
+    let h = {}
+    for y = 0, 104 do
+        let row = {}
+        for x = 0, 159 do
+            let gx = x % 16
+            let gy = y % 16
+            let v = if gx == 0 or gy == 0 then 0.36 else 0.56
+            if gx == 8 and gy == 8 then v = 0.64 end
+            row:push(v)
+        end
+        h:push(row)
+    end
+    return px.normalFromHeight(h, 0.75)
+end
+
+let NM_BG = buildGridNM()
+let bgPlate = px.Rect(160, 105, '#192338')
+world.add(bgPlate)
+bgPlate.setScale(4).setXY(WIDTH / 2, SCENE_H / 2)
+    .setGradient('#121a2c', '#1e2c46', 90)
+    .setNormalMap(NM_BG).setSpecular(0.28, 20)
+
+-- 부드러운 스튜디오 조명 (천장 방향광 + 마우스 보조 점광원)
+let sunLight = px.DirLight(52, '#e8f1ff', {
+    intensity = 1.05,
+    elevation = 54,
+    castShadow = true,
+    softness = 3.0,
+})
+let cursorLight = px.PointLight(240, '#ffd89e', {
+    intensity = 1.15,
+    height = 44,
+    falloff = 'quad',
+})
+world.add(sunLight, cursorLight)
+cursorLight.setXY(WIDTH / 2, 160)
+
+-- ---------------------------------------------------------------- 다각형 바디 & 판정선(getHitParts) 관리
+
+let arenaGroup = px.Group().setXY(0, 0)
+world.add(arenaGroup)
+
+let polyBodies = {}   -- {obj, polyPts, isDyn, wirePoly, wireBox, kind}
+let dynCount = 0
+let usePolyMode = true
+let showWire = true
+let curArena = 0      -- 0: 쐐기 핀볼, 1: 경사 폭포, 2: 쐐기 아치
+
+let leftFlipper = nil
+let rightFlipper = nil
+let sparks = {}
+let blastRings = {}
+let btnArenas = {}
+
+func spawnSparks(x, y, nx, ny, col, count)
+    for i = 0, count - 1 do
+        let ang = (i - (count - 1) / 2) * 28 + rngInt(-10, 10)
+        let ca = math.cos(ang)
+        let sa = math.sin(ang)
+        let spd = rngInt(85, 190)
+        let sp = px.Circle(3, col).setBlend('add')
+        fxLayer.add(sp)
+        sp.setXY(x, y).setRadialGradient('#ffffff', col)
+        sparks:push({obj = sp, vx = (nx * ca - ny * sa) * spd, vy = (nx * sa + ny * ca) * spd, life = 0.28, maxLife = 0.28})
+    end
+end
+
+func syncWireVisibility(rec)
+    if showWire then
+        if usePolyMode and rec.wirePoly ~= nil then
+            rec.wirePoly.show()
+            rec.wireBox.hide()
+        else
+            if rec.wirePoly ~= nil then rec.wirePoly.hide() end
+            rec.wireBox.show()
+        end
+    else
+        if rec.wirePoly ~= nil then rec.wirePoly.hide() end
+        rec.wireBox.hide()
+    end
+end
+
+func applyHitMode(rec)
+    if usePolyMode and rec.polyPts ~= nil then
+        rec.obj.setHitPolygon(rec.polyPts)
+    else
+        rec.obj.resetHitShape()
+    end
+    syncWireVisibility(rec)
+end
+
+-- getHitParts()를 읽어 실제 등록된 볼록 다각형 판정선을 생성!
+func registerPolyBody(obj, polyPts, isDyn)
+    let wirePoly = nil
+    if polyPts ~= nil then
+        obj.setHitPolygon(polyPts)
+        let parts = obj.getHitParts()
+        if parts ~= nil and len(parts) > 0 then
+            wirePoly = px.Shape(parts[0], nil)
+                .setLineColor(if isDyn then '#38f8ff' else '#7dd3fc')
+                .setLineWidth(1)
+                .setBlend('add')
+                .setAlpha(0.85)
+            wireLayer.add(wirePoly)
+            wirePoly.setAnchor(obj.getAnchorX(), obj.getAnchorY())
+        end
+    end
+
+    let bw = math.max(2, math.floor(obj.getWidth()))
+    let bh = math.max(2, math.floor(obj.getHeight()))
+    let wireBox = px.Rect(bw, bh, nil)
+        .setLineColor('#fbbf24')
+        .setLineWidth(1)
+        .setBlend('add')
+        .setAlpha(0.80)
+    wireLayer.add(wireBox)
+    wireBox.setAnchor(obj.getAnchorX(), obj.getAnchorY())
+
+    let rec = {
+        obj = obj,
+        polyPts = polyPts,
+        isDyn = isDyn,
+        wirePoly = wirePoly,
+        wireBox = wireBox,
+    }
+    if not usePolyMode then
+        obj.resetHitShape()
+    end
+    syncWireVisibility(rec)
+    polyBodies:push(rec)
+    if isDyn then dynCount += 1 end
+    return rec
+end
+
+func removeBodyRecord(rec)
+    rec.obj.remove()
+    if rec.wirePoly ~= nil then rec.wirePoly.remove() end
+    if rec.wireBox ~= nil then rec.wireBox.remove() end
+end
+
+func trimDynCap()
+    while dynCount >= MAX_DYN do
+        let removed = false
+        let next = {}
+        for rec in polyBodies do
+            if not removed and rec.isDyn then
+                removeBodyRecord(rec)
+                dynCount -= 1
+                removed = true
+            else
+                next:push(rec)
+            end
+        end
+        polyBodies = next
+        if not removed then break end
+    end
+end
+
+-- 월드 좌표 볼록 다각형 정적/키네마틱 구조물 생성
+func addWorldPoly(worldPts, col1, col2, bodyKind, bodyOpts, bevelD, spec, occH)
+    let c = centerPts(worldPts)
+    let sh = px.Shape(c.pts, col1)
+        .setGradient(col1, col2, 135)
+        .setLineColor('#ffffff38').setLineWidth(1)
+        .setBevel(bevelD, 1.55)
+        .setSpecular(spec, 36)
+    arenaGroup.add(sh)
+    sh.setXY(c.cx, c.cy)
+    if occH > 0 then
+        sh.setOccluder({height = occH, selfShadow = false, opacity = 0.62})
+    end
+    sh.setHitPolygon(c.pts)
+    sh.setBody(bodyKind, bodyOpts)
+    registerPolyBody(sh, c.pts, false)
+    return sh
+end
+
+-- 외곽 프레임 벽 (모든 아레나 공용)
+func buildOuterFrame()
+    let walls = {
+        {WIDTH / 2, 7, WIDTH, 14},
+        {WIDTH / 2, SCENE_H - 7, WIDTH, 14},
+        {7, SCENE_H / 2, 14, SCENE_H},
+        {WIDTH - 7, SCENE_H / 2, 14, SCENE_H},
+    }
+    for wl in walls do
+        let r = px.Rect(wl[2], wl[3], '#32425c')
+            .setBevel(3, 1.4).setSpecular(0.9, 28)
+        arenaGroup.add(r)
+        r.setXY(wl[0], wl[1]).setBody('static', {bounce = 0.45, friction = 0.3})
+    end
+end
+
+-- 동적 다각형 개체 7종 생성기 (3~8각형 + DotMap 볼록 껍질 화살촉)
+func spawnDynPoly(kind, x, y, vx, vy)
+    trimDynCap()
+    let obj = nil
+    let polyPts = nil
+
+    if kind == 0 then
+        -- 직각삼각 쐐기 (3각형)
+        let pts = centerPts({{-15, 13}, {15, 13}, {-15, -14}}).pts
+        obj = px.Shape(pts, '#f43f5e').setGradient('#fb7185', '#be123c', 135)
+            .setBevel(4, 1.8).setSpecular(1.4, 36)
+            .setOccluder({height = 14, selfShadow = false, opacity = 0.58})
+        arenaGroup.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359)).setHitPolygon(pts)
+            .setBody('dynamic', {bounce = 0.48, friction = 0.24, damping = 0.08, rotate = true})
+        polyPts = pts
+    elseif kind == 1 then
+        -- 사다리꼴 쐐기 블록 (4각형)
+        let pts = centerPts({{-11, -12}, {11, -12}, {17, 12}, {-17, 12}}).pts
+        obj = px.Shape(pts, '#f59e0b').setGradient('#fcd34d', '#b45309', 135)
+            .setBevel(4, 1.7).setSpecular(1.5, 40)
+        arenaGroup.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359)).setHitPolygon(pts)
+            .setBody('dynamic', {bounce = 0.40, friction = 0.30, damping = 0.08, rotate = true})
+        polyPts = pts
+    elseif kind == 2 then
+        -- 비대칭 마름모/평행사변형 프리즘 (4각형)
+        let pts = centerPts({{-8, -13}, {17, -13}, {8, 13}, {-17, 13}}).pts
+        obj = px.Shape(pts, '#a855f7').setGradient('#d8b4fe', '#6b21a8', 135)
+            .setBevel(4, 1.8).setSpecular(1.6, 48)
+        arenaGroup.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359)).setHitPolygon(pts)
+            .setBody('dynamic', {bounce = 0.52, friction = 0.22, damping = 0.08, rotate = true})
+        polyPts = pts
+    elseif kind == 3 then
+        -- 오각형 방패 (5각형)
+        let pts = regularPts(16, 5, -90)
+        obj = px.Shape(pts, '#10b981').setGradient('#6ee7b7', '#047857', 135)
+            .setBevel(4, 1.8).setSpecular(1.5, 40)
+            .setOccluder({height = 14, selfShadow = false, opacity = 0.58})
+        arenaGroup.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359)).setHitPolygon(pts)
+            .setBody('dynamic', {bounce = 0.54, friction = 0.22, damping = 0.08, rotate = true})
+        polyPts = pts
+    elseif kind == 4 then
+        -- 육각형 볼트/벌집 (6각형)
+        let pts = regularPts(16, 6, 0)
+        obj = px.Shape(pts, '#38bdf8').setGradient('#bae6fd', '#0369a1', 135)
+            .setBevel(4, 1.9).setSpecular(1.8, 48)
+        arenaGroup.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359)).setHitPolygon(pts)
+            .setBody('dynamic', {bounce = 0.58, friction = 0.18, damping = 0.08, rotate = true})
+        polyPts = pts
+    elseif kind == 5 then
+        -- 팔각형 컷 크리스탈 (8각형)
+        let pts = regularPts(16, 8, 22.5)
+        obj = px.Shape(pts, '#ec4899').setGradient('#f9a8d4', '#9d174d', 135)
+            .setBevel(5, 2.0).setSpecular(2.0, 64)
+        arenaGroup.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359)).setHitPolygon(pts)
+            .setBody('dynamic', {bounce = 0.65, friction = 0.14, damping = 0.07, rotate = true})
+        polyPts = pts
+    else
+        -- DotMap 픽셀 아트 수정 화살촉 (5각형 볼록 외곽 판정)
+        obj = px.DotMap(DOTS_SHARD).setScale(2).setBevel(3, 1.9).setSpecular(1.9, 48)
+        arenaGroup.add(obj)
+        obj.setXY(x, y).setRot(rngInt(0, 359)).setHitPolygon(SHARD_POLY)
+            .setBody('dynamic', {bounce = 0.58, friction = 0.20, damping = 0.08, rotate = true})
+        polyPts = SHARD_POLY
+    end
+
+    if vx ~= nil then obj.setDx(vx) end
+    if vy ~= nil then obj.setDy(vy) end
+    obj.setDrot(rngInt(-110, 110))
+    registerPolyBody(obj, polyPts, true)
+    return obj
+end
+
+-- ---------------------------------------------------------------- 3종 아레나 구축
+
+func clearArena()
+    for rec in polyBodies do removeBodyRecord(rec) end
+    polyBodies = {}
+    dynCount = 0
+    arenaGroup.clear()
+    wireLayer.clear()
+    leftFlipper = nil
+    rightFlipper = nil
+end
+
+-- [아레나 1] 쐐기 핀볼: 사다리꼴 플리퍼 + 삼각 분배기 + 마름모 범퍼 + 회전 삼각/오각 기어
+func buildArenaPinball()
+    px.setGravity(0, 560)
+    buildOuterFrame()
+
+    -- 상단 중앙 삼각 지붕 분배기 (3각형)
+    addWorldPoly({{320, 48}, {382, 92}, {258, 92}}, '#c89a4e', '#7a5624', 'static',
+        {bounce = 0.82, friction = 0.12}, 5, 1.6, 18)
+
+    -- 좌·우 상단 쐐기 경사면 (3각형)
+    addWorldPoly({{14, 14}, {112, 14}, {14, 108}}, '#4b6182', '#28354a', 'static',
+        {bounce = 0.65, friction = 0.15}, 4, 1.1, 16)
+    addWorldPoly({{626, 14}, {626, 108}, {528, 14}}, '#4b6182', '#28354a', 'static',
+        {bounce = 0.65, friction = 0.15}, 4, 1.1, 16)
+
+    -- 좌·우 고반발 마름모(Kite) 프리즘 범퍼 (4각형 + onHit 스파크)
+    let kiteSpecs = {
+        {{{168, 126}, {204, 162}, {168, 214}, {132, 162}}, '#f43f5e', '#9f1239', '#ff6b8b'},
+        {{{472, 126}, {508, 162}, {472, 214}, {436, 162}}, '#38bdf8', '#075985', '#7dd3fc'},
+    }
+    for ks in kiteSpecs do
+        let c = centerPts(ks[0])
+        let colSpark = ks[3]
+        let kt = px.Shape(c.pts, ks[1]).setGradient(ks[1], ks[2], 135)
+            .setBevel(6, 2.0).setSpecular(2.0, 64)
+            .setOccluder({height = 20, selfShadow = false, opacity = 0.65})
+        arenaGroup.add(kt)
+        kt.setXY(c.cx, c.cy).setHitPolygon(c.pts).setBody('static', {
+            bounce = 1.20,
+            friction = 0.08,
+            onHit = func(me, other, nx, ny)
+                me.flash('#ffffff', 0.08, 1)
+                spawnSparks(other.getX(), other.getY(), -nx, -ny, colSpark, 5)
+            end,
+        })
+        registerPolyBody(kt, c.pts, false)
+    end
+
+    -- 중앙 회전 정오각형 기어 (5각형 kinematic)
+    let gearPts = regularPts(36, 5, -90)
+    let gear = px.Shape(gearPts, '#d49a3a').setGradient('#fde047', '#92400e', 135)
+        .setBevel(6, 1.9).setSpecular(1.8, 48)
+        .setOccluder({height = 18, selfShadow = false, opacity = 0.62})
+    arenaGroup.add(gear)
+    gear.setXY(320, 206).setDrot(52).setHitPolygon(gearPts)
+        .setBody('kinematic', {bounce = 0.85, friction = 0.2})
+    registerPolyBody(gear, gearPts, false)
+
+    -- 하단 좌·우 깔때기 경사대 (4각형 사다리꼴 — 공을 플리퍼로 정확히 유도!)
+    addWorldPoly({{14, 268}, {178, 336}, {178, 358}, {14, 358}}, '#526585', '#2a374d', 'static',
+        {bounce = 0.35, friction = 0.14}, 4, 1.1, 16)
+    addWorldPoly({{626, 268}, {626, 358}, {462, 358}, {462, 336}}, '#526585', '#2a374d', 'static',
+        {bounce = 0.35, friction = 0.14}, 4, 1.1, 16)
+
+    -- 끝이 가늘어지는 사다리꼴 핀볼 플리퍼 (4각형 kinematic, 축 기준점 anchor!)
+    let lfPts = centerPts({{-56, -11}, {56, -5}, {56, 5}, {-56, 11}}).pts
+    leftFlipper = px.Shape(lfPts, '#f59e0b').setGradient('#fde68a', '#b45309', 90)
+        .setBevel(4, 1.9).setSpecular(1.9, 48)
+        .setOccluder({height = 18, selfShadow = false, opacity = 0.62})
+    arenaGroup.add(leftFlipper)
+    leftFlipper.setAnchor(0.12, 0.5).setXY(182, 350).setRot(26)
+        .setHitPolygon(lfPts).setBody('kinematic', {bounce = 0.9, friction = 0.2})
+    registerPolyBody(leftFlipper, lfPts, false)
+
+    let rfPts = centerPts({{-56, -5}, {56, -11}, {56, 11}, {-56, 5}}).pts
+    rightFlipper = px.Shape(rfPts, '#f59e0b').setGradient('#fde68a', '#b45309', 90)
+        .setBevel(4, 1.9).setSpecular(1.9, 48)
+        .setOccluder({height = 18, selfShadow = false, opacity = 0.62})
+    arenaGroup.add(rightFlipper)
+    rightFlipper.setAnchor(0.88, 0.5).setXY(458, 350).setRot(-26)
+        .setHitPolygon(rfPts).setBody('kinematic', {bounce = 0.9, friction = 0.2})
+    registerPolyBody(rightFlipper, rfPts, false)
+
+    -- 초기 다각형 14개 + 핀볼 구체 3개 투입
+    let starts = {
+        {0, 150, 56}, {1, 215, 48}, {2, 270, 38}, {3, 370, 38},
+        {4, 425, 48}, {5, 490, 56}, {6, 240, 130}, {6, 400, 130},
+        {0, 100, 195}, {3, 540, 195}, {4, 248, 252}, {5, 392, 252},
+        {1, 145, 255}, {2, 495, 255},
+    }
+    for sp in starts do
+        spawnDynPoly(sp[0], sp[1], sp[2], rngInt(-40, 40), rngInt(-20, 20))
+    end
+end
+
+-- [아레나 2] 경사 폭포: 직각삼각·사다리꼴 지그재그 경사로 + 회전 삼각·육각 휠
+func buildArenaCascade()
+    px.setGravity(0, 560)
+    buildOuterFrame()
+
+    -- 지그재그 직각삼각·사다리꼴 경사로 (상자 판정이면 보이지 않는 사각 모서리에 걸려 막힘!)
+    addWorldPoly({{14, 72}, {268, 128}, {268, 144}, {14, 112}}, '#3b82f6', '#1d4ed8', 'static',
+        {bounce = 0.32, friction = 0.10}, 4, 1.2, 16)
+    addWorldPoly({{626, 134}, {626, 174}, {356, 206}, {356, 190}}, '#0ea5e9', '#0369a1', 'static',
+        {bounce = 0.32, friction = 0.10}, 4, 1.2, 16)
+    addWorldPoly({{14, 218}, {284, 272}, {284, 288}, {14, 258}}, '#14b8a6', '#0f766e', 'static',
+        {bounce = 0.32, friction = 0.10}, 4, 1.2, 16)
+    addWorldPoly({{626, 280}, {626, 322}, {356, 356}, {356, 340}}, '#8b5cf6', '#5b21b6', 'static',
+        {bounce = 0.32, friction = 0.10}, 4, 1.2, 16)
+
+    -- 우상단 직각삼각 바운서 & 좌하단 쐐기 스키점프대
+    addWorldPoly({{510, 14}, {626, 14}, {626, 98}}, '#64748b', '#334155', 'static',
+        {bounce = 0.7, friction = 0.12}, 4, 1.1, 14)
+    addWorldPoly({{14, 340}, {160, 404}, {14, 404}}, '#d97706', '#78350f', 'static',
+        {bounce = 0.55, friction = 0.12}, 4, 1.3, 16)
+
+    -- 회전 정삼각형 휠 (3각형 kinematic) & 정육각형 휠 (6각형 kinematic)
+    let triPts = regularPts(38, 3, -90)
+    let triWheel = px.Shape(triPts, '#f43f5e').setGradient('#fda4af', '#9f1239', 135)
+        .setBevel(5, 1.9).setSpecular(1.7, 48)
+        .setOccluder({height = 18, selfShadow = false, opacity = 0.62})
+    arenaGroup.add(triWheel)
+    triWheel.setXY(330, 128).setDrot(58).setHitPolygon(triPts)
+        .setBody('kinematic', {bounce = 0.6, friction = 0.25})
+    registerPolyBody(triWheel, triPts, false)
+
+    let hexPts = regularPts(34, 6, 0)
+    let hexWheel = px.Shape(hexPts, '#eab308').setGradient('#fef08a', '#a16207', 135)
+        .setBevel(5, 1.9).setSpecular(1.8, 48)
+        .setOccluder({height = 18, selfShadow = false, opacity = 0.62})
+    arenaGroup.add(hexWheel)
+    hexWheel.setXY(318, 326).setDrot(-48).setHitPolygon(hexPts)
+        .setBody('kinematic', {bounce = 0.6, friction = 0.25})
+    registerPolyBody(hexWheel, hexPts, false)
+
+    -- 18개 다각형 캐스케이드 초기 투하
+    for i = 0, 17 do
+        let gx = 60 + (i % 6) * 88 + rngInt(-12, 12)
+        let gy = 34 + (i // 6) * 24
+        spawnDynPoly(i % 7, gx, gy, rngInt(-20, 20), 0)
+    end
+end
+
+-- [아레나 3] 쐐기 아치: 사다리꼴 쐐기석 7개가 대각선 마찰만으로 자립하는 로마 석조 아치!
+func buildArenaArch()
+    px.setGravity(0, 520)
+    buildOuterFrame()
+
+    let cx = 320
+    let cy = 368
+    let rIn = 84
+    let rOut = 122
+    let rMid = (rIn + rOut) / 2
+
+    -- 좌·우 77도 경사 석조 교대 (4각형 static 사다리꼴)
+    -- -77도: sin = -0.9744, cos = 0.2250
+    let s77 = math.sin(77)
+    let c77 = math.cos(77)
+    let lxIn  = cx - rIn * s77
+    let lyIn  = cy - rIn * c77
+    let lxOut = cx - rOut * s77
+    let lyOut = cy - rOut * c77
+    addWorldPoly({{lxOut - 18, lyOut - 4}, {lxIn, lyIn}, {lxIn, 404}, {lxOut - 18, 404}},
+        '#78859c', '#3c475c', 'static', {bounce = 0.1, friction = 0.85}, 5, 0.9, 22)
+
+    let rxIn  = cx + rIn * s77
+    let ryIn  = cy - rIn * c77
+    let rxOut = cx + rOut * s77
+    let ryOut = cy - rOut * c77
+    addWorldPoly({{rxIn, ryIn}, {rxOut + 18, ryOut - 4}, {rxOut + 18, 404}, {rxIn, 404}},
+        '#78859c', '#3c475c', 'static', {bounce = 0.1, friction = 0.85}, 5, 0.9, 22)
+
+    -- 7개 방사형 사다리꼴 쐐기석(Voussoir) + 황금 중앙 쐐기돌(Keystone)
+    let halfTop = rOut * math.sin(11) - 0.5
+    let halfBot = rIn * math.sin(11) - 0.4
+    let halfH = (rOut - rIn) / 2 - 0.4
+    let vousPts = centerPts({
+        {-halfTop, -halfH},
+        { halfTop, -halfH},
+        { halfBot,  halfH},
+        {-halfBot,  halfH},
+    }).pts
+
+    let angles = {-66, -44, -22, 0, 22, 44, 66}
+    for i = 0, len(angles) - 1 do
+        let a = angles[i]
+        let isKey = (a == 0)
+        let c1 = if isKey then '#fde047' else (if i % 2 == 0 then '#cbd5e1' else '#b0becf')
+        let c2 = if isKey then '#b45309' else (if i % 2 == 0 then '#64748b' else '#526278')
+        let vx = cx + rMid * math.sin(a)
+        let vy = cy - rMid * math.cos(a)
+
+        let st = px.Shape(vousPts, c1).setGradient(c1, c2, 135)
+            .setLineColor('#ffffff30').setLineWidth(1)
+            .setBevel(4, 1.75).setSpecular(if isKey then 1.9 else 0.95, 36)
+            .setOccluder({height = 20, selfShadow = false, opacity = 0.65})
+        arenaGroup.add(st)
+        st.setXY(vx, vy).setRot(a).setHitPolygon(vousPts)
+            .setBody('dynamic', {bounce = 0.08, friction = 0.85, damping = 0.25, rotate = true})
+        registerPolyBody(st, vousPts, true)
+    end
+
+    -- 아치 위 박공 삼각 지붕 (3각형) + 좌·우 장식 육각 기둥 & 오각 방패
+    let gablePts = centerPts({{0, -24}, {44, 14}, {-44, 14}}).pts
+    let gable = px.Shape(gablePts, '#f97316').setGradient('#fdba74', '#9a3412', 135)
+        .setBevel(5, 1.8).setSpecular(1.2, 32)
+        .setOccluder({height = 18, selfShadow = false, opacity = 0.62})
+    arenaGroup.add(gable)
+    gable.setXY(cx, cy - rOut - 18).setHitPolygon(gablePts)
+        .setBody('dynamic', {bounce = 0.12, friction = 0.72, damping = 0.2, rotate = true})
+    registerPolyBody(gable, gablePts, true)
+
+    -- 좌·우 마당 장식 다각 석상 (6각형 받침 + 5각형 방패 + 3각형 첨탑)
+    for sideX in {92, 548} do
+        let hPts = regularPts(22, 6, 0)
+        let hx = px.Shape(hPts, '#38bdf8').setGradient('#7dd3fc', '#0369a1', 135)
+            .setBevel(4, 1.8).setSpecular(1.4, 40)
+        arenaGroup.add(hx)
+        hx.setXY(sideX, 384).setHitPolygon(hPts)
+            .setBody('dynamic', {bounce = 0.15, friction = 0.65, damping = 0.2, rotate = true})
+        registerPolyBody(hx, hPts, true)
+
+        let pPts = regularPts(19, 5, -90)
+        let pn = px.Shape(pPts, '#10b981').setGradient('#6ee7b7', '#047857', 135)
+            .setBevel(4, 1.8).setSpecular(1.4, 40)
+        arenaGroup.add(pn)
+        pn.setXY(sideX, 344).setHitPolygon(pPts)
+            .setBody('dynamic', {bounce = 0.15, friction = 0.65, damping = 0.2, rotate = true})
+        registerPolyBody(pn, pPts, true)
+
+        let tPts = centerPts({{0, -18}, {18, 14}, {-18, 14}}).pts
+        let tr = px.Shape(tPts, '#f43f5e').setGradient('#fda4af', '#9f1239', 135)
+            .setBevel(4, 1.8).setSpecular(1.4, 40)
+        arenaGroup.add(tr)
+        tr.setXY(sideX, 310).setHitPolygon(tPts)
+            .setBody('dynamic', {bounce = 0.15, friction = 0.65, damping = 0.2, rotate = true})
+        registerPolyBody(tr, tPts, true)
+    end
+end
+
+func loadArena(idx)
+    curArena = idx
+    clearArena()
+    if idx == 0 then
+        buildArenaPinball()
+    elseif idx == 1 then
+        buildArenaCascade()
+    else
+        buildArenaArch()
+    end
+    for i = 0, len(btnArenas) - 1 do
+        btnArenas[i].setActive(i == idx)
+    end
+end
+
+func triggerShockwave(sx, sy)
+    for rec in polyBodies do
+        if rec.isDyn then
+            let o = rec.obj
+            let dx = o.getX() - sx
+            let dy = o.getY() - sy
+            let d = math.sqrt(dx * dx + dy * dy)
+            if d < 16 then d = 16 end
+            let f = math.min(520, 42000 / d)
+            o.setDx(o.getDx() + (dx / d) * f)
+            o.setDy(o.getDy() + (dy / d) * f - 150)
+            o.setDrot(o.getDrot() + (if dx >= 0 then 260 else -260))
+        end
+    end
+    let ring = px.Circle(18, nil).setLineColor('#5eead4').setLineWidth(3).setBlend('add')
+    fxLayer.add(ring)
+    ring.setXY(sx, sy).setScale(0.35)
+    blastRings:push({ring = ring, t = 0})
+end
+
+-- ---------------------------------------------------------------- 하단 UI 도크 (ui 층)
+
+px.Rect(WIDTH, HEIGHT - SCENE_H, '#090e1a')
+    .setGradient('#0f182c', '#070b14', 90)
+    .setXY(WIDTH / 2, SCENE_H + (HEIGHT - SCENE_H) / 2).setLayer('ui')
+px.Rect(WIDTH, 2, '#38bdf8')
+    .setGradient({{0, '#1e3a5f'}, {0.5, '#67e8f9'}, {1, '#1e3a5f'}}, 0)
+    .setXY(WIDTH / 2, SCENE_H + 1).setLayer('ui')
+
+func gtext(s, col, sz)
+    return px.Text(s, col).setFont('galmuri', sz)
+end
+
+class DockBtn(px.RoundRect)
+    let lbl = nil
+    let cb = nil
+
+    func init(x, y, w, h, text, onClick)
+        super.init(w, h, '#1b263b')
+        self.cb = onClick
+        self.setCornerRadius(4).setLineColor('#475569').setLineWidth(1).setXY(x, y).setLayer('ui')
+        self.lbl = gtext(text, '#e2e8f0', 12).setXY(x, y).setLayer('ui')
+    end
+
+    func setActive(on)
+        if on then
+            self.setColor('#2563eb').setLineColor('#93c5fd')
+            self.lbl.setColor('#ffffff')
+        else
+            self.setColor('#1b263b').setLineColor('#475569')
+            self.lbl.setColor('#cbd5e1')
+        end
+        return self
+    end
+
+    func setLabel(s)
+        self.lbl.setText(s)
+        return self
+    end
+
+    func onTap(e)
+        if self.cb ~= nil then self.cb() end
+    end
+end
+
+let arenaDefs = {
+    {44,  74, '1 쐐기 핀볼'},
+    {124, 74, '2 경사 폭포'},
+    {204, 74, '3 쐐기 아치'},
+}
+for i = 0, len(arenaDefs) - 1 do
+    let ad = arenaDefs[i]
+    let idx = i
+    let b = DockBtn(ad[0], 438, ad[1], 22, ad[2], func() loadArena(idx) end)
+    btnArenas:push(b)
+end
+
+let btnPolyMode = nil
+let btnWire = nil
+
+func togglePolyMode()
+    usePolyMode = not usePolyMode
+    for rec in polyBodies do
+        applyHitMode(rec)
+    end
+    if usePolyMode then
+        btnPolyMode.setLabel('다각형 판정').setActive(true)
+    else
+        btnPolyMode.setLabel('상자 비교').setActive(false)
+    end
+end
+
+func toggleWire()
+    showWire = not showWire
+    for rec in polyBodies do
+        syncWireVisibility(rec)
+    end
+    btnWire.setActive(showWire).setLabel(if showWire then '판정선 ON' else '판정선 OFF')
+end
+
+btnPolyMode = DockBtn(292, 438, 86, 22, '다각형 판정', func() togglePolyMode() end).setActive(true)
+btnWire = DockBtn(384, 438, 84, 22, '판정선 ON', func() toggleWire() end).setActive(true)
+let btnWave = DockBtn(474, 438, 66, 22, '충격파!', func()
+    triggerShockwave(cursorLight.getX(), cursorLight.getY())
+end)
+let btnReset = DockBtn(562, 438, 70, 22, '초기화', func() loadArena(curArena) end)
+
+let allBtns = {btnArenas[0], btnArenas[1], btnArenas[2], btnPolyMode, btnWire, btnWave, btnReset}
+
+let hintTxt = gtext('좌클릭:다각형 투하/발사  Z/X:플리퍼  B:다각형/상자 비교  V:판정선  Space:충격파', '#94a3b8', 12)
+    .setAnchor(0, 0.5).setXY(10, 466).setLayer('ui')
+let countTxt = px.Text('POLY 0', '#fde047').setFont('basic', 12).setAnchor(1, 0.5).setXY(WIDTH - 76, 466).setLayer('ui')
+let fpsTxt = px.Text('FPS --', '#7dd3fc').setFont('basic', 12).setAnchor(1, 0.5).setXY(WIDTH - 10, 466).setLayer('ui')
+
+-- 초기 아레나 로드
+loadArena(0)
+
+-- ---------------------------------------------------------------- 메인 루프
+
+let nextSpawn = 0
+let fpsClock = os.monotonic()
+let fpsCount = 0
+
+func update(dt)
+    let t = px.time()
+    let mx = px.mouseX()
+    let my = px.mouseY()
+    if mx >= 0 and my >= 0 and my < SCENE_H then
+        cursorLight.setXY(mx, my)
+    else
+        cursorLight.setXY(320 + math.sin(t * 44) * 165, 190 + math.cos(t * 62) * 70)
+    end
+
+    -- 1) 핀볼 플리퍼 제어 (아레나 1: Z/← 좌플리퍼, X/→ 우플리퍼)
+    if leftFlipper ~= nil then
+        let lHold = px.down('a') or px.down('left')
+        let lr = leftFlipper.getRot()
+        if lHold then
+            if lr > -28 then leftFlipper.setDrot(-460) else leftFlipper.setRot(-28).setDrot(0) end
+        else
+            if lr < 26 then leftFlipper.setDrot(280) else leftFlipper.setRot(26).setDrot(0) end
+        end
+    end
+    if rightFlipper ~= nil then
+        let rHold = px.down('b') or px.down('right')
+        let rr = rightFlipper.getRot()
+        if rHold then
+            if rr < 28 then rightFlipper.setDrot(460) else rightFlipper.setRot(28).setDrot(0) end
+        else
+            if rr > -26 then rightFlipper.setDrot(-280) else rightFlipper.setRot(-26).setDrot(0) end
+        end
+    end
+
+    -- 2) getHitParts() 판정선 위치·회전 동기화
+    if showWire then
+        for rec in polyBodies do
+            let o = rec.obj
+            let gx = o.getX()
+            let gy = o.getY()
+            let gr = o.getRot()
+            let sx = o.getScaleX()
+            let sy = o.getScaleY()
+            if usePolyMode and rec.wirePoly ~= nil then
+                rec.wirePoly.setXY(gx, gy).setRot(gr).setScaleX(sx).setScaleY(sy)
+            else
+                rec.wireBox.setXY(gx, gy).setRot(gr).setScaleX(sx).setScaleY(sy)
+            end
+        end
+    end
+
+    -- 3) 스파크 & 충격파 링 갱신
+    let nextSparks = {}
+    for sp in sparks do
+        sp.life -= dt
+        if sp.life <= 0 then
+            sp.obj.remove()
+        else
+            let u = sp.life / sp.maxLife
+            sp.obj.setXY(sp.obj.getX() + sp.vx * dt, sp.obj.getY() + sp.vy * dt).setAlpha(u)
+            nextSparks:push(sp)
+        end
+    end
+    sparks = nextSparks
+
+    let nextRings = {}
+    for br in blastRings do
+        br.t += dt * 3.5
+        if br.t >= 1 then
+            br.ring.remove()
+        else
+            br.ring.setScale(0.35 + br.t * 4.5).setAlpha(1 - br.t)
+            nextRings:push(br)
+        end
+    end
+    blastRings = nextRings
+
+    -- 4) 키보드 단축키
+    if px.keyPressed('1') then loadArena(0) end
+    if px.keyPressed('2') then loadArena(1) end
+    if px.keyPressed('3') then loadArena(2) end
+    if px.keyPressed('b') then togglePolyMode() end
+    if px.keyPressed('v') then toggleWire() end
+    if px.keyPressed('r') then loadArena(curArena) end
+    if px.keyPressed('space') then triggerShockwave(cursorLight.getX(), cursorLight.getY()) end
+
+    -- 5) 마우스 인터랙션 (아레나 3에서는 클릭 지점을 향해 8각 철구 발사, 나머지는 다각형 투하!)
+    if px.mousePressed('left') and my >= 22 and my < SCENE_H - 22 and mx >= 22 and mx < WIDTH - 22 then
+        let hitBtn = false
+        for b in allBtns do
+            if b.hitsPoint(mx, my) then hitBtn = true end
+        end
+        if not hitBtn then
+            if curArena == 2 then
+                -- 화면 상단 클릭 위치에서 아치 중앙을 향해 8각 철구 발사
+                let sx = if mx < 320 then 58 else WIDTH - 58
+                let sy = 84
+                let dx = mx - sx
+                let dy = my - sy
+                let d = math.max(1, math.sqrt(dx * dx + dy * dy))
+                spawnDynPoly(5, sx, sy, (dx / d) * 520, (dy / d) * 520 - 80)
+            else
+                spawnDynPoly(nextSpawn, mx, my, rngInt(-50, 50), -30)
+                nextSpawn = (nextSpawn + 1) % 7
+            end
+        end
+    end
+    if px.mousePressed('right') and my >= 0 and my < SCENE_H then
+        triggerShockwave(mx, my)
+    end
+
+    countTxt.setText('POLY {len(polyBodies)}')
+
+    fpsCount += 1
+    let now = os.monotonic()
+    if now - fpsClock >= 0.5 then
+        fpsTxt.setText('FPS {math.floor(fpsCount / (now - fpsClock) + 0.5)}')
+        fpsCount = 0
+        fpsClock = now
+    end
+end
+
+px.run(update)

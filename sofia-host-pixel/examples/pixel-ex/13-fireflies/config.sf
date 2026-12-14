@@ -1,0 +1,6 @@
+-- 13-fireflies: 화면 설정
+const HOST = 'pixel'
+const WIDTH = 480
+const HEIGHT = 320
+const TITLE = '13 반딧불 잡기'
+const BACKGROUND = '#0a1428'
