@@ -335,6 +335,53 @@ function movePath(root, from, toDir) {
   }
 }
 
+const WIN_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
+// Renames a file or folder (`from`) in-place to `newName` inside the opened folder `root`.
+// Supports case-only renames on Windows and never overwrites an existing sibling. → { ok, path, unchanged? } or { error }
+function renamePath(root, from, newName) {
+  if (!root || !from) {
+    return { error: '이름을 바꿀 대상이 정해지지 않았습니다.' };
+  }
+  const trimmed = String(newName || '').trim();
+  if (!trimmed) {
+    return { error: '새 이름을 입력하세요.' };
+  }
+  if (trimmed === '.' || trimmed === '..' || /[\\/]/.test(trimmed)) {
+    return { error: '이름에 경로 구분자(/, \\)나 상위 폴더(..)를 넣을 수 없습니다.' };
+  }
+  if (/[<>:"|?*\x00-\x1f]/.test(trimmed) || (process.platform === 'win32' && (/[. ]$/.test(trimmed) || WIN_RESERVED_NAME.test(trimmed)))) {
+    return { error: '파일 이름에 사용할 수 없는 문자가 들어 있습니다.' };
+  }
+  const key = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const base = path.resolve(root);
+  const src = path.resolve(from);
+  const within = (p, dir) => key(p) === key(dir) || key(p).startsWith(key(dir + path.sep));
+  if (!within(src, base) || key(src) === key(base)) {
+    return { error: '연 폴더 안에서만 이름을 바꿀 수 있습니다.' };
+  }
+  if (!fs.existsSync(src)) {
+    return { error: `${path.basename(src)}: 파일이나 폴더를 찾지 못했습니다.` };
+  }
+  const target = path.join(path.dirname(src), trimmed);
+  if (!within(target, base)) {
+    return { error: '연 폴더 안에서만 이름을 바꿀 수 있습니다.' };
+  }
+  if (src === target) {
+    return { ok: true, path: target, unchanged: true };
+  }
+  const caseOnly = key(src) === key(target);
+  if (!caseOnly && fs.existsSync(target)) {
+    return { error: `${trimmed}: 같은 이름의 파일이나 폴더가 이미 있습니다.` };
+  }
+  try {
+    fs.renameSync(src, target);
+    return { ok: true, path: target };
+  } catch (e) {
+    return { error: `${path.basename(src)}: 이름을 바꾸지 못했습니다 (${e.message})` };
+  }
+}
+
 // Lists example project folders (subfolders holding main.sf) for the 예제 menu (one kind: sofia, pixel, ...).
 function scanExamples(dir) {
   if (!fs.existsSync(dir)) {
@@ -913,6 +960,7 @@ function registerIpc() {
   ipcMain.handle('fs:write', (e, file, text, bom) => writeText(file, text, bom));
   ipcMain.handle('fs:create', (e, dir, name) => createTextFile(dir, name));
   ipcMain.handle('fs:move', (e, root, from, toDir) => movePath(root, from, toDir));
+  ipcMain.handle('fs:rename', (e, root, from, newName) => renamePath(root, from, newName));
   ipcMain.handle('project:create', (e, parentDir, name, template) => createProject(parentDir, name, template));
   ipcMain.handle('examples:list', () => listExamples());
   ipcMain.handle('shell:openExternal', (e, url) => (/^(https?|mailto):/i.test(String(url)) ? shell.openExternal(String(url)).then(() => true) : false));
@@ -952,6 +1000,8 @@ function registerIpc() {
       folder: req && req.folder,
       text: String((req && req.text) || ''),
       images: req && req.images,
+      outputOnly: !!(req && req.outputOnly),
+      fast: !!(req && req.fast),
       session: req && req.session,
       allowBash: !!(req && req.allowBash),
       docsRoot: DOCS_ROOT,

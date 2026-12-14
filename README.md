@@ -23,6 +23,7 @@ pixel 게임, 도트·Shape·복합개체 편집기, Arduino 같은 것은 core�
 - 받은 파일은 같은 릴리스의 `SHA256SUMS.txt`로 확인할 수 있다: `certutil -hashfile sofia-ide-<버전>-win-x64.7z SHA256`.
 - AI 창은 이 PC에 설치하고 로그인한 Claude Code, Gemini CLI 또는 Codex CLI를 부른다. 이 프로그램들은 들어 있지 않다.
 - AI 입력칸에 클립보드 그림을 **Ctrl+V**로 붙여 넣거나, **＋ 그림**을 눌러 파일을 고른다. 탐색기나 IDE의 파일 목록에서 AI 창으로 끌어 놓아도 된다. PNG, JPG, WebP, GIF, BMP를 한 번에 4장까지 첨부할 수 있다(한 장당 5 MB, BMP는 PNG로 변환). 미리보기의 **×**로 뺄 수 있다. 그림만 보내면 설명을 요청한다. Gemini와 agy는 임시 파일을 읽는 도구가 필요하며, 선택한 모델이 그림 입력을 지원해야 한다.
+- 설치한 플러그인이 제공하는 명령은 AI 입력칸에 `/명령 내용`으로 입력한다. 예를 들어 Pixel 플러그인의 `/dotmap 물고기를 32x32로 그려줘`는 새 도트 탭에서 그림을 그린다. 이 요청은 기존 대화와 별도로 처리한다. Gemini 4 Neon의 경우 `agy`는 그림 요청에만 Low를 사용하고 일반 대화에서는 선택한 설정을 유지한다.
 - 호스트(pixel, rp2040 등)는 왼쪽 활동 막대의 호스트 보기에서 고른다. [sofia-host](https://github.com/salesiopark/sofia-host) 목록에서 받을 수 있는 호스트가 보이고, **내려받아 설치**를 누른 뒤 다시 시작하면 된다. (손으로 하려면 각 호스트 저장소 [sofia-host-pixel](https://github.com/salesiopark/sofia-host-pixel/releases), [sofia-host-chaino](https://github.com/salesiopark/sofia-host-chaino/releases)의 릴리스 zip을 `%APPDATA%\Sofia Core IDE\plugins\`에 풀고 호스트 보기에서 설치한다.)
 
 ## 받아서 실행하기 (소스)
@@ -183,6 +184,7 @@ require('<sofia-ide>/app/start.js').startIde({ id: 'core', plugins: [], selftest
 | `addProjectTemplate({ id, label, example? })`, `addRunNote(runner, text)` | 새 프로젝트의 종류(`example`은 이름 칸의 예), 그 실행기로 돌릴 때 출력 창 첫머리의 안내 |
 | `addShortcut(key, f, help?)` | 키(`'Ctrl+Shift+KeyD'`). `help`는 `[쓰는 법, 하는 일]`로 단축키 안내 창에 올라간다 |
 | `addAiPromptExample(text)` | 빈 AI 창에 보일 요청의 예 |
+| `registerAiCommand(name, handler)` | `/name`으로 시작하는 요청을 처리한다. `handler({ argument, folder, signal, stop })`는 `{ prompt, write(text, whole, msgId), finish() }`를 반환한다. `whole`이 참이면 해당 메시지의 전체 내용이 오며 이전 내용이 반복될 수 있다. `finish()`가 돌려주는 완료 문구를 AI 창에 표시한다. 시작과 완료는 비동기 처리할 수 있다. 취소와 오류는 `signal`로 알린다. |
 | `onEditorReady(f)`, `hostApis`, `joinLang`, `copyLib` | 편집기가 만들어질 때, 호스트 모듈의 완성 목록, 언어 연결, `Lib` 복사 |
 | `testHooks` | 자동 시험이 쓸 `window.ideTest`에 더할 것 |
 | `S`, `$`, `state`, `openFile`, `openModal` … | 페이지의 부분(플러그인이 쓰는 것만) |

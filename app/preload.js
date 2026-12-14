@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('sofia', {
   write: (file, text, bom) => ipcRenderer.invoke('fs:write', file, text, bom),
   createFile: (dir, name) => ipcRenderer.invoke('fs:create', dir, name),
   movePath: (root, from, toDir) => ipcRenderer.invoke('fs:move', root, from, toDir),
+  renamePath: (root, from, newName) => ipcRenderer.invoke('fs:rename', root, from, newName),
   createProject: (parentDir, name, template) => ipcRenderer.invoke('project:create', parentDir, name, template),
   listExamples: () => ipcRenderer.invoke('examples:list'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),

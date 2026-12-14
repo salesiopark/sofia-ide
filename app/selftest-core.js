@@ -284,6 +284,41 @@ async function run(win, { SOFIA_ROOT, BUNDLED, python: idePython, core, installD
       expect(await js("document.getElementById('ai-images').hidden"), 'image left in new chat');
     });
 
+    await check('core: selecting a file in the tree and pressing F2 renames it inline and updates open tabs', async () => {
+      const oldFile = path.join(proj, 'old_name.sf');
+      const newFile = path.join(proj, 'new_name.sf');
+      fs.writeFileSync(oldFile, "print('rename ok')\n", 'utf8');
+      await js(`ideTest.openFolder(${JSON.stringify(proj)})`);
+      await until(`[...document.querySelectorAll('#tree .row')].some((r) => r.dataset.path === ${JSON.stringify(oldFile)})`, 5000);
+      await js(`[...document.querySelectorAll('#tree .row')].find((r) => r.dataset.path === ${JSON.stringify(oldFile)}).click()`);
+      await until(`ideTest.activePath() === ${JSON.stringify(oldFile)}`, 5000);
+      const isSelected = await js(`[...document.querySelectorAll('#tree .row')].find((r) => r.dataset.path === ${JSON.stringify(oldFile)}).classList.contains('selected')`);
+      expect(isSelected, 'clicked tree row did not get .selected');
+
+      // Press F2 -> inline input appears with basename selected before extension, Escape cancels
+      await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', code: 'F2', bubbles: true, cancelable: true }))");
+      await until("document.querySelector('#tree .tree-rename-input') !== null", 3000);
+      const selInfo = await js("(() => { const i = document.querySelector('#tree .tree-rename-input'); return { val: i.value, s: i.selectionStart, e: i.selectionEnd }; })()");
+      expect(selInfo.val === 'old_name.sf' && selInfo.s === 0 && selInfo.e === 8, `unexpected rename selection: ${JSON.stringify(selInfo)}`);
+      await js("document.querySelector('#tree .tree-rename-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))");
+      await until("document.querySelector('#tree .tree-rename-input') === null", 3000);
+      expect(fs.existsSync(oldFile), 'Escape should not rename the file');
+
+      // Press F2 again -> type new name and Enter -> renames file on disk, updates tree and open tab
+      await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', code: 'F2', bubbles: true, cancelable: true }))");
+      await until("document.querySelector('#tree .tree-rename-input') !== null", 3000);
+      await js("(() => { const i = document.querySelector('#tree .tree-rename-input'); i.value = 'new_name.sf'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true })); })()");
+      await until(`ideTest.activePath() === ${JSON.stringify(newFile)}`, 5000);
+      expect(!fs.existsSync(oldFile) && fs.existsSync(newFile), 'file was not renamed on disk');
+      expect(fs.readFileSync(newFile, 'utf8') === "print('rename ok')\n", 'renamed file contents changed');
+      await until(`[...document.querySelectorAll('#tree .row')].some((r) => r.dataset.path === ${JSON.stringify(newFile)} && r.classList.contains('selected'))`, 5000);
+
+      // Duplicate name rejection leaves renamed file intact
+      const dupOk = await js(`ideTest.renameInTree(${JSON.stringify(newFile)}, 'main.sf')`);
+      expect(!dupOk && fs.existsSync(newFile), 'duplicate rename should fail safely');
+      await js('ideTest.closeAllTabs()');
+    });
+
     // ---- the activity bar and the plugin packages. The checks run with the test packages of core/test/fixtures/plugins:
     // demo (installed: a host and a library), broken (installed, but its code throws), extra (listed, not installed)
     const sideShown = () => js(`(() => { const s = ideTest.sideView(); const on = [...document.querySelectorAll('#activitybar .ab-btn.on')].map((b) => b.dataset.view);

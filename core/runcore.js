@@ -305,7 +305,7 @@ function parseDiagnostics(text, rootDir) {
 function planRun({ file, rootDir, runner, python, tools, hostArgs = [] }) {
   const py = (...args) => ['-X', 'utf8', ...args];
   if (HOSTS[runner]) {
-    return { runner, rootDir, file, steps: [hostStep(python, tools[runner], file, rootDir, hostArgs)], tools, python, hostArgs };
+    return { runner, rootDir, file, steps: [hostStep(python, tools[runner], file, rootDir, hostArgs, HOSTS[runner])], tools, python, hostArgs };
   }
   if (runner === 'c') {
     const sfc = sfcPathFor(file, rootDir);
@@ -326,8 +326,8 @@ function planRun({ file, rootDir, runner, python, tools, hostArgs = [] }) {
   };
 }
 
-function hostStep(python, tool, file, rootDir, hostArgs = []) {
-  return { cmd: python, args: ['-X', 'utf8', tool, ...hostArgs, file], cwd: rootDir };
+function hostStep(python, tool, file, rootDir, hostArgs = [], host = null) {
+  return { cmd: python, args: ['-X', 'utf8', tool, ...hostArgs, file], cwd: rootDir, stop: host && host.stop ? host.stop : null };
 }
 
 // ---------------------------------------------------------------- the processes
@@ -372,6 +372,57 @@ function killTree(child, wait = 5000) {
 //   onOutput(text, stream)   what to show ('stdout' or 'stderr')
 //   input                    'none': input() gets nil at once (no input box: the VS Code output panel);
 //                            'pipe': send(line) gives it lines, endInput() ends them
+// Graceful stop for hosts that own a serial/hardware connection (e.g. Chaino):
+// sends a stop signal line on stdin and waits up to waitMs for the host process to forward
+// PKT_STOP to the board and exit cleanly; falls back to killTree() if it does not exit in time.
+function stopProcess(child, stopCfg) {
+  if (!stopCfg || typeof stopCfg.stdinLine !== 'string' || !child.stdin || !child.stdin.writable) {
+    return killTree(child).then(() => ({ graceful: false, code: null, timedOut: false, stderr: '' }));
+  }
+  const waitMs = typeof stopCfg.waitMs === 'number' && stopCfg.waitMs > 0 ? stopCfg.waitMs : 3500;
+  return new Promise((resolve) => {
+    let settled = false;
+    let stopStderr = '';
+    const onErr = (chunk) => {
+      stopStderr += chunk;
+    };
+    if (child.stderr) {
+      child.stderr.on('data', onErr);
+    }
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.removeListener('close', onClose);
+      if (child.stderr) {
+        child.stderr.removeListener('data', onErr);
+      }
+    };
+    const onClose = (code) => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolve({ graceful: true, code, timedOut: false, stderr: stopStderr });
+      }
+    };
+    child.once('close', onClose);
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        killTree(child).then(() => resolve({ graceful: false, code: null, timedOut: true, stderr: stopStderr }));
+      }
+    }, waitMs);
+    try {
+      child.stdin.write(stopCfg.stdinLine + '\n');
+    } catch (_) {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        killTree(child).then(() => resolve({ graceful: false, code: null, timedOut: false, stderr: stopStderr }));
+      }
+    }
+  });
+}
+
 class Runner {
   constructor({ onOutput, input = 'none', env } = {}) {
     this.onOutput = onOutput || (() => {});
@@ -379,6 +430,7 @@ class Runner {
     this.env = env;
     this.seq = 0;                 // the newest run; an older one's results are dropped
     this.child = null;            // the process of the step going on
+    this.childStop = null;        // optional graceful stop contract of the current step
   }
 
   get busy() {
@@ -386,15 +438,45 @@ class Runner {
   }
 
   // Ends the run going on, if any. Resolves when its processes are gone.
+  // For hosts with a graceful stop contract, reports failure details if the host did not confirm stop cleanly.
   async stop() {
     this.seq += 1;
     const child = this.child;
+    const stopCfg = this.childStop;
     this.child = null;
-    if (child) {
+    this.childStop = null;
+    if (!child) {
+      return false;
+    }
+    if (!stopCfg) {
       await killTree(child);
       return true;
     }
-    return false;
+    const res = await stopProcess(child, stopCfg);
+    if (!res.graceful || res.code !== 0) {
+      const stderr = (res.stderr || '').trim();
+      const partial = !!(res.graceful && typeof stopCfg.warnExitCode === 'number' && res.code === stopCfg.warnExitCode);
+      const message = partial
+        ? ((stopCfg && stopCfg.warnMessage) || `Host stopped with cleanup warning (exit ${res.code}).`)
+        : ((stopCfg && stopCfg.failMessage)
+          || (res.timedOut
+            ? 'Host process did not confirm stop in time and was terminated.'
+            : `Host process failed to confirm stop cleanly (exit ${res.code}).`));
+      if (stderr) {
+        this.onOutput(stderr + '\n', 'stderr');
+      }
+      this.onOutput(message + '\n', 'stderr');
+      return {
+        stopped: true,
+        ok: false,
+        partial,
+        code: res.code,
+        timedOut: res.timedOut,
+        stderr,
+        message,
+      };
+    }
+    return true;
   }
 
   // A line for input() of the console program running now (input 'pipe').
@@ -453,7 +535,7 @@ class Runner {
         }
         err.text = '';
         runner = hostId;
-        code = await this._step(hostStep(plan.python, plan.tools[hostId], plan.file, plan.rootDir, plan.hostArgs), err, id, show, hooks);
+        code = await this._step(hostStep(plan.python, plan.tools[hostId], plan.file, plan.rootDir, plan.hostArgs, HOSTS[hostId]), err, id, show, hooks);
         return true;
       }
       return false;
@@ -508,6 +590,7 @@ class Runner {
         return;
       }
       this.child = child;
+      this.childStop = step.stop || null;
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', (chunk) => {
@@ -534,12 +617,14 @@ class Runner {
         }
         if (this.child === child) {
           this.child = null;
+          this.childStop = null;
         }
         resolve(null);
       });
       child.on('close', (code) => {
         if (this.child === child) {
           this.child = null;
+          this.childStop = null;
         }
         if (!failed) {
           resolve(id === this.seq ? code : null);

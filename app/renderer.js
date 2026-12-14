@@ -14,6 +14,7 @@
     mdLast: false,          // a .md tab was last left in 보기 (true) or 편집: the next one opens so
     tabs: [],               // { path, model, saved, bom, el, view }
     active: null,
+    selectedTreePath: null, // the row currently selected in #tree (for F2 rename & keyboard nav)
     run: null,              // { id, runner, name, rel, rootDir } while a run goes on
     runId: 0,               // the newest run: output of an older one is not shown
     problems: [],           // { file, line, severity, message }
@@ -134,6 +135,7 @@
   const projectTemplates = [{ id: 'console', label: '콘솔 (main.sf)' }];    // the new-project dialog's kinds; the plugins add theirs
   const runNotes = {};                  // a runner's id -> a line the output gets when a run on it begins (a game's window)
   const aiPromptExamples = [];          // what a request to the AI may look like, as the plugins say (the empty AI window shows them)
+  const aiCommands = new Map();
   const shortcutHelp = [];              // [key, what it does]: the rows the plugins' shortcuts add to the help (after Ctrl+B / Ctrl+J)
   const hostApis = [];                  // { module, prefix, api }: a host's module for completion, joined to the standard library's
   const editorReadyHooks = [];          // run when the editor has been made (boot): a plugin may read what it needs then
@@ -178,8 +180,10 @@
       bar.appendChild(el);
     }
     $('welcome').hidden = state.tabs.length > 0;
+    const lowSel = state.selectedTreePath ? state.selectedTreePath.toLowerCase() : null;
     for (const row of document.querySelectorAll('#tree .row')) {
       row.classList.toggle('active', !!state.active && row.dataset.path === state.active.path);
+      row.classList.toggle('selected', !!lowSel && row.dataset.path.toLowerCase() === lowSel);
     }
     updateTarget();
   }
@@ -586,6 +590,42 @@
 
   // ---------------------------------------------------------------- folder tree
 
+  let treeRenaming = false;
+
+  function selectTreePath(p) {
+    state.selectedTreePath = p || null;
+    const lowSel = state.selectedTreePath ? state.selectedTreePath.toLowerCase() : null;
+    for (const row of document.querySelectorAll('#tree .row')) {
+      row.classList.toggle('selected', !!lowSel && row.dataset.path.toLowerCase() === lowSel);
+    }
+  }
+
+  function findTreeRow(targetPath) {
+    if (!targetPath) {
+      return null;
+    }
+    const want = targetPath.toLowerCase();
+    return [...document.querySelectorAll('#tree .row')]
+      .find((r) => r.offsetParent !== null && r.dataset.path.toLowerCase() === want) || null;
+  }
+
+  function getRenameTargetPath() {
+    if (!state.folder || !state.showSidebar || state.sideView !== 'files') {
+      return null;
+    }
+    const selRow = findTreeRow(state.selectedTreePath);
+    if (selRow) {
+      return selRow.dataset.path;
+    }
+    if (state.active) {
+      const actRow = findTreeRow(state.active.path);
+      if (actRow) {
+        return actRow.dataset.path;
+      }
+    }
+    return null;
+  }
+
   // `open`: the folders (paths) to show opened, for a refresh that keeps what the user had opened
   async function renderDir(dir, box, depth, open = null) {
     const entries = await S.list(dir);
@@ -593,9 +633,13 @@
     if (entries.error) {
       return;
     }
+    const lowSel = state.selectedTreePath ? state.selectedTreePath.toLowerCase() : null;
     for (const e of entries) {
       const row = document.createElement('div');
-      row.className = 'row' + (e.dir && e.name === 'build' ? ' generated' : '') + (e.name.endsWith('.sf') ? ' sf' : '');
+      row.className = 'row'
+        + (e.dir && e.name === 'build' ? ' generated' : '')
+        + (e.name.endsWith('.sf') ? ' sf' : '')
+        + (lowSel && e.path.toLowerCase() === lowSel ? ' selected' : '');
       row.style.paddingLeft = `${6 + depth * 14}px`;
       row.dataset.path = e.path;
       row.draggable = true;                  // (a drag onto a folder moves it: initTreeDrag)
@@ -615,6 +659,10 @@
           await renderDir(e.path, kids, depth + 1, open);
         }
         row.addEventListener('click', async () => {
+          if (row.classList.contains('renaming')) {
+            return;
+          }
+          selectTreePath(e.path);
           kids.hidden = !kids.hidden;
           twisty.textContent = kids.hidden ? '▸' : '▾';
           if (!kids.hidden) {
@@ -622,7 +670,13 @@
           }
         });
       } else {
-        row.addEventListener('click', () => openFile(e.path));
+        row.addEventListener('click', () => {
+          if (row.classList.contains('renaming')) {
+            return;
+          }
+          selectTreePath(e.path);
+          openFile(e.path);
+        });
         const claimed = fileHandlers.find((h) => h.test(e.name, {}));
         if (claimed && claimed.title) {
           row.title = claimed.title;       // (what a click opens it in, when the handler says)
@@ -631,12 +685,10 @@
     }
   }
 
-  // ---- moving by the mouse: a row dragged onto a folder (or onto a file: its folder; onto the empty part: the opened folder)
+  // ---- moving and renaming in the tree: shared safe relocation (BUG-14 / BUG-16 / BUG-17)
 
-  // Moves `from` (a file or folder of the tree) into the folder `toDir`. Tabs of the moved files are saved, closed and
-  // opened again at the new place (the active one last, so it stays the active one). → true when it was moved
-  async function moveInTree(from, toDir) {
-    // BUG-16: serialize moves to prevent re-entrant path/tab races
+  async function relocateInTree(from, performFs, labels) {
+    // BUG-16: serialize moves/renames to prevent re-entrant path/tab races
     if (state._moving) {
       return false;
     }
@@ -664,7 +716,7 @@
       const affected = state.tabs.filter((t) => low(t.path) === low(from) || low(t.path).startsWith(`${low(from)}\\`));
       const activePath = state.active && affected.includes(state.active) ? state.active.path : null;
       // BUG-17: only save tabs that actually have pending changes (saveAlways or dirty);
-      // never trigger format-conversion writes on unedited interlaced/oversized PNGs during move
+      // never trigger format-conversion writes on unedited interlaced/oversized PNGs during move/rename
       for (const t of affected) {
         if (!state.tabs.includes(t)) {
           continue;
@@ -672,25 +724,25 @@
         const kind = kindOf(t);
         if ((kind && kind.saveAlways) || isDirty(t)) {
           if (!(await save(t))) {
-            appendOutput(`옮기지 않았습니다: ${t.path}를 저장하지 못했습니다.\n`, 'stderr');
+            appendOutput(`${labels.aborted}: ${t.path}를 저장하지 못했습니다.\n`, 'stderr');
             showPanel('output');
             return false;
           }
         }
       }
-      // BUG-14: check remaining dirty/incomplete tabs and handle user cancel BEFORE moving on disk
+      // BUG-14: check remaining dirty/incomplete tabs and handle user cancel BEFORE mutating disk
       const stillOpen = affected.filter((t) => state.tabs.includes(t));
       const confirmedDiscard = new Set();
       for (const t of stillOpen) {
         if (isDirty(t)) {
-          if (!window.confirm(`${t.path}\n\n저장하지 않은 변경이 있습니다. 저장하지 않고 옮길까요?`)) {
+          if (!window.confirm(`${t.path}\n\n저장하지 않은 변경이 있습니다. ${labels.confirmDiscard}`)) {
             return false;
           }
           confirmedDiscard.add(t);
         }
       }
-      // BUG-16: lock affected tabs before S.movePath so auto-save/draft/close cannot race with the old path,
-      // and snapshot edit sequence so edits made during await S.movePath are preserved instead of discarded
+      // BUG-16: lock affected tabs before disk rename so auto-save/draft/close cannot race with the old path,
+      // and snapshot edit sequence so edits made during await are preserved instead of discarded
       const snapBefore = new Map();
       for (const t of stillOpen) {
         snapBefore.set(t, editSeqOf(t));
@@ -701,11 +753,14 @@
           kind.setMoving(t, true);
         }
       }
-      const r = await S.movePath(state.folder, from, toDir);
+      const r = await performFs();
       if (r.error) {
-        appendOutput(`옮기지 못했습니다: ${r.error}\n`, 'stderr');
+        appendOutput(`${labels.failed}: ${r.error}\n`, 'stderr');
         showPanel('output');
         return false;
+      }
+      if (r.unchanged) {
+        return true;
       }
       const now = (p) => r.path + p.slice(from.length);
       const reopenPaths = [];
@@ -720,7 +775,6 @@
         const kind = kindOf(t);
         const editedDuringMove = isDirty(t) && (!confirmedDiscard.has(t) || editSeqOf(t) !== snapBefore.get(t));
         if (editedDuringMove) {
-          // BUG-16: preserve edits made during await S.movePath by rebinding the live tab to newPath
           if (kind && kind.repath) {
             kind.repath(t, newPath);
             t.path = newPath;
@@ -736,7 +790,7 @@
             }
           } else {
             unlockTab(t);
-            if (window.confirm(`${newPath}\n\n이동 중 변경이 생겼습니다. 변경을 버리고 다시 열까요?`)) {
+            if (window.confirm(`${newPath}\n\n작업 중 변경이 생겼습니다. 변경을 버리고 다시 열까요?`)) {
               await closeTab(t, { force: true });
               reopenPaths.push(oldPath);
             } else {
@@ -747,13 +801,22 @@
             }
           }
         } else {
-          // Clean tab (or user already confirmed discarding prior state): close without re-saving at old path
           unlockTab(t);
           await closeTab(t, { force: true });
           reopenPaths.push(oldPath);
         }
       }
-      await refreshTree();
+      if (state.selectedTreePath && (low(state.selectedTreePath) === low(from) || low(state.selectedTreePath).startsWith(`${low(from)}\\`))) {
+        state.selectedTreePath = now(state.selectedTreePath);
+      }
+      if (state.problems.length) {
+        state.problems = state.problems.map((p) => (
+          low(p.file) === low(from) || low(p.file).startsWith(`${low(from)}\\`)
+            ? Object.assign({}, p, { file: now(p.file) })
+            : p
+        ));
+      }
+      await refreshTree({ remapFrom: from, remapTo: r.path });
       for (const p of reopenPaths) {
         if (p !== activePath) {
           await openFile(now(p));
@@ -767,7 +830,7 @@
       renderTabs();
       updateStatus();
       const note = /\.sf$/i.test(from) || !/\.[^\\/.]+$/.test(from) ? ' (import 경로를 확인하세요)' : '';
-      appendOutput(`옮겼습니다: ${rel(from)} → ${rel(r.path)}${note}\n`, 'info');
+      appendOutput(`${labels.done}: ${rel(from)} → ${rel(r.path)}${note}\n`, 'info');
       return true;
     } finally {
       for (const t of locked) {
@@ -775,6 +838,129 @@
       }
       state._moving = false;
     }
+  }
+
+  // Moves `from` (a file or folder of the tree) into the folder `toDir`. Tabs of the moved files are saved, closed and
+  // opened again at the new place (the active one last, so it stays the active one). → true when it was moved
+  function moveInTree(from, toDir) {
+    return relocateInTree(from, () => S.movePath(state.folder, from, toDir), {
+      aborted: '옮기지 않았습니다',
+      confirmDiscard: '저장하지 않고 옮길까요?',
+      failed: '옮기지 못했습니다',
+      done: '옮겼습니다',
+    });
+  }
+
+  // Renames `from` (a file or folder of the tree) in-place to `newName`. → true when it was renamed
+  function renameInTree(from, newName) {
+    return relocateInTree(from, () => S.renamePath(state.folder, from, newName), {
+      aborted: '이름을 바꾸지 않았습니다',
+      confirmDiscard: '저장하지 않고 이름을 바꿀까요?',
+      failed: '이름을 바꾸지 못했습니다',
+      done: '이름을 바꿨습니다',
+    });
+  }
+
+  // Inline F2 rename right on the selected row of #tree (Enter to commit, Escape to cancel, blur to commit)
+  function startInlineRename(targetPath = getRenameTargetPath()) {
+    if (treeRenaming || state._moving || !targetPath) {
+      return false;
+    }
+    const row = findTreeRow(targetPath);
+    if (!row) {
+      return false;
+    }
+    selectTreePath(targetPath);
+    row.scrollIntoView({ block: 'nearest' });
+
+    const oldName = targetPath.slice(Math.max(targetPath.lastIndexOf('\\'), targetPath.lastIndexOf('/')) + 1);
+    const twisty = row.querySelector('.twisty');
+    const isDir = row.dataset.dir === '1';
+
+    treeRenaming = true;
+    row.draggable = false;
+    row.classList.add('renaming');
+    row.textContent = '';
+    if (twisty) {
+      row.appendChild(twisty);
+    }
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'tree-rename-input';
+    input.value = oldName;
+    input.setAttribute('aria-label', '새 파일 이름');
+    row.appendChild(input);
+
+    let done = false;
+    const finish = (commit) => {
+      if (done) {
+        return;
+      }
+      done = true;
+      const nextName = input.value.trim();
+      row.textContent = '';
+      if (twisty) {
+        row.appendChild(twisty);
+      }
+      row.appendChild(document.createTextNode(oldName));
+      row.classList.remove('renaming');
+      row.draggable = true;
+      treeRenaming = false;
+      if (commit && nextName && nextName !== oldName) {
+        renameInTree(targetPath, nextName);
+      }
+    };
+
+    input.addEventListener('click', (ev) => ev.stopPropagation());
+    input.addEventListener('mousedown', (ev) => ev.stopPropagation());
+    input.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        finish(false);
+      } else if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) {
+        ev.preventDefault();
+        finish(true);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+
+    input.focus();
+    const dot = !isDir ? oldName.lastIndexOf('.') : -1;
+    input.setSelectionRange(0, dot > 0 ? dot : oldName.length);
+    return true;
+  }
+
+  function initTreeKeys() {
+    const tree = $('tree');
+    tree.tabIndex = 0;
+    tree.addEventListener('keydown', (ev) => {
+      if (treeRenaming) {
+        return;
+      }
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        const rows = [...tree.querySelectorAll('.row')].filter((r) => r.offsetParent !== null);
+        if (!rows.length) {
+          return;
+        }
+        ev.preventDefault();
+        const curIdx = state.selectedTreePath
+          ? rows.findIndex((r) => r.dataset.path.toLowerCase() === state.selectedTreePath.toLowerCase())
+          : -1;
+        const nextIdx = curIdx < 0
+          ? (ev.key === 'ArrowDown' ? 0 : rows.length - 1)
+          : Math.max(0, Math.min(rows.length - 1, curIdx + (ev.key === 'ArrowDown' ? 1 : -1)));
+        selectTreePath(rows[nextIdx].dataset.path);
+        rows[nextIdx].scrollIntoView({ block: 'nearest' });
+      } else if (ev.key === 'Enter' && state.selectedTreePath) {
+        const row = findTreeRow(state.selectedTreePath);
+        if (row) {
+          ev.preventDefault();
+          row.click();
+        }
+      }
+    });
   }
 
   function initTreeDrag() {
@@ -882,12 +1068,14 @@
       return false;
     }
     if (state.folder && state.folder !== dir) {
+      if (ai.command) stopAi();
       clearAiImages();
     }
     state.folder = dir;
     state.project = entries.some((e) => !e.dir && e.name === 'main.sf') ? `${dir}\\main.sf` : null;
     $('folder-name').textContent = dir.slice(dir.lastIndexOf('\\') + 1);
     $('folder-name').title = dir;
+    state.selectedTreePath = null;
     await renderDir(dir, $('tree'), 0);
     S.folderOpened(dir).then((list) => {
       if (Array.isArray(list)) {
@@ -985,16 +1173,26 @@
     updateStatus();
   }
 
-  async function refreshTree() {
+  async function refreshTree(opts = null) {
     if (!state.folder) {
       return;
     }
     const entries = await S.list(state.folder);
     if (!entries.error) {
       state.project = entries.some((e) => !e.dir && e.name === 'main.sf') ? `${state.folder}\\main.sf` : null;
-      // the folders the user had opened stay open (those that are gone are skipped), and the scroll stays
+      // the folders the user had opened stay open (remapped if a folder was renamed/moved), and the scroll stays
+      const low = (p) => p.toLowerCase();
+      const remapFrom = opts && opts.remapFrom ? opts.remapFrom : null;
+      const remapTo = opts && opts.remapTo ? opts.remapTo : null;
       const open = new Set([...document.querySelectorAll('#tree .row[data-dir]')]
-        .filter((r) => r.nextElementSibling && !r.nextElementSibling.hidden).map((r) => r.dataset.path));
+        .filter((r) => r.nextElementSibling && !r.nextElementSibling.hidden)
+        .map((r) => {
+          const p = r.dataset.path;
+          if (remapFrom && remapTo && (low(p) === low(remapFrom) || low(p).startsWith(`${low(remapFrom)}\\`))) {
+            return remapTo + p.slice(remapFrom.length);
+          }
+          return p;
+        }));
       const scroll = $('tree').scrollTop;
       await renderDir(state.folder, $('tree'), 0, open);
       $('tree').scrollTop = scroll;
@@ -1203,8 +1401,22 @@
     }
     state.run = null;
     state.runId = -1;
-    await S.stop();
-    appendOutput('■ 멈춤\n', 'info');
+    const res = await S.stop();
+    if (res && typeof res === 'object' && res.ok === false) {
+      if (res.stderr) {
+        appendOutput(res.stderr + (res.stderr.endsWith('\n') ? '' : '\n'), 'stderr');
+      }
+      if (res.message) {
+        appendOutput(res.message + '\n', 'stderr');
+      }
+      if (res.partial) {
+        appendOutput('■ 멈춤 (경고: 원격 장치 정리 실패 — 출력 유지 가능)\n', 'stderr');
+      } else {
+        appendOutput('■ 멈춤 실패 (보드 상태를 확인해 주세요)\n', 'stderr');
+      }
+    } else {
+      appendOutput('■ 멈춤\n', 'info');
+    }
     setRunning(false);
     return true;
   }
@@ -2505,6 +2717,153 @@
     return `${s}]\n\n`;
   }
 
+  // Plugin commands own a single response, including any playback after the CLI exits.
+  // Keep their prompts, structured output and session IDs out of the normal conversation.
+  function stopAi(reason, opts = {}) {
+    const cmd = ai.command;
+    if (cmd) {
+      if (opts && opts.keepPartial) cmd.keepPartial = true;
+      if (reason instanceof Error) cmd.error = reason.message;
+      if (cmd.controller.signal.aborted) return;
+      cmd.controller.abort();
+      if (!cmd.sent || cmd.ended) return;
+    }
+    S.aiStop();
+  }
+
+  const aiCmdPopup = { items: [], index: 0 };
+
+  function hideAiCmdPopup() {
+    aiCmdPopup.items = [];
+    aiCmdPopup.index = 0;
+    const pop = $('ai-cmd-popup');
+    if (pop) {
+      pop.hidden = true;
+      pop.textContent = '';
+    }
+  }
+
+  function renderAiCmdPopup() {
+    const pop = $('ai-cmd-popup');
+    if (!pop) return;
+    if (!aiCmdPopup.items.length) {
+      pop.hidden = true;
+      pop.textContent = '';
+      return;
+    }
+    pop.textContent = '';
+    aiCmdPopup.items.forEach((item, i) => {
+      const row = document.createElement('div');
+      row.className = 'ai-cmd-item' + (i === aiCmdPopup.index ? ' on' : '');
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(i === aiCmdPopup.index));
+      row.dataset.cmd = item.name;
+      const head = document.createElement('div');
+      head.className = 'ai-cmd-head';
+      const nm = document.createElement('span');
+      nm.className = 'ai-cmd-name';
+      nm.textContent = '/' + item.name;
+      head.append(nm);
+      if (item.usage) {
+        const u = document.createElement('span');
+        u.className = 'ai-cmd-usage';
+        u.textContent = item.usage;
+        head.append(u);
+      }
+      row.append(head);
+      if (item.description) {
+        const d = document.createElement('div');
+        d.className = 'ai-cmd-desc';
+        d.textContent = item.description;
+        row.append(d);
+      }
+      row.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        applyAiCmdPopup(i);
+      });
+      pop.append(row);
+    });
+    pop.hidden = false;
+  }
+
+  function updateAiCmdPopup() {
+    const box = $('ai-input');
+    if (!box || ai.running || !aiCommands.size) {
+      hideAiCmdPopup();
+      return;
+    }
+    const v = box.value;
+    const m = /^\/([a-z][\w-]*)?$/i.exec(v);
+    if (!m) {
+      hideAiCmdPopup();
+      return;
+    }
+    const prefix = (m[1] || '').toLowerCase();
+    const items = [];
+    for (const [name, entry] of aiCommands.entries()) {
+      if (!prefix || name.startsWith(prefix)) {
+        items.push({ name, ...entry });
+      }
+    }
+    aiCmdPopup.items = items;
+    if (aiCmdPopup.index >= items.length) aiCmdPopup.index = 0;
+    renderAiCmdPopup();
+  }
+
+  function applyAiCmdPopup(idx = aiCmdPopup.index) {
+    const item = aiCmdPopup.items[idx];
+    if (!item) return false;
+    const box = $('ai-input');
+    box.value = `/${item.name} `;
+    hideAiCmdPopup();
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    return true;
+  }
+
+  async function commandEvent(cmd, ev) {
+    const signal = cmd.controller.signal;
+    if (ev.kind !== 'end') {
+      if (signal.aborted) return;
+      try {
+        if (ev.kind === 'text' || ev.kind === 'textFull') {
+          cmd.received = true;
+          cmd.job.write(ev.text, ev.kind === 'textFull', ev.msgId);
+        } else if (ev.kind === 'result') {
+          if (!ev.ok) throw new Error(ev.text || 'AI 요청에 실패했습니다.');
+          if (!cmd.received && ev.text) cmd.job.write(ev.text, true, 'result');
+        }
+      } catch (err) {
+        cmd.error = err.message;
+        stopAi();
+      }
+      return;
+    }
+    cmd.ended = true;
+    // a command's closing message: text, or { text, level: 'warn' } for one to be noticed
+    const note = (message, fallback) => {
+      if (message && typeof message === 'object') aiNote(message.text || fallback, message.level === 'warn' ? 'warn' : '');
+      else aiNote(message || fallback);
+    };
+    try {
+      if (cmd.keepPartial && typeof cmd.job.keepPartial === 'function') {
+        note(await cmd.job.keepPartial(), '✓ 여기까지 적용했습니다.');
+      } else {
+        if (cmd.error) throw new Error(cmd.error);
+        if (ev.stopped || signal.aborted) throw new Error('요청을 취소했습니다.');
+        if (ev.code !== 0) throw new Error(ev.stderr || `AI 실행 오류 (${ev.code})`);
+        note(await cmd.job.finish(), '✓ 끝');
+      }
+    } catch (err) {
+      cmd.controller.abort();
+      aiNote(cmd.error || err.message, 'warn');
+    } finally {
+      ai.command = null;
+      ai.running = false;
+      aiButtons();
+    }
+  }
+
   async function aiSend(given) {
     const box = $('ai-input');
     const draft = given !== undefined ? given : box.value;
@@ -2530,12 +2889,29 @@
       ai.session = null;
       ai.folder = state.folder;
     }
+    hideAiCmdPopup();
+    const match = /^\/([a-z][\w-]*)(?:\s+|$)/i.exec(text);
+    const entry = match && aiCommands.get(match[1].toLowerCase());
+    if (match && !entry) {
+      const avail = [...aiCommands.keys()].map((k) => '/' + k);
+      const hint = avail.length ? ` 사용 가능한 명령: ${avail.join(', ')}` : ' 현재 열린 환경에 등록된 명령이 없습니다.';
+      aiNote(`알 수 없는 명령입니다: /${match[1]}.${hint}`, 'warn');
+      return false;
+    }
+    const handler = entry ? entry.handler : null;
+    const cmd = handler ? { controller: new AbortController() } : null;
+    ai.command = cmd;
     ai.running = true;                           // (no second request while this one is being prepared)
     ai.started = Date.now();
     aiButtons();
     let r;
     try {
-      const dirty = state.tabs.filter(isDirty);
+      if (cmd) {
+        const { signal } = cmd.controller;
+        cmd.job = await handler({ argument: text.slice(match[0].length), folder: state.folder, signal, stop: stopAi, provider: ai.provider });
+        if (signal.aborted) throw new Error('요청을 취소했습니다.');
+      }
+      const dirty = cmd ? [] : state.tabs.filter(isDirty);
       if (dirty.length) {
         await saveAll();
         aiNote(`저장하지 않은 파일 ${dirty.length}개를 먼저 저장했습니다(AI는 디스크의 파일을 읽습니다).`);
@@ -2543,20 +2919,27 @@
       if (state.folder !== ai.folder || images.some((item) => !ai.images.includes(item))) {
         throw new Error('프로젝트나 첨부 그림이 바뀌었습니다. 확인 후 다시 보내 주세요.');
       }
+      const extraImages = (cmd && Array.isArray(cmd.job.images)) ? cmd.job.images : [];
+      const sendImages = [...extraImages, ...images.map((item) => item.url)].slice(0, ai.imageLimits.count);
+      if (cmd) cmd.sent = true;
       r = await S.aiSend({
         provider: ai.provider,
         model: ai.selectedModels[ai.provider] || '',
         folder: state.folder,
-        text: aiContext() + (text || '첨부한 그림을 설명해 주세요.'),
-        images: images.map((item) => item.url),
+        text: cmd ? cmd.job.prompt : aiContext() + (text || '첨부한 그림을 설명해 주세요.'),
+        outputOnly: !!cmd,
+        fast: !!cmd?.job.fast,
+        images: sendImages,
         effort: ai.provider === 'codex' ? ai.codexEffort : '',
-        session: ai.session,
-        allowBash: $('ai-allow-bash').checked,
+        session: cmd ? null : ai.session,
+        allowBash: !cmd && $('ai-allow-bash').checked,
       });
     } catch (err) {
       r = { error: err.message };
     }
     if (!r || r.error) {
+      if (cmd) cmd.controller.abort();
+      ai.command = null;
       ai.running = false;
       aiNote(r ? r.error : 'AI를 시작하지 못했습니다.', 'error');
       aiButtons();
@@ -2574,6 +2957,12 @@
       renderAiImages();
     }
     aiAdd(u);
+    if (cmd && cmd.job.notice) aiNote(String(cmd.job.notice));
+    if (cmd && r.model && r.model !== ai.selectedModels[ai.provider]) {
+      aiNote(`이번 요청은 ${r.model}로 처리합니다.`);
+    } else if (cmd && ai.provider === 'codex' && r.effort && r.effort !== ai.codexEffort) {
+      aiNote(`이번 요청은 추론 강도 ${r.effort}로 처리합니다.`);
+    }
     $('ai-log').scrollTop = $('ai-log').scrollHeight;
     if (given === undefined && box.value === draft) {
       box.value = '';
@@ -2585,6 +2974,7 @@
   }
 
   async function aiEvent(ev) {
+    if (ai.command) return commandEvent(ai.command, ev);
     if (ev.kind === 'session') {
       if (ev.id) {
         ai.session = ev.id;
@@ -2937,6 +3327,7 @@
         { id: 'file.closeTab', label: '탭 닫기', shortcut: 'Ctrl+W', enabled: !!state.active, action: () => state.active && closeTab(state.active) },
         { id: 'file.closeAll', label: '모든 탭 닫기', enabled: state.tabs.length > 0, action: closeAllTabs },
         { sep: true },
+        { id: 'file.rename', label: '이름 바꾸기', shortcut: 'F2', enabled: !!getRenameTargetPath(), action: () => startInlineRename() },
         { id: 'file.refresh', label: '폴더 트리 새로고침', enabled: !!state.folder, action: refreshTree },
         { id: 'file.exit', label: '끝내기', shortcut: 'Alt+F4', action: () => S.closeWindow() },
       ],
@@ -3340,6 +3731,23 @@
         }
       }
     }
+    if (e.code === 'F2' && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      if (treeRenaming) {
+        return;
+      }
+      const ae = document.activeElement;
+      const inRegularInput = ae && ((ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && !ae.closest('#editor'));
+      if (!inRegularInput) {
+        const target = getRenameTargetPath();
+        if (target) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeMenu();
+          startInlineRename(target);
+          return;
+        }
+      }
+    }
     const key = (e.ctrlKey ? 'Ctrl+' : '') + (e.shiftKey ? 'Shift+' : '') + (e.altKey ? 'Alt+' : '') + e.code;
     const action = SHORTCUTS[key];
     if (!action) {
@@ -3602,6 +4010,7 @@
     $('btn-toggle-panel').addEventListener('click', togglePanel);
     $('btn-clear-output').addEventListener('click', clearOutput);
     initTreeDrag();
+    initTreeKeys();
     $('btn-ai').addEventListener('click', toggleAi);
     $('btn-ai-close').addEventListener('click', toggleAi);
     $('btn-ai-new').addEventListener('click', aiNew);
@@ -3624,8 +4033,34 @@
         addAiImages(files);
       }
     });
-    $('btn-ai-stop').addEventListener('click', () => S.aiStop());
+    $('btn-ai-stop').addEventListener('click', stopAi);
+    $('ai-input').addEventListener('input', updateAiCmdPopup);
+    $('ai-input').addEventListener('blur', () => setTimeout(hideAiCmdPopup, 120));
     $('ai-input').addEventListener('keydown', (e) => {
+      if (aiCmdPopup.items.length) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          aiCmdPopup.index = (aiCmdPopup.index + 1) % aiCmdPopup.items.length;
+          renderAiCmdPopup();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          aiCmdPopup.index = (aiCmdPopup.index - 1 + aiCmdPopup.items.length) % aiCmdPopup.items.length;
+          renderAiCmdPopup();
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          hideAiCmdPopup();
+          return;
+        }
+        if ((e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault();
+          applyAiCmdPopup();
+          return;
+        }
+      }
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         aiSend();
@@ -3745,6 +4180,21 @@
     addProjectTemplate: (p) => { projectTemplates.push(p); },
     addRunNote: (runner, text) => { runNotes[runner] = text; },
     addAiPromptExample: (text) => { aiPromptExamples.push(String(text)); },
+    // handler({ argument, folder, signal, stop, provider }) returns a job { prompt, fast?, images?, notice?,
+    // write(text, whole, msgId), finish(), keepPartial()? }; finish/keepPartial give the closing message,
+    // text or { text, level: 'warn' }.
+    registerAiCommand(name, handler, meta = {}) {
+      if (!/^[a-z][\w-]*$/.test(name) || aiCommands.has(name) || typeof handler !== 'function') {
+        throw new Error(`Invalid or duplicate AI command: ${name}`);
+      }
+      aiCommands.set(name, {
+        handler,
+        description: meta && meta.description ? String(meta.description) : '',
+        usage: meta && meta.usage ? String(meta.usage) : '',
+        example: meta && meta.example ? String(meta.example) : '',
+      });
+    },
+    closeTab,
     onEditorReady: (f) => { editorReadyHooks.push(f); },
     // key as in SHORTCUTS ('Ctrl+Shift+KeyD'); help: [how it is written, what it does] for the 단축키 안내 dialog
     addShortcut: (key, f, help) => {
@@ -3789,7 +4239,7 @@
     state, openFolder, openFile, run, stop, save, saveAll, closeTab, closeAllTabs, goToProblem, compareTokens, showPanel, classes,
     openMenu, closeMenu, toggleSidebar, togglePanel, toggleToolbar, moveToolbarGroup, resetToolbarOrder, arrangeToolbar,
     toolbarOrder, toolbarFirst: () => toolbarArrange.first.slice(), adoptToolbarParts, createNewFile, createNewProject, openNewFileModal, openNewProjectModal, closeModal,
-    moveInTree,
+    moveInTree, renameInTree, startInlineRename, selectTreePath,
     showSideView, chooseSideView, refreshLibsView, refreshHostsView, changePackage, downloadHost, restartIde,
     sideView: () => ({ view: state.sideView, shown: state.showSidebar }),
     ...testHooks,                       // what the plugins add (pixel: the picture, sound, Shape, dot and ani views)

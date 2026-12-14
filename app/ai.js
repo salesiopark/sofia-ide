@@ -520,6 +520,9 @@ class AiRunner {
       return { error: '먼저 프로젝트 폴더를 열어 주세요.' };
     }
     const provider = req.provider === 'gemini' || req.provider === 'codex' ? req.provider : 'claude';
+    if (req.outputOnly) {
+      req = { ...req, session: null, allowBash: false };
+    }
     const docsRoot = req.docsRoot || folder;
     let exe;
     let args;
@@ -549,15 +552,18 @@ class AiRunner {
         args.push('resume');
       }
       args.push('--json', '--skip-git-repo-check',
-        '-c', `sandbox_mode=${req.allowBash ? 'danger-full-access' : 'workspace-write'}`,
+        '-c', `sandbox_mode=${req.outputOnly ? 'read-only' : req.allowBash ? 'danger-full-access' : 'workspace-write'}`,
         '-c', 'approval_policy=never');
+      if (req.outputOnly && req.fast && (!req.effort || /^(medium|high|xhigh)$/.test(req.effort))) {
+        req = { ...req, effort: 'low' };
+      }
       if (req.model && /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(req.model)) {
         args.push('-m', req.model);
       }
       if (req.effort && /^[a-z]+$/.test(req.effort)) {
         args.push('-c', `model_reasoning_effort=${req.effort}`);
       }
-      if (!req.session) {
+      if (!req.session && !req.outputOnly) {
         stdinText = `[시스템 안내]\n${systemPrompt(folder, docsRoot, req.extra)}\n[/시스템 안내]\n\n${req.text}`;
       }
     } else if (provider === 'gemini') {
@@ -570,15 +576,20 @@ class AiRunner {
         };
       }
       kind = exe.kind;
-      const sameDocs = path.resolve(docsRoot).toLowerCase() === folder.toLowerCase();
+      const sameDocs = req.outputOnly || path.resolve(docsRoot).toLowerCase() === folder.toLowerCase();
       if (kind === 'agy') {
+        // agy exposes Neon reasoning levels as distinct model ids. A latency-sensitive
+        // command can opt in for this call without changing the user's chat selection.
+        if (req.outputOnly && req.fast && /^gemini-4-neon-(medium|high|xhigh)$/.test(req.model)) {
+          req = { ...req, model: 'gemini-4-neon-low' };
+        }
         // agy takes the prompt as the VALUE of --print and ignores stdin; the --print= form is added below
-        args = [...exe.pre, '--output-format', 'stream-json', '--mode', req.allowBash ? 'auto' : 'accept-edits'];
+        args = [...exe.pre, '--output-format', 'stream-json', '--mode', req.outputOnly ? 'plan' : req.allowBash ? 'auto' : 'accept-edits'];
         if (!sameDocs) {
           args.push('--add-dir', docsRoot);
         }
       } else {
-        args = [...exe.pre, '-p', '', '--output-format', 'stream-json', '--approval-mode', req.allowBash ? 'yolo' : 'auto_edit'];
+        args = [...exe.pre, '-p', '', '--output-format', 'stream-json', '--approval-mode', req.outputOnly ? 'default' : req.allowBash ? 'yolo' : 'auto_edit'];
         if (!sameDocs) {
           args.push('--include-directories', docsRoot);
         }
@@ -589,7 +600,7 @@ class AiRunner {
       if (req.model) {
         args.push('--model', req.model);
       }
-      if (!req.session) {
+      if (!req.session && !req.outputOnly) {
         stdinText = `[시스템 안내]\n${systemPrompt(folder, docsRoot, req.extra)}\n[/시스템 안내]\n\n${req.text}`;
       }
     } else {
@@ -604,9 +615,16 @@ class AiRunner {
       if (req.allowBash) {
         allowed.push('Bash');
       }
-      args = [...exe.pre, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-        '--permission-mode', 'acceptEdits', '--allowedTools', allowed.join(','),
-        '--append-system-prompt', systemPrompt(folder, docsRoot, req.extra)];
+      args = [...exe.pre, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'];
+      if (req.outputOnly) {
+        if (req.fast && /^opus$/i.test(req.model || '')) {
+          req = { ...req, model: 'sonnet' };
+        }
+        args.push('--tools', '', '--no-session-persistence');
+      } else {
+        args.push('--permission-mode', 'acceptEdits', '--allowedTools', allowed.join(','),
+          '--append-system-prompt', systemPrompt(folder, docsRoot, req.extra));
+      }
       if (req.session) {
         args.push('--resume', req.session);
       }
@@ -682,6 +700,7 @@ class AiRunner {
     const st = {
       provider,
       kind,
+      outputOnly: !!req.outputOnly,
       folder,
       startedAt: Date.now(),
       msgId: 'm0',
@@ -740,7 +759,7 @@ class AiRunner {
     child.on('close', (code) => finish(code));
     child.stdin.on('error', () => {});
     child.stdin.end(stdinText, 'utf8');
-    return { started: true, provider, kind };
+    return { started: true, provider, kind, model: req.model, effort: req.effort || '' };
   }
 
   // one line of stream-json
@@ -842,9 +861,9 @@ class AiRunner {
       const done = j.type === 'item.completed';
       const base = String(it.id || `codex-${++st.toolSeq}`);
       if (it.type === 'agent_message') {
-        if (done && typeof it.text === 'string' && it.text) {
+        if ((done || st.outputOnly) && typeof it.text === 'string' && it.text) {
           st.sawText = true;
-          this.send({ kind: 'textFull', msgId: `c${++st.msgSeq}`, text: it.text });
+          this.send({ kind: 'textFull', msgId: st.outputOnly ? it.id || 'response' : `c${++st.msgSeq}`, text: it.text });
         }
       } else if (it.type === 'command_execution') {
         emitTool(base, 'Bash', { command: codexCommandText(it.command) });
@@ -936,9 +955,13 @@ class AiRunner {
           st.sessionSent = true;
           this.send({ kind: 'session', id: u.conversation_id, model: u.model || '' });
         }
-        if (typeof u.delta === 'string' && u.delta) {
+        // Only the response step is user-visible. Tool and reasoning updates can
+        // also contain text_delta and must never become part of a command.
+        const delta = u.step_type === 'agent_response' && typeof u.text_delta === 'string' && u.text_delta
+          ? u.text_delta : u.delta;
+        if (typeof delta === 'string' && delta) {
           st.sawText = true;
-          this.send({ kind: 'text', msgId: st.msgId, text: u.delta });
+          this.send({ kind: 'text', msgId: st.msgId, text: delta });
         } else if (typeof u.text === 'string' && u.text) {
           st.sawText = true;
           this.send({ kind: 'textFull', msgId: st.msgId, text: u.text });
@@ -978,7 +1001,8 @@ class AiRunner {
           this.send({ kind: 'session', id: cid, model: r.model || '' });
         }
         const resp = typeof r.response === 'string' ? r.response : (typeof r.text === 'string' ? r.text : '');
-        if (resp && !st.sawText) {
+        // A command may still be waiting for the last line after partial steps.
+        if (resp && (!st.sawText || st.outputOnly)) {
           st.sawText = true;
           this.send({ kind: 'textFull', msgId: st.msgId, text: resp });
         }
