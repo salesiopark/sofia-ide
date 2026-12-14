@@ -161,7 +161,9 @@ impl PixelPaths {
         } else {
             sofia_root.join("pixel모듈-명세.md")
         };
-        let pixel_guide = if repo_root.join("규격.md").is_file() {
+        let pixel_guide = if ide_root.join("규격.md").is_file() {
+            ide_root.join("규격.md")
+        } else if repo_root.join("규격.md").is_file() {
             repo_root.join("규격.md")
         } else {
             pixel_root.join("규격.md")

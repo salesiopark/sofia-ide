@@ -817,7 +817,9 @@ impl AiRunner {
         };
         let mut stdin_text = req.text.unwrap_or_default();
 
-        let docs_root = if paths.core_docs_root.join("언어명세.md").is_file() {
+        let docs_root = if paths.core_docs_root.join("pixel").is_dir() {
+            paths.core_docs_root.clone()
+        } else if paths.sofia_root.join("sofia-script").is_dir() {
             paths.sofia_root.clone()
         } else {
             paths.core_docs_root.clone()

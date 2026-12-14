@@ -1,7 +1,7 @@
 {
   "name": "sofia-ide-pixel",
   "productName": "Sofia Pixel IDE",
-  "version": "0.3.0",
+  "version": "0.1.0",
   "description": "Sofia Pixel 전용 IDE (Tauri v2 + Rust + Monaco + 내장 sofia-host-pixel)",
   "private": true,
   "license": "MIT",

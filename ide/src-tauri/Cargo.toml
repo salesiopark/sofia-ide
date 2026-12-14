@@ -1,6 +1,6 @@
 [package]
 name = "ide-pixel"
-version = "0.3.0"
+version = "0.1.0"
 description = "Sofia Pixel 전용 IDE (Tauri v2 + Rust + Monaco + 내장 sofia-host-pixel)"
 authors = ["Sofia"]
 edition = "2021"
