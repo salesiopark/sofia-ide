@@ -10,9 +10,10 @@
     "sync-assets": "node scripts/sync-assets.mjs",
     "dev": "node scripts/cargo-run.mjs run",
     "build": "node scripts/cargo-run.mjs build --release",
+    "test:bridge": "node --test scripts/test-bridge-contract.mjs",
     "test:rust": "node scripts/cargo-run.mjs test -- --nocapture",
     "start:electron": "electron .",
-    "test": "node scripts/cargo-run.mjs test -- --nocapture",
+    "test": "node --test scripts/test-bridge-contract.mjs && node scripts/cargo-run.mjs test -- --nocapture",
     "stdlib": "node tools/make-stdlib.js",
     "pack": "node tools/pack.js"
   },
