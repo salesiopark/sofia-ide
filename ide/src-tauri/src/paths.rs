@@ -71,6 +71,11 @@ impl PixelPaths {
             .cloned()
             .unwrap_or_else(|| bases.first().cloned().unwrap_or_else(|| PathBuf::from(".")));
 
+        let repo_root = ide_root
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| ide_root.clone());
+
         let sofia_root = env::var("SOFIA_ROOT")
             .ok()
             .map(PathBuf::from)
@@ -81,8 +86,8 @@ impl PixelPaths {
                     .find(|b| b.join("sofia-script").join("0-AST-interpreter").join("run.py").is_file())
                     .cloned()
             })
-            .or_else(|| ide_root.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| ide_root.clone());
+            .or_else(|| repo_root.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| repo_root.clone());
 
         let core_root = env::var("SOFIA_SCRIPT_DIR")
             .ok()
@@ -122,6 +127,7 @@ impl PixelPaths {
                     cands.push(b.join("runtime").join("pixel"));
                     cands.push(b.join("sofia-host-pixel"));
                 }
+                cands.push(sofia_root.join("sofia-ide-pixel").join("ide").join("sofia-host-pixel"));
                 cands.push(sofia_root.join("sofia-ide-pixel").join("sofia-host-pixel"));
                 cands.push(sofia_root.join("sofia-host-pixel"));
                 cands.into_iter().find(|p| p.join("pixel.py").is_file())
@@ -155,7 +161,11 @@ impl PixelPaths {
         } else {
             sofia_root.join("pixel모듈-명세.md")
         };
-        let pixel_guide = pixel_root.join("규격.md");
+        let pixel_guide = if repo_root.join("규격.md").is_file() {
+            repo_root.join("규격.md")
+        } else {
+            pixel_root.join("규격.md")
+        };
         let sofia_script_version = read_sofia_version(&core_root);
 
         Self {

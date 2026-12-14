@@ -8,7 +8,8 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ideRoot = path.resolve(__dirname, '..');
-const sofiaRoot = path.resolve(ideRoot, '..');
+const repoRoot = path.resolve(ideRoot, '..');
+const sofiaRoot = path.resolve(repoRoot, '..');
 const checkOnly = process.argv.includes('--check');
 
 function firstExisting(cands) {
@@ -17,6 +18,7 @@ function firstExisting(cands) {
 
 const nodeModulesRoot = firstExisting([
   path.join(ideRoot, 'node_modules'),
+  path.join(repoRoot, 'node_modules'),
   path.join(sofiaRoot, 'sofia-ide', 'node_modules'),
 ]);
 

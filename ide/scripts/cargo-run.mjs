@@ -91,10 +91,21 @@ const isRelease = args.includes('--release');
 const profile = isRelease ? 'release' : 'debug';
 ensureWebView2Dll(profile);
 
+function findSofiaRoot(start) {
+  let cur = start;
+  for (let i = 0; i < 5; i++) {
+    if (fs.existsSync(path.join(cur, 'sofia-script', '0-AST-interpreter', 'run.py'))) return cur;
+    const up = path.dirname(cur);
+    if (up === cur) break;
+    cur = up;
+  }
+  return path.resolve(start, '..', '..');
+}
+
 const dllDir = path.join(targetDir, profile);
 const env = Object.assign({}, process.env, {
   CARGO_TARGET_DIR: targetDir,
-  SOFIA_ROOT: process.env.SOFIA_ROOT || path.resolve(ideRoot, '..'),
+  SOFIA_ROOT: process.env.SOFIA_ROOT || findSofiaRoot(ideRoot),
   PATH: process.platform === 'win32' ? `${dllDir};${process.env.PATH || ''}` : process.env.PATH,
 });
 
